@@ -253,7 +253,9 @@ test('a control turn with no mid-round arrival carries nothing framed, and the t
   expect(messages(1).map((m) => framedResult(m.content)).some((t) => t !== null)).toBe(false);
   // A result arriving after the turn keeps today's landing exactly: the follow-up
   // turn the inbox itself starts carries it framed, once — the drain has no part in
-  // it. The rig's port shows the conversation, so `mayWake` holds and the turn runs.
+  // it. The rig's port shows the conversation (not headless), and `ai.backgroundFollowUp`
+  // reads as on — the two facts the idle follow-up needs (`mayWake` gates shell wakes
+  // alone, and a task result is not one).
   rig.conv.deliver(resultItem('late task:\nits news'));
   await rig.until(() => model.requests.length === 3);
   await rig.idle();
@@ -309,7 +311,9 @@ test('a HELD queued message waits for the turn\'s end while a mid-turn child res
   expect(String(note.content).startsWith('not there, the other file\n\n')).toBe(true);
   expect(String(note.content)).toContain('previous turn was running');
   expect(String(note.content)).not.toContain('steered in mid-turn');
-  // The held note's turn read the result's row behind it: the inbox landed ahead of it.
+  // The held note's turn read the result behind it — the boundary delivered the item
+  // OUT of the inbox mid-turn, so what rides ahead of the note is the framed entry the
+  // turn's transcript keeps in history.
   const ahead = messages(2).slice(0, -1).map((m) => String(m.content ?? ''));
   expect(ahead.some((t) => t.includes('task finished:\nall good'))).toBe(true);
 });

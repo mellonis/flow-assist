@@ -782,9 +782,11 @@
   - **The model is told this contract, not a kinder one.** `subagent`'s description
     (`src/loader/tools-core.ts`) says a result comes back to the conversation that started
     the task — for a subagent, itself, as a framed message that starts its next turn — as
-    `<label> finished:` (or `failed:`) at the NEXT ROUND BOUNDARY of a turn the reader is
-    running (after its current tool results, framed as data), or when that turn ends,
-    never in the middle of a round;
+    `<label> finished:` (or `failed:`) at the NEXT ROUND BOUNDARY of a running turn that
+    has one (a session's: after its current tool results, framed as data), or when that
+    turn ends, never in the middle of a round; `ai.backgroundFollowUp` decides only
+    whether an idle conversation STARTS a turn for the results, never whether one already
+    running reads them;
     that one turn then follows for all the results that landed (or the person's queued
     message carries them); that `ai.backgroundFollowUp: false` turns that off, so the
     model must not promise to act on results when they arrive, only say they will come

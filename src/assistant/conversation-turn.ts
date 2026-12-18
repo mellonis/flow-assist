@@ -839,7 +839,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // The request never goes out. Nothing shows and nothing journals; the messages
         // go back where the person put them — their order kept against what the drain
         // left behind and what was typed after them — for the run's end boundary to
-        // take up or return. A shell end was never taken, so its inbox slot stands.
+        // take up or return. What the drain SAW but the request did not carry — a child
+        // result, like a pipeline trigger or a shell end — was never taken: its inbox
+        // slot stands.
         const restore = () => {
           if (!now.length) return;
           const typed = c.queue.filter((m) => !before.includes(m));

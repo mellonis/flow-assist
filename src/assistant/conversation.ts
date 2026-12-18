@@ -2549,6 +2549,8 @@ export class Conversation {
     // knob: a pipeline trigger always (it is the work the run exists for), a peer message
     // `ai.peerFollowUp`, the rest `ai.backgroundFollowUp`.
     const mayFollow = (i: InboxItem): boolean => i.from.what === 'pipeline' || (i.from.what === 'peer' ? peerFollowUp : followUp);
+    // A task's or a subagent's result follows `ai.backgroundFollowUp` (`followUp` above),
+    // not the shell-wake rule: `mayWake` gates the ends of the model's own shells alone.
     const turn = mode === 'turn' && (!this.headless || trigger) && idle.length < this.inbox.length && this.inbox.some((i) => starts(i) && mayFollow(i));
     // A turn driven by the ends of the model's own shells alone is a woken turn: it counts
     // until the person writes, and the person is told. At the cap the end only lands, and
