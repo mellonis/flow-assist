@@ -547,6 +547,11 @@ type RoundOpts = {
   // model declared; `undefined` sends no thinking field at all.
   thinking?: Thinking;
   tools?: ToolDef[];
+  // Whether the model is steered to emit several tool calls per round
+  // (`parallel_tool_calls`, the body assembly in `openAiRound`): `undefined` sends
+  // nothing and the provider's own default holds; the field rides only while the
+  // request carries tools. The Anthropic wire takes no part in it.
+  parallelToolCalls?: boolean;
   onDelta?: (d: string) => void;
   onReasoning?: (d: string) => void;
   onToolCalls?: () => void;
@@ -590,6 +595,7 @@ async function openAiRound(
     model,
     token,
     tools,
+    parallelToolCalls,
     maxTokens,
     thinking,
     onDelta = () => {},
@@ -616,7 +622,7 @@ async function openAiRound(
       method: 'POST',
       signal,
       headers: LLM_HEADERS(token as string),
-      body: JSON.stringify({ model, messages: openAiMessages(messages), stream: true, ...thinkingFieldOf(thinking), ...ceilingFieldOf(fields, maxTokens), ...(fields.usage ? { stream_options: { include_usage: true } } : {}), ...(tools?.length ? { tools } : {}) }),
+      body: JSON.stringify({ model, messages: openAiMessages(messages), stream: true, ...thinkingFieldOf(thinking), ...ceilingFieldOf(fields, maxTokens), ...(fields.usage ? { stream_options: { include_usage: true } } : {}), ...(tools?.length ? { tools } : {}), ...(parallelToolCalls !== undefined && tools?.length ? { parallel_tool_calls: parallelToolCalls } : {}) }),
     };
     return reach((s) => fetch(url, { ...init, signal: s }), signal, silence);
   };
@@ -1204,6 +1210,7 @@ export async function agentChat(
           // signal reaches through the listener above.
           signal: roundStop.signal,
           tools: roundTools(),
+          parallelToolCalls,
           ...(noThinking ? { thinking: undefined } : {}),
           onToolCalls: () => opts.onRoundKind?.('tools'),
           // Round content streams LIVE via onLive while accumulating into roundContent.
