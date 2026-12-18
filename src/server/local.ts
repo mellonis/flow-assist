@@ -2204,9 +2204,9 @@ export class LocalBrainClient implements BrainClient {
       pendingConfirm: s.pendingConfirm,
       pendingQuestion: s.pendingQuestion,
       queued: s.queued.map((q) => this.queuedOf(c, q)),
-      // The queue's ⇥ hold, one flag over the person's own lines: carried only when it
-      // stands — absent is "not held" (and a snapshot from an older brain, which had no
-      // flag at all).
+      // The queue's ⇥ hold, one flag over the person's own lines, true or false as the
+      // queue stands — a client from before the flag (and one from before the queue
+      // rule) reads absent as "not held".
       held: c.held,
       // The waiting inbox items the strip draws, beside `queued`. A copy: the snapshot's
       // list is readonly and the SnapData field is not.

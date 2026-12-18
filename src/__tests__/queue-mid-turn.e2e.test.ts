@@ -73,6 +73,31 @@ test('↑ puts a queued message back into the field before it is delivered', asy
   await settleUntil(() => ui.backend.lastFrame.includes('Adjusted.'));
 });
 
+// (e) ↑ with two own lines queued takes BOTH back: the field holds them joined by a
+// blank line, in queue order, and the strip is empty behind it.
+test('↑ takes every queued line back, joined by a blank line in queue order', async () => {
+  const { model, ui } = await heldTurn();
+  await ui.type('and a second line');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('and a second line'));
+  await ui.press('up');
+  await settle(10);
+  const frame = ui.backend.lastFrame;
+  const field = frame.split('\n').filter((r) => r.includes('❯ ') || (r.startsWith('│ ') && !r.includes('⏎'))).map((r) => r.trim());
+  // The joined draft: the first line in the prompt row, the second under it — the blank
+  // line between them is the field's own row the frame draws.
+  expect(field.join('\n')).toContain('not there, the other file');
+  expect(field.join('\n')).toContain('and a second line');
+  // Queue order: the first line's row stands above the second's.
+  const first = field.findIndex((r) => r.includes('not there, the other file'));
+  const second = field.findIndex((r) => r.includes('and a second line'));
+  expect(first).toBeGreaterThan(0);
+  expect(second).toBeGreaterThan(first);
+  expect(frame).not.toContain("held to the turn's end");
+  model.release();
+  await settleUntil(() => frame.includes('Adjusted.') || ui.backend.lastFrame.includes('Adjusted.'));
+});
+
 test('⇥ on the empty field says the queued message is held to the turn\'s end', async () => {
   const { model, ui } = await heldTurn();
   expect(ui.backend.lastFrame).toContain('⇥ hold to end');

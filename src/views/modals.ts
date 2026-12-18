@@ -2569,9 +2569,13 @@ export interface ChatRoomInput {
   attachKey?: string;
 }
 
-// The strip's `◆` lines: one per authored queued message (a line another agent wrote).
-// The count the measure reads and the render draws, so the two cannot drift.
-const authoredCount = (queued: readonly QueuedData[]): number => queued.filter((m) => !!m.by).length;
+// The strip's rows, ONE COUNTER for every reader: one row per own queued message, one
+// per authored queued message, and at most three `◆` rows for the waiting inbox items
+// (the rest fold into the count row the last `◆` line carries). `chatRoom` measures
+// with it and the App's panel sizing asks it with the snapshot's numbers — the measure
+// and the draw cannot drift.
+export const queueStripRows = (queued: readonly QueuedData[], inboxDrawn: readonly InboxDrawn[]): number =>
+  (queued ? queued.filter((q) => !q.by).length + queued.filter((q) => !!q.by).length : 0) + Math.min(inboxDrawn?.length ?? 0, 3);
 
 // The measures of the chat's column, in one place so what is drawn and what a key may
 // act on cannot disagree. `besides` is everything in the column but the conversation and
@@ -2635,9 +2639,9 @@ export function chatRoom(p: ChatRoomInput) {
   // count on the row it takes: the conversation keeps a row of its OWN below it, so the
   // line's row joins the room the plan is measured against.
   // The strip's rows: one per own queued message and one per `◆` line the data block
-  // draws — the same lines the render draws, so the room kept and the room used cannot
-  // disagree.
-  const stripLines = queued.filter((m) => !m.by).length + authoredCount(queued) + Math.min(inboxDrawn.length, 3);
+  // draws — the shared counter below, the same lines the render draws, so the room kept
+  // and the room used cannot disagree.
+  const stripLines = queueStripRows(queued, inboxDrawn);
   const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, stripLines ? stripLines : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
@@ -3127,14 +3131,17 @@ export function renderChatModal({
             // complete), so their tails are offered only there, on the LAST own line —
             // the one ↑ takes back. In a turn the tail says when the line reaches the
             // model — after the current step, or held to the turn's end (⇥ switches).
-            const own = queued.filter((m) => !m.by);
-            const authored = queued.filter((m) => !!m.by);
+            const own = queued.filter((q) => !q.by);
+            const authored = queued.filter((q) => !!q.by);
             // The queue's ⇥ hold: ONE flag over the person's own lines, carried on the
             // snapshot beside `queued` (the test feeds it per line — either way it is the
             // queue's state, never a line's). The tail rides the LAST `⏎` line — the one
-            // ↑ takes back — and `· held` rides EVERY one while the queue is held. A tail
-            // that would not fit the line is cut with it, never wrapped onto a second row.
-            const isHeld = held || own.some((m) => (m as { held?: boolean }).held === true);
+            // ↑ takes back — and `· held` rides EVERY one while the queue is held. The
+            // mark and the tails are DIM (they are chrome, not the person's words): each
+            // line is the text in its own ink, then the dim pieces in Text nodes of
+            // their own. A tail that would not fit the line is cut with it, never
+            // wrapped onto a second row.
+            const isHeld = held || own.some((q) => (q as { held?: boolean }).held === true);
             const waits = queueWaits === 'end' ? ' · held to the turn\'s end' : queueWaits === 'image' ? ' · at the end of the turn (it names an image)' : queueWaits === 'behind' ? ' · at the end of the turn (behind an image)' : queueWaits === 'step' ? ' · reaches the model after this step' : '';
             const keys = input ? '' : queueWaits === 'image' || queueWaits === 'behind'
               ? ` · ${keyGlyph('up')} back`
@@ -3143,34 +3150,29 @@ export function renderChatModal({
               : isHeld
               ? ` · ${keyGlyph('up')} back · ${CAP.tab} release`
               : ` · ${keyGlyph('up')} takes it back · ${CAP.tab} hold to end`;
-            const ownTail = (i: number): string => {
-              if (i === own.length - 1) return isHeld ? ` · held${waits}${keys}` : `${waits}${keys}`;
-              return isHeld ? ' · held' : '';
-            };
-            const block = (key: string) => (rows: Array<{ text: string; color?: string; dim?: boolean; bg?: string }>) =>
-              rows.map((r, i) => h(Box, { key: `${key}${i}`, flexDirection: 'row', width: '100%', flexShrink: 0 },
-                h(Text, { wrap: 'truncate', ...(r.color ? { color: r.color } : {}), ...(r.dim ? { dim: true } : {}), ...(r.bg ? { backgroundColor: r.bg } : {}) }, r.text)));
+            // The dim pieces of an own line: `· held` while the queue is held, and on the
+            // LAST line (the one ↑ takes back) the waits note and the key tails.
+            const ownTail = (i: number): string => (isHeld ? ' · held' : '') + (i === own.length - 1 ? `${waits}${keys}` : '');
             const inboxCap = 3;
-            const inboxRows = inboxDrawn.slice(0, inboxCap).map((r) => r.head);
-            const more = inboxDrawn.length > inboxCap ? `… +${inboxDrawn.length - inboxCap} more` : '';
-            const room = Math.max(16, wrap - 12);
+            const inboxRows = inboxDrawn.slice(0, inboxCap);
+            const more = inboxDrawn.length > inboxCap ? ` · … +${inboxDrawn.length - inboxCap} more` : '';
+            // The room a line's text has: the wrap less the strip's own margins, never
+            // less than the old floor of 20 cells — a long tail must never push the cap
+            // to 0 and the text off the line.
+            const room = Math.max(20, wrap - 12);
             const cut = (t: string, tail: string): string =>
-              `${headClusters(t.replace(/[\s\p{Cc}]+/gu, ' '), room - cellWidth(tail))}${tail}`;
+              headClusters(t.replace(/[\s\p{Cc}]+/gu, ' '), Math.max(20, room - cellWidth(tail)));
+            const line = (key: string, text: string, tail: string, opts?: { color?: string; dim?: boolean }) =>
+              h(Box, { key, flexDirection: 'row', width: '100%', flexShrink: 0 },
+                h(Text, { wrap: 'truncate', ...(opts?.color ? { color: opts.color } : {}), ...(opts?.dim ? { dim: true } : {}) }, text),
+                tail ? h(Text, { dim: true, wrap: 'truncate' }, tail) : null);
             return h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
-              ...own.map((m, i) => block(`o${i}`)([{
-                text: cut(`${CAP.enter} ${m.text}`, ownTail(i)),
-                color: (m as { warn?: string }).warn,
-              }])[0]!),
-              ...authored.map((m, i) => block(`a${i}`)([{
-                text: cut(`◆ ${m.by === 'model' ? 'the model: ' : m.by ? `«${headLabel(m.by.sibling)}» says: ` : ''}${m.text}`, ''),
-                dim: true,
-              }])[0]!),
-              ...inboxRows.map((head, i) => block(`i${i}`)([{
-                text: cut(`◆ ${inboxDrawn[i]!.label}: ${head}`, i === inboxRows.length - 1 ? (more ? ` · ${more}` : '') : ''),
-                dim: true,
-              }])[0]!));
+              ...own.map((q, i) => line(`o${i}`, cut(`${CAP.enter} ${q.text}`, ownTail(i)), ownTail(i), { color: m.warn })),
+              ...authored.map((q, i) => line(`a${i}`, cut(`◆ ${q.by === 'model' ? 'the model: ' : q.by ? `«${headLabel(q.by.sibling)}» says: ` : ''}${q.text}`, ''), '', { dim: true })),
+              ...inboxRows.map((r, i) => line(`i${i}`, cut(`◆ ${r.label}: ${r.head}`, i === inboxRows.length - 1 ? more : ''), i === inboxRows.length - 1 ? more : '', { dim: true })));
           })()
         : null,
+
       // The field strip: the field (or the y/n or the question that stands in its place),
       // one empty row, and the hint that says what its keys do. The empty row BETWEEN the
       // two is deliberate (2026-11-22, by request — before it the hint hung on the field

@@ -157,7 +157,10 @@ test('with a message queued and a tool running, ONE Esc stops the turn; the queu
   await ui.press('return');
   await ui.type('third');
   await ui.press('return');
-  expect(ui.backend.lastFrame).toMatch(/queued \(2\)/);
+  // The strip draws one `⏎` row per own queued line — two here, `third` under
+  // `second thoughts`.
+  expect(ui.backend.lastFrame).toContain('⏎ second thoughts');
+  expect(ui.backend.lastFrame).toContain('⏎ third');
   await ui.type('a draft');
 
   await ui.press('escape');
@@ -167,7 +170,7 @@ test('with a message queued and a tool running, ONE Esc stops the turn; the queu
   expect(ui.backend.lastFrame).toContain('stopped (Esc)');
   expect(String(model.requests[2]!.messages.at(-1)!.content)).toContain('second thoughts');
   // The rest stays queued, in order, and the draft in the field is the person's own.
-  expect(ui.backend.lastFrame).toMatch(/queued: .*third/);
+  expect(ui.backend.lastFrame).toContain('⏎ third');
   expect(fieldRow(ui)).toContain('a draft');
   // The rest goes on at the new turn's end, in order: the queue runs.
   model.release();
@@ -195,7 +198,7 @@ test('a failed turn does not send the queue either — it comes back into the fi
   await ui.press('return');
   await ui.type('queued one');
   await ui.press('return');
-  expect(ui.backend.lastFrame).toMatch(/queued/);
+  expect(ui.backend.lastFrame).toContain('⏎ queued one');
 
   failNow();
   await settleUntil(() => ui.backend.lastFrame.includes('upstream is down'));
@@ -220,24 +223,28 @@ test('↑ on an empty field takes the last queued message back; with the queue e
   await ui.press('return');
   await ui.type('queued b');
   await ui.press('return');
-  expect(ui.backend.lastFrame).toMatch(/queued \(2\)/);
+  // The strip draws one `⏎` row per own queued line — two here.
+  expect(ui.backend.lastFrame).toContain('⏎ queued a');
+  expect(ui.backend.lastFrame).toContain('⏎ queued b');
   expect(ui.backend.lastFrame).toContain('↑ back'); // in a turn, beside when it reaches the model
 
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('❯ queued b');
-  expect(ui.backend.lastFrame).toMatch(/queued: .*queued a/);
+  // ↑ with own lines queued took ALL of them: the field holds both, joined by a blank
+  // line, in queue order — the first in the prompt row, the second under it — and the
+  // strip is empty.
+  expect(ui.backend.lastFrame).toContain('❯ queued a');
+  expect(ui.backend.lastFrame).toContain('queued b');
+  expect(ui.backend.lastFrame).not.toContain('⏎ queued');
   expect(ui.backend.lastFrame).not.toContain('↑ back'); // not from a draft
   await ui.press('escape'); // the turn is still running: Esc stops it, the field stays
-  // The one left in the queue runs at once as a turn of its own; what ↑ took back stays
-  // in the field — nothing lost.
-  await settleUntil(() => model.requests.length === 3, 3000);
-  expect(ui.backend.lastFrame).toContain('stopped (Esc)');
-  expect(fieldRow(ui)).toContain('queued b');
-  expect(String(model.requests[2]!.messages.at(-1)!.content)).toContain('queued a');
+  // The queue is empty (↑ took both lines): the stop starts no turn — the model's second
+  // request is the last. What ↑ took back stays in the field — nothing lost.
+  await settleUntil(() => ui.backend.lastFrame.includes('stopped (Esc)'), 3000);
+  expect(fieldRow(ui)).toContain('queued a');
+  expect(ui.backend.lastFrame).toContain('queued b'); // the second row of the joined draft
 
   await ui.press('escape'); // idle now: clears the field
-  await ui.press('up');
-  expect(fieldRow(ui)).toContain('queued a'); // it ran as a turn of its own: a history line now
+  // ↑/↓ walk the prompt history (what was SENT), newest first.
   await ui.press('up');
   expect(fieldRow(ui)).toContain('now');
   await ui.press('up');
@@ -257,7 +264,7 @@ for (const stop of ['escape', 'ctrl+c'] as const) {
     await settleUntil(() => ui.backend.lastFrame.includes('sleep 5'));
     await ui.type('after the command');
     await ui.press('return');
-    expect(ui.backend.lastFrame).toMatch(/queued: after the command/);
+    expect(ui.backend.lastFrame).toContain('⏎ after the command');
 
     if (stop === 'escape') await ui.press('escape'); else expect(await ctrl(ui, 'c')).toBe(true);
     // The stop ended the command; the queued message went out next as a turn of its own.

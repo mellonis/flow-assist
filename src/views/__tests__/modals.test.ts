@@ -241,7 +241,10 @@ test('a waiting child result draws a dim ◆ row under the queued ⏎ line', asy
   const inboxAt = rows.findIndex((r) => r.includes('◆ scout: task finished: all good'));
   expect(queuedAt).toBeGreaterThan(0);
   expect(inboxAt).toBeGreaterThan(queuedAt);
-  // The queued line keeps its warn ink; the inbox row is dim with no ground of its own.
+  // The queued line keeps its warn ink — the theme's warn, read against the theme map —
+  // and the inbox row is dim with no ground of its own.
+  const queuedY = rows[queuedAt]!.indexOf(keyGlyph('return'));
+  expect(backend.lastBuffer!.get(queuedY, queuedAt).style.fg).toBe(CHAT_DEFAULTS.warn);
   const markY = rows[inboxAt]!.indexOf('◆');
   expect(backend.lastBuffer!.get(markY, inboxAt).style.fg).toBeUndefined();
   expect(backend.lastBuffer!.get(markY, inboxAt).style.dim).toBe(true);

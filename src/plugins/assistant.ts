@@ -42,7 +42,7 @@ import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, hiddenResting, stopQuestion } from '../assistant/agent-tree.js';
-import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
@@ -4376,8 +4376,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return true;
           };
           // The rows a subagent's block needs at a width, with the session's plan or without.
+          // The queue's share is the strip's real row count (`queueStripRows`): one per
+          // own and one per authored queued line, plus the `◆` rows the waiting inbox
+          // items draw — the same rule `chatRoom` measures by.
           const childBlockRows = (child: AskOffered, w: number, plan: boolean): number =>
-            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? planNow() : [], promises: plan && child.kind === 'confirm' ? promisesNow() : [], queued: queued.length });
+            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? planNow() : [], promises: plan && child.kind === 'confirm' ? promisesNow() : [], queued: queueStripRows(queued, snap.inboxDrawn ?? []) });
           // The most rows a docked panel can be given: past it the plugin has less than its
           // least. A chat that is not docked has no such limit.
           const dockLimit = (): number => !dock ? Infinity : dock.side === 'bottom' ? dock.region.height + dock.panel.height - PLUGIN_MIN_ROWS : dock.panel.height;
@@ -4468,7 +4471,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 notice: block ? 0 : Math.min(5, draft) + 1,
                 todo: plan ? planNow() : [],
                 promises: plan ? promisesNow() : [],
-                queued: queued.length,
+                queued: queueStripRows(queued, nowDraw.inboxDrawn ?? []),
               });
             }
             // A held question stands in the field's place no more than its block would:
@@ -4485,7 +4488,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               confirm: c ? { name: c.name, args: c.args, command: shellCommandOf(c.name, c.args, (id) => jobRows(convId()).find((r) => r.id === id)?.command) ?? undefined, line: configLineOf(c.name, c.args) ?? undefined, ...(c.input ? { input: c.input } : {}) } : null,
               todo: planNow(),
               promises: promisesNow(),
-              queued: queued.length,
+              queued: queueStripRows(queued, nowDraw.inboxDrawn ?? []),
             });
           };
           // The block in the pager. Drawn while the block resolves (a list replaced under

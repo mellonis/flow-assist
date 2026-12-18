@@ -2763,7 +2763,8 @@ export class Conversation {
   // Whether any OWN item (no `by`) is queued: ⇥'s reach and ↑'s take-back both stop here.
   private hasOwn(): boolean { return this.queue.some((m) => !m.by); }
   // The hold's reset rule: a queue left with no own item holds nobody.
-  private takeBackOwnReset(): void { if (!this.hasOwn()) this.held = false; }  // ⇥ on the empty field in a turn: the person's own queued messages wait for the turn's
+  private takeBackOwnReset(): void { if (!this.hasOwn()) this.held = false; }
+  // ⇥ on the empty field in a turn: the person's own queued messages wait for the turn's
   // end, or go at the next step again. false with nothing own queued — an authored item
   // is outside the flag's reach.
   toggleHold(): boolean {
