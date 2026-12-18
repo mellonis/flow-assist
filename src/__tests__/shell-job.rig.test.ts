@@ -156,7 +156,11 @@ test('a running job is held beside the children; an ended one keeps its record a
   await first.wait(3000);
   expect(c.jobs.size).toBe(0);
   expect(c.endedShellJobs).toEqual([first]);
-  expect(c.jobById('sh-1')!.read().text).toBe('kept\n');
+  // The ended record keeps the transcript. The shell itself may append its
+  // termination notice for the killed child (`/bin/sh: … Terminated: 15 …`) to
+  // stderr — whether it does is a signal-ordering race — so the pin is that the
+  // job's own output is kept, not that the shell stayed silent about the kill.
+  expect(c.jobById('sh-1')!.read().text).toContain('kept\n');
   for (let i = 0; i < 24; i++) { const j = await start(c, 'true', 'person', true); await j.wait(3000); }
   expect(c.endedShellJobs).toHaveLength(20);
   expect(c.endedShellJobs[0]!.id).toBe('sh-6');

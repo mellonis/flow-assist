@@ -200,7 +200,7 @@ the machine, and it works offline.
   faked; WhisperKit itself is not exercised in tests.
 - Host-side tests with a fake dictation client (the remote-fake-plugin
   precedent): key → start request → accepted → rec state → stop → text as a
-  paste, not sent; cancel discards; every failure leaves its note; a wagon-1
+  paste, not sent; cancel (the wait's Esc) discards; every failure leaves its note; a wagon-1
   client (no dictation mark) reads as "not connected".
 - The menubar's dropdown may surface a "Dictation" row later — not in this
   change.

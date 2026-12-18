@@ -3,7 +3,7 @@
 // `↓ new` once something arrived since; a click on it or End brings the list to the
 // end, and there it is gone.
 import { afterEach, expect, test } from 'bun:test';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -107,13 +107,20 @@ test('the control says `↓ new` once something arrives while the list is away f
   const ui = await longAnswer(model);
   await ui.type('and now?');
   await ui.press('return');
-  await settle(20);
+  // The streamed chunk must be ON SCREEN before the wheel-up: under load it can
+  // land after the scroll, and an arrival while away from the end is exactly
+  // what `↓ new` says — the pin below would read that arrival, not the scroll.
+  // A hop-count settle cannot tell the two orderings apart; the frame's own
+  // state can.
+  await settleUntil(() => ui.backend.lastFrame.includes('Second start.'), { ms: 4000 });
   expect(control(ui)).toBeNull();
   for (let i = 0; i < 4; i++) ui.backend.wheel('up', 20, 8);
   await settle(6);
   expect(control(ui)?.label).toBe('↓');
   model.release();
-  await settle(20);
+  // The held tail's arrival is the pin: a wait for the state itself, never a
+  // number of hops.
+  await settleUntil(() => control(ui)?.label === '↓ new', { ms: 4000 });
   expect(control(ui)?.label).toBe('↓ new');
   await ui.press('end');
   expect(control(ui)).toBeNull();

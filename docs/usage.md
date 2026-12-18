@@ -1247,8 +1247,9 @@ says so in the field's place: `flow-assist-menubar is not connected — dictatio
 the menu bar app.`
 
 While a run is live the chat holds every key, and the status strip above the field says
-what the microphone does: `● rec 0:07` while the recording runs, `… transcribing` during
-the final pass. What you say lands in the field as you go — the live partial refreshes a
+what the microphone does: `● rec 0:07 · ⏎/Esc stop` while the recording runs — both
+keys stop the run and keep the take — and `… transcribing · Esc cancel` during the
+final pass, where Esc alone discards. What you say lands in the field as you go — the live partial refreshes a
 span of the text in place and never touches what you had typed around it. The dictate
 key again, ⏎ (it sends nothing while a run is live), or Esc stops the recording and
 hands it to its final pass — Esc stops and keeps, the transcript still lands; the

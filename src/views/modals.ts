@@ -3243,11 +3243,13 @@ export function renderChatModal({
           // Dictation: what the microphone does NOW is the bright part, over a running
           // turn's status too — the person is speaking, and the keys the row names are
           // the run's own (the chat holds every other while a run is live). The dot is
-          // the recording's red; the seconds are the recording's own clock.
+          // the recording's red; the seconds are the recording's own clock. Both keys
+          // stop the run and keep the take, so the hint says one stop for the pair —
+          // the wait's Esc is the only cancel, never this one.
           ? (dictate.phase === 'recording'
             ? h(Box, { flexDirection: 'row', overflow: 'hidden' },
                 h(Text, { color: m.danger }, `● rec ${dictClock(dictate.seconds ?? 0)}`),
-                h(Text, { dim: true, wrap: 'truncate' }, ` · ${CAP.enter} stop · ${CAP.esc} cancel`))
+                h(Text, { dim: true, wrap: 'truncate' }, ` · ${CAP.enter}/${CAP.esc} stop`))
             : h(Text, { dim: true, wrap: 'truncate' }, `… transcribing · ${CAP.esc} cancel`))
           : (!escArmed && !armedHint && (streaming || toolLabel))
           // Working: what is happening NOW is the bright part. A tool that is running

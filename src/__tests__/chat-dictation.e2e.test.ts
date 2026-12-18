@@ -286,6 +286,22 @@ test('while the microphone holds the keyboard every other key is swallowed, and 
   ui.app.unmount();
 });
 
+test('the recording strip names both keys as the stop, and never reads Esc as a cancel', async () => {
+  const shove: { push: ((text: string) => void) | null } = { push: null };
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: dictationDoor(shove) });
+  await ui.press('F');
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  // The recording strip's keys: ⏎ and Esc do the same thing (stop and keep the
+  // take), so the hint says one stop for the pair and Esc is never drawn as a
+  // cancel — the wait's Esc is the only discard, and the strip may not lie
+  // about it.
+  expect(frame(ui)).toContain('● rec 0:0');
+  expect(frame(ui)).toContain('⏎/Esc stop');
+  expect(frame(ui)).not.toContain('Esc cancel');
+  ui.app.unmount();
+});
+
 // A door whose stop answer waits for the test: the run starts, the partials
 // land, and the stop's final is held — the transcribing wait the wait-Esc pin
 // needs. The cancel answers at once.
