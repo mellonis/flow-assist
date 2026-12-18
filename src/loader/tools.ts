@@ -62,6 +62,11 @@ export interface ToolDef {
   // `ctx.resultInput` (src/assistant/tool-results.ts). Never sent to the provider:
   // stripped like `write`/`run`.
   resultInput?: string;
+  // The host's own, not part of the plugin contract: a tool with hidden serial
+  // assumptions never joins a round's concurrent batch (`ai.parallelRuns`) — it always
+  // runs alone, in walk order. Absent — the tool is batchable like any other read-only
+  // one. Never sent to the provider: stripped like `write`/`run`.
+  serial?: boolean;
 }
 
 export type AiToolDef = ToolDef & { run: (...args: unknown[]) => unknown };

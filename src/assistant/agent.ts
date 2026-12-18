@@ -775,6 +775,13 @@ function modelToolResult(outcome: string, detail: unknown): string {
   return `OK: ${d}`;
 }
 
+// The tools that never join a round's concurrent batch (`ai.parallelRuns`): `tools_load`
+// (the loop's own — it changes what the next round sends) and the bookkeeping pair
+// `todo`/`set_outcome` (the plan reminder reads what ran around them). The host's own
+// shell tools are kept out by identity (`isHostShellTool` — one shared cwd), a plugin's
+// opt-out by its def's `serial: true`.
+const NEVER_BATCH = new Set(['tools_load', 'todo', 'set_outcome']);
+
 // ─── The tools a request may carry ────────────────────────────────────────────
 // One entry per name, with the group it comes from. A plugin's aiTools reach
 // `agentChat` TWICE: they are in the registry (the synthetic `<plugin>:aiTools` group)
@@ -786,7 +793,7 @@ function modelToolResult(outcome: string, detail: unknown): string {
 export function toolCatalog(extraTools: ToolDef[] = []): CatalogEntry[] {
   const sent = new Map<string, ToolDef>();
   for (const t of chatTools()) sent.set(t.function.name, t);
-  for (const { write: _w, run: _r, maxResultChars: _m, returnsImages: _i, resultInput: _in, ...rest } of extraTools) sent.set(rest.function.name, rest);
+  for (const { write: _w, run: _r, maxResultChars: _m, returnsImages: _i, resultInput: _in, serial: _s, ...rest } of extraTools) sent.set(rest.function.name, rest);
   const groupOf = chatToolGroupOf();
   return [...sent.values()].map((def) => ({ name: def.function.name, group: groupOf.get(def.function.name) ?? 'other', def }));
 }
@@ -1375,51 +1382,17 @@ export async function agentChat(
       if (r.usage) usageAt = current.length;
       // The round's last result of work that ran (ok or applied, any tool but `todo`):
       // where the plan reminder goes, if it is due.
+      // The round's last result of work that ran (ok or applied, any tool but `todo`):
+      // where the plan reminder goes, if it is due.
       let workAt = -1;
-      for (let idx = 0; idx < r.toolCalls.length; idx++) {
+      // The per-call checks, from the walk's own constants through the pre-execution
+      // refusals, in the order the sequential loop ran them. Shared by the batching
+      // decision and `runOne`, so the batch rule and the run never disagree.
+      const checkCall = (idx: number) => {
         const called = r.toolCalls[idx]!;
         const callParse = callParses[idx]!;
-        // Another call between two commands is what separates them — counted here,
-        // before the declined/refused branches, so either still takes its place.
-        const callSeq = seq++;
         const tc = { ...called, name: realName.get(called.name) ?? called.name };
-        onTool(tc.name, tc.arguments);
         const def = toolByName.get(tc.name);
-        // A tool this run withholds answers as one that does not exist: it was never
-        // offered, and it never runs — `subagent` is a core tool the registry would run.
-        if (withheld.has(tc.name)) {
-          const args = callParse.ok ? callParse.args : {};
-          const detail = `Error: Unknown tool: ${tc.name}`;
-          current.push({ role: 'tool', tool_call_id: tc.id, content: modelToolResult('error', detail) });
-          logRun({ name: tc.name, write: false, outcome: 'error', detail, args });
-          const run: ToolRun = { id: tc.id, name: tc.name, args, write: false, outcome: 'error', detail };
-          toolRuns.push(run);
-          opts.onToolRun?.(run);
-          continue;
-        }
-        if (!callParse.ok) {
-          // Arguments that don't parse to a JSON object: not run, no y/n — the tool
-          // never asked for what arrived and opens no view. The model is told plainly
-          // rather than handed a silent {} that hides the failure.
-          const detail = `Error: the arguments were not valid JSON (${callParse.error.slice(0, 120)}) — nothing was run; call ${tc.name} again with a JSON object.`;
-          current.push({ role: 'tool', tool_call_id: tc.id, content: modelToolResult('error', detail) });
-          logRun({ name: tc.name, write: false, outcome: 'error', detail, args: {} });
-          const run: ToolRun = { id: tc.id, name: tc.name, args: {}, write: false, outcome: 'error', detail };
-          toolRuns.push(run);
-          opts.onToolRun?.(run);
-          continue;
-        }
-        const parsed = callParse.args;
-        // `write` is a flag/predicate on the tool def. A `true` write stays true; a
-        // predicate write is evaluated against the actual parsed args (so a READ
-        // action on a write-capable tool like `memory action:"list"` is NOT labeled
-        // a write); a tool with no write is false.
-        const write =
-          def?.write === true
-            ? true
-            : typeof def?.write === 'function'
-              ? !!def?.write?.(parsed)
-              : false;
         // Known from the index, not loaded: refused before anything else — a write is
         // not put to the person for a call that will not run.
         const notLoaded = onDemand && deferred.has(tc.name) && !toolSet.has(tc.name);
@@ -1428,44 +1401,44 @@ export async function agentChat(
         // read from `TOOLS_LOAD_PARAMETERS` directly. Skipped when `notLoaded`: "load it
         // first" is the error that matters for a call that will not run either way.
         const schemaToCheck = onDemand && tc.name === TOOLS_LOAD ? TOOLS_LOAD_PARAMETERS : def?.function.parameters;
-        let argsError = notLoaded ? null : toolArgsError(tc.name, schemaToCheck, parsed);
+        let argsError = notLoaded ? null : toolArgsError(tc.name, schemaToCheck, callParse.ok ? callParse.args : {});
         // A call that takes an earlier call's result as its input (`def.resultInput`,
         // run_command's `stdinFrom`) has it resolved here, before the y/n: an id that
         // names nothing usable is refused like a bad argument, and nothing runs.
-        const inputArg = !notLoaded && !argsError && def?.resultInput && parsed[def.resultInput] != null ? def.resultInput : null;
+        const inputArg = !notLoaded && callParse.ok && !argsError && def?.resultInput && callParse.args[def.resultInput] != null ? def.resultInput : null;
         let input: Extract<FoundResult, { ok: true }> | null = null;
-        if (inputArg) {
-          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), kept: keptItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
+        if (inputArg && callParse.ok) {
+          const found = findToolResult(resultHistory(), callParse.args[inputArg], { items: recallItems(), kept: keptItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
           if (found.ok) input = found;
           else argsError = `${tc.name}: ${inputArg} — ${found.error}`;
         }
-        if (argsError) {
-          // A call whose arguments already miss the mark never reaches the tool — no
-          // y/n either, since a call this malformed will not run regardless of the
-          // answer.
-          const detail = `Error: ${argsError}`;
-          current.push({ role: 'tool', tool_call_id: tc.id, content: modelToolResult('error', detail) });
-          logRun({ name: tc.name, write: false, outcome: 'error', detail, args: parsed });
-          const run: ToolRun = { id: tc.id, name: tc.name, args: parsed, write: false, outcome: 'error', detail };
-          toolRuns.push(run);
-          opts.onToolRun?.(run);
-          continue;
-        }
-        // A write is seen by the person before it runs, and only a caller that can ask
-        // them passes `confirmWrite`. Without one — a run apart from the chat: the
-        // one-shot prompt, a plugin's `chatLLM`, a remote plugin's — the write is
-        // declined here, before it begins, and the model is told why.
-        const confirm = typeof opts.confirmWrite === 'function' ? opts.confirmWrite : null;
-        const needsConfirm = !notLoaded && write;
-        if (needsConfirm && !confirm) {
-          const detail = `This run cannot ask the person to confirm a write, so ${tc.name} did not run and nothing was changed. Tell them what you would do; they can do it in the chat.`;
-          current.push({ role: 'tool', tool_call_id: tc.id, content: modelToolResult('declined', detail) });
-          logRun({ name: tc.name, write, outcome: 'declined', detail, args: parsed });
-          const run: ToolRun = { id: tc.id, name: tc.name, args: parsed, write, outcome: 'declined', detail };
-          toolRuns.push(run);
-          opts.onToolRun?.(run);
-          continue;
-        }
+        return {
+          callParse, tc, def, notLoaded, argsError, input,
+          // `write` is a flag/predicate on the tool def. A `true` write stays true; a
+          // predicate write is evaluated against the actual parsed args (so a READ
+          // action on a write-capable tool like `memory action:"list"` is NOT labeled
+          // a write); a tool with no write is false.
+          write: def?.write === true
+            ? true
+            : typeof def?.write === 'function'
+              ? !!(callParse.ok && def?.write?.(callParse.args))
+              : false,
+        };
+      };
+      // One call of the round, from the y/n through the trail's `onToolRun`: the
+      // executing path only — every refusal branch has been settled by the walk before
+      // this runs, so the caller learns the call RAN. Returns the pieces the walk
+      // pushes in the round's own order, so the history is the sequential one whatever
+      // ran together.
+      const runOne = async (idx: number): Promise<{ message: ChatMessage; run: ToolRun; work: boolean }> => {
+        const check = checkCall(idx);
+        const { callParse, tc, def, notLoaded, input, write } = check;
+        // The walk settles every refusal before this runs: the call parses.
+        const parsed = callParse.ok ? callParse.args : {};
+        // Another call between two commands is what separates them — counted here,
+        // before the declined/refused branches, so either still takes its place.
+        const callSeq = seq++;
+        onTool(tc.name, tc.arguments);
         // outcome: applied — write really happened; declined — the user rejected it
         // (y/n); error — the tool threw (incl. Unknown tool if the name is not in the
         // registry); ok — a non-writing tool ran. detail — the result string to the model.
@@ -1475,18 +1448,17 @@ export async function agentChat(
         // `toolReturn`): a string, `null` for none, `undefined` — the result is the data.
         let whole: string | null | undefined;
         let confirmedByPerson = false;
-        try { opts.onToolStart?.({ id: tc.id, name: tc.name, args: parsed, confirm: needsConfirm }); } catch { /* the caller's trouble, not the call's */ }
-        if (needsConfirm && confirm) {
+        try { opts.onToolStart?.({ id: tc.id, name: tc.name, args: parsed, confirm: !notLoaded && write }); } catch { /* the caller's trouble, not the call's */ }
+        const confirm = typeof opts.confirmWrite === 'function' ? opts.confirmWrite : null;
+        if (!notLoaded && write && confirm) {
           const ok = await confirm(tc.name, tc.arguments, { ...(input ? { input: input.tool, inputId: input.id } : {}), ...(isHostShellTool(def) ? { hostShell: true } : {}), id: tc.id });
           if (!ok) {
             outcome = 'declined';
             detail = opts.declinedText ?? 'This write operation was declined — the user must explicitly confirm before it runs.';
-            current.push({ role: 'tool', tool_call_id: tc.id, content: modelToolResult('declined', detail) });
-            logRun({ name: tc.name, write, outcome, detail, args: parsed });
+            const message: ChatMessage = { role: 'tool', tool_call_id: tc.id, content: modelToolResult('declined', detail) };
             const run: ToolRun = { id: tc.id, name: tc.name, args: parsed, write, outcome, detail };
-            toolRuns.push(run);
-            opts.onToolRun?.(run);
-            continue;
+            logRun({ name: tc.name, write, outcome, detail: detail as string, args: parsed });
+            return { message, run, work: false };
           }
           confirmedByPerson = true;
         }
@@ -1631,17 +1603,139 @@ export async function agentChat(
         const route: CutRoute = keptOk ? cutRouteFor(tc.name, data) : { kind: 'no-data' };
         const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap, route);
         const kept = keptOk ? keptRaw(sent, whole === undefined ? detailStr : whole) : {};
-        current.push({ role: 'tool', tool_call_id: tc.id, content: sent, ...(outcome !== 'error' && attached.length ? { images: attached } : {}), ...kept });
-        if ((outcome === 'ok' || outcome === 'applied') && tc.name !== 'todo' && tc.name !== 'set_outcome') workAt = current.length - 1;
+        const message: ChatMessage = { role: 'tool', tool_call_id: tc.id, content: sent, ...(outcome !== 'error' && attached.length ? { images: attached } : {}), ...kept };
+        const work = keptOk && tc.name !== 'todo' && tc.name !== 'set_outcome';
         logRun({ name: tc.name, write, outcome, detail: detailStr, args: parsed });
         const run: ToolRun = { id: tc.id, name: tc.name, args: parsed, write, outcome, detail: detailStr };
         if (outcome !== 'error' && changes.length) run.changes = changes;
         if (views.length) run.views = views;
         if (outcome !== 'error' && attached.length) run.images = attached.map(imageMark);
         if (outcome !== 'error' && whole !== undefined) run.raw = whole;
+        return { message, run, work };
+      };
+      // A refusal branch settles its call HERE, in the walk, exactly where the
+      // sequential loop did: the result joins the history and the trail hears it, in
+      // walk order. Each wraps the one ToolRun shape the trail and the log share, and
+      // takes the call's place in the counter (`onTool`, `callSeq`) the views key on.
+      const refuse = (check: ReturnType<typeof checkCall>, run: ToolRun, content: string, logArgs: Record<string, unknown>, write: boolean): void => {
+        const callSeq = seq++;
+        onTool(check.tc.name, check.tc.arguments);
+        current.push({ role: 'tool', tool_call_id: check.tc.id, content });
+        logRun({ name: check.tc.name, write, outcome: run.outcome, detail: run.detail, args: logArgs });
         toolRuns.push(run);
         opts.onToolRun?.(run);
+      };
+      const withheldRefusal = (check: ReturnType<typeof checkCall>): void => {
+        const { tc, callParse } = check;
+        const args = callParse.ok ? callParse.args : {};
+        const detail = `Error: Unknown tool: ${tc.name}`;
+        refuse(check, { id: tc.id, name: tc.name, args, write: false, outcome: 'error', detail }, modelToolResult('error', detail), args, false);
+      };
+      const malformedRefusal = (check: ReturnType<typeof checkCall>): void => {
+        const { tc, callParse } = check;
+        // Arguments that don't parse to a JSON object: not run, no y/n — the tool
+        // never asked for what arrived and opens no view. The model is told plainly
+        // rather than handed a silent {} that hides the failure.
+        const detail = `Error: the arguments were not valid JSON (${callParse.ok ? '' : callParse.error.slice(0, 120)}) — nothing was run; call ${tc.name} again with a JSON object.`;
+        refuse(check, { id: tc.id, name: tc.name, args: {}, write: false, outcome: 'error', detail }, modelToolResult('error', detail), {}, false);
+      };
+      const argsErrorRefusal = (check: ReturnType<typeof checkCall>): void => {
+        const { tc, callParse } = check;
+        // A call whose arguments already miss the mark never reaches the tool — no
+        // y/n either, since a call this malformed will not run regardless of the
+        // answer.
+        const detail = `Error: ${check.argsError}`;
+        const args = callParse.ok ? callParse.args : {};
+        refuse(check, { id: tc.id, name: tc.name, args, write: false, outcome: 'error', detail }, modelToolResult('error', detail), args, false);
+      };
+      const noConfirmDecline = (check: ReturnType<typeof checkCall>): void => {
+        const { tc, callParse, write } = check;
+        // A write is seen by the person before it runs, and only a caller that can ask
+        // them passes `confirmWrite`. Without one — a run apart from the chat: the
+        // one-shot prompt, a plugin's `chatLLM`, a remote plugin's — the write is
+        // declined here, before it begins, and the model is told why.
+        const detail = `This run cannot ask the person to confirm a write, so ${tc.name} did not run and nothing was changed. Tell them what you would do; they can do it in the chat.`;
+        const args = callParse.ok ? callParse.args : {};
+        refuse(check, { id: tc.id, name: tc.name, args, write, outcome: 'declined', detail }, modelToolResult('declined', detail), args, write);
+      };
+      // The batching walk (`ai.parallelRuns`, on unless the person set false): maximal
+      // consecutive runs of batchable read-only calls execute together under Promise.all,
+      // and their results are pushed in the round's call order once the batch settles —
+      // the history is the sequential one whatever ran together. Anything else — a write,
+      // a refusal branch, a same-round `stdinFrom` dependency, a `serial: true` tool, a
+      // host shell tool, a bookkeeping tool — FLUSHES what is pending and settles alone,
+      // in walk order, exactly where the sequential loop did.
+      const batchable = (check: ReturnType<typeof checkCall>): boolean => {
+        if (!check.callParse.ok) return false; // malformed args: settled in place
+        const { tc, def, notLoaded, argsError, write } = check;
+        if (withheld.has(tc.name)) return false; // unknown tool: settled in place
+        if (argsError) return false; // schema / stdinFrom refusal: settled in place
+        if (notLoaded) return false; // "load it first": settled in place
+        if (write) return false; // a write runs alone, its y/n exactly where it was
+        if (NEVER_BATCH.has(tc.name)) return false; // tools_load / todo / set_outcome
+        if (isHostShellTool(def)) return false; // one shared shell cwd, never raced
+        if (def?.serial) return false; // the plugin's own opt-out
+        if (def?.resultInput != null) return false; // takes an earlier call's result
+        return true;
+      };
+      let pending: number[] = [];
+      const flush = async () => {
+        if (!pending.length) return;
+        const picks = pending;
+        pending = [];
+        const done = await Promise.all(picks.map((idx) => runOne(idx)));
+        for (const out of done) {
+          current.push(out.message);
+          if (out.work) workAt = current.length - 1;
+          toolRuns.push(out.run);
+          opts.onToolRun?.(out.run);
+        }
+      };
+      for (let idx = 0; idx < r.toolCalls.length; idx++) {
+        const check = checkCall(idx);
+        // A call that takes an earlier call's result as its input (`def.resultInput`)
+        // never joins a batch: it flushes what is pending first, so the source it names
+        // is in the history by the time its own check resolves the input. A source
+        // named by a call of THIS round lands there only through this flush — that is
+        // the dependency break; a bogus id stays a refusal, as the sequential loop
+        // refused it.
+        const inputRef = check.callParse.ok && check.def?.resultInput ? check.callParse.args[check.def.resultInput] : null;
+        const takesInput = check.callParse.ok && check.def?.resultInput != null && inputRef != null;
+        if (parallelRuns && !takesInput && batchable(check)) {
+          pending.push(idx);
+          continue;
+        }
+        await flush();
+        // The check ran before the flush, so an input it examined then was looked for
+        // in a history without the batch's results: resolve it again — it names a call
+        // of this round, whose result the flush has just pushed. An id that names
+        // nothing at all keeps the refusal the check produced.
+        if (takesInput && check.argsError != null && inputRef != null) {
+          const found = findToolResult(resultHistory(), inputRef, { items: recallItems(), kept: keptItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
+          if (found.ok) { check.input = found; check.argsError = null; }
+        }
+        // The refusal branches, in the order the sequential loop took them.
+        if (withheld.has(check.tc.name)) { withheldRefusal(check); continue; }
+        if (!check.callParse.ok) { malformedRefusal(check); continue; }
+        if (check.argsError != null) { argsErrorRefusal(check); continue; }
+        if (check.notLoaded) {
+          // "Load it first": not run, no y/n. The check skipped the schema (the load
+          // refusal is the one that matters), so the walk settles it with the
+          // executing path's throw, here in place rather than inside it.
+          const detail = notLoadedError(check.tc.name);
+          const args = check.callParse.args;
+          refuse(check, { id: check.tc.id, name: check.tc.name, args, write: false, outcome: 'error', detail }, modelToolResult('error', detail), args, false);
+          continue;
+        }
+        if (check.write && typeof opts.confirmWrite !== 'function') { noConfirmDecline(check); continue; }
+        // The executing path: the y/n (if any), the tool, the result.
+        const out = await runOne(idx);
+        current.push(out.message);
+        if (out.work) workAt = current.length - 1;
+        toolRuns.push(out.run);
+        opts.onToolRun?.(out.run);
       }
+      await flush();
       // The plan says what the turn works on only when the model marks it. A round in
       // which work ran (a call that came back ok or applied, any tool but the
       // bookkeeping ones — `todo` and `set_outcome`) while
