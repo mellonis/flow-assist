@@ -20,7 +20,11 @@ import { SESSION_VERSION, acquireLock, lockPath, newSessionId, releaseLock, save
 import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
-const settleUntil = (ok: () => boolean, ms = 5_000) => settleUntilShared(ok, { ms: Math.min(ms, 5_000) });
+// Poll cap: an ordinary poll fails fast at 5 s; a real-path wait (above the old 20 s
+// default) keeps its own number — a daemon round trip under full-gate load once
+// exceeded 20 s, so those do not wear the cap.
+const wait = (ms: number) => (ms > 20_000 ? ms : 5_000);
+const settleUntil = (ok: () => boolean, ms = 5_000) => settleUntilShared(ok, { ms: wait(ms) });
 // The daemon path is a real process, a real socket and an HTTP stub. A round trip
 // measures ~0.1 s standalone and ~0.4 s under 8 loaders (this wave's measurement) — this
 // budget is NOT that number: it is the contention floor. One round trip exceeded 20 s on
@@ -35,7 +39,7 @@ const handedBackRow = (rows: Array<Record<string, unknown>>, key: string): Recor
 // A condition that may need a verb answered between reads (a job list, the daemon's own
 // disk): polled on a real timer, bounded, and failing with its own name.
 async function until(ok: () => boolean | Promise<boolean>, ms = 5_000): Promise<void> {
-  await settleUntilShared(ok, { ms: Math.min(ms, 5_000) }, 'the daemon path’s condition');
+  await settleUntilShared(ok, { ms: wait(ms) }, 'the daemon path’s condition');
 }
 // `p` bounded by `ms`: the timer is cleared when `p` settles first, so a race leaves
 // nothing holding the loop and no retry timer lingers behind the answer.
