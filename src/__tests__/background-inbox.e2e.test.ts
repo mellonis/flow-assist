@@ -134,7 +134,9 @@ test('three results arriving during one turn land after it, and ONE follow-up tu
 
 test('a result arriving while the person has a message queued is read in that message\'s turn, with no extra turn', async () => {
   const { model, ui } = await armed();
-  // The answer round holds: the person queues a message and a result arrives meanwhile.
+  // The answer round holds: the person queues a message and a result arrives meanwhile —
+  // the strip shows the waiting result at once (◆), and it rides along when the queued
+  // message goes out.
   model.script([{ hold: true }, { text: 'First answer.' }], [{ text: 'Read both.' }]);
   await ui.type('next thing');
   await ui.press('return');
@@ -143,7 +145,8 @@ test('a result arriving while the person has a message queued is read in that me
   await ui.press('return');
   post!('d finished:\nresult D');
   await settle(10);
-  expect(ui.backend.lastFrame).not.toContain('result D');
+  // Arrival is visible at once; delivery waits for the queued message's turn.
+  expect(ui.backend.lastFrame).toContain('◆ a plugin: d finished: result D');
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('Read both.'));
   await pastTick();
@@ -235,7 +238,8 @@ test('a pending y/n holds the inbox; the result lands and its turn runs once it 
   model.script([{ text: 'Saw it after the y/n.' }]);
   post!('g finished:\nresult G');
   await pastTick();
-  expect(ui.backend.lastFrame).not.toContain('result G');
+  // Arrival is visible at once (the pending y/n holds only its delivery); at 'n' the turn runs.
+  expect(ui.backend.lastFrame).toContain('◆ a plugin: g finished: result G');
   expect(model.requests).toHaveLength(2);
   await ui.press('n');
   await settleUntil(() => ui.backend.lastFrame.includes('Saw it after the y/n.'));
