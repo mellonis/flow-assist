@@ -32,7 +32,7 @@ import { compactionInstruction, retryNote, summaryProblem } from './compaction.j
 import { claimedToolNames, hasToolMarkup, markupToolNames, stripToolMarkup } from './tool-markup.js';
 import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT } from './rounds.js';
 
-export { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, TASK_ROUNDS_DEFAULT, maxRoundsOf, maxTurnTokensOf, taskRoundsOf } from './rounds.js';
+export { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, TASK_ROUNDS_DEFAULT, maxRoundsOf, maxTurnTokensOf, taskRoundsOf, parallelToolCallsOf, parallelRunsOf } from './rounds.js';
 import { estimateTokens } from './context-meter.js';
 import { CEILING_FALLBACK, THINKING_CAP_DEFAULT, type ThinkingConfig } from './llm-endpoint.js';
 import {
@@ -285,6 +285,15 @@ export interface AgentOpts {
   // here so a caller that says nothing still caps. A tool's own `maxResultChars`
   // overrides it per call, clamped to the hard ceiling.
   toolResultMaxChars?: number;
+  // Whether the model is steered to emit several tool calls per round (the
+  // `parallel_tool_calls` wire field, src/assistant/agent.ts body assembly):
+  // undefined sends nothing and the provider's own default holds, from
+  // `ai.parallelToolCalls`.
+  parallelToolCalls?: boolean;
+  // Whether a round's independent read-only calls may run concurrently
+  // (src/assistant/agent.ts tool-call loop), from `ai.parallelRuns` — on unless the
+  // person set false; writes and the host's own shell tools never join a batch.
+  parallelRuns?: boolean;
   // The limits a tool's returned images are held to (src/assistant/tool-images.ts),
   // from `ai.images` — the attachment limits: per image `maxBytes`, per result
   // `maxPerMessage`, and none at all with `enabled` false. A caller that says nothing
@@ -899,6 +908,8 @@ export async function agentChat(
     toolLoading = 'all',
     toolSet = createToolSet(),
     toolResultMaxChars = TOOL_RESULT_MAX_CHARS_DEFAULT,
+    parallelToolCalls,
+    parallelRuns = true,
     imageLimits: limits = { ...IMAGE_DEFAULTS },
     modelImages = true,
     requestTail,

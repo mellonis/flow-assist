@@ -33,3 +33,18 @@ export function taskRoundsOf(ai: unknown): number {
 export function maxTurnTokensOf(ai: unknown): number {
   return wholeOrDefault((ai as { maxTurnTokens?: unknown } | undefined)?.maxTurnTokens, MAX_TURN_TOKENS_DEFAULT);
 }
+
+// The two parallel keys (issue #181), resolved in `agentChat` like the caps above.
+// `parallelToolCallsOf` — undefined unless the person set a boolean: unset sends no
+// `parallel_tool_calls` field on the wire and the provider's own default holds.
+// `parallelRunsOf` — ON unless the person set false: the host may run a round's
+// independent read-only calls concurrently; false returns the sequential walk.
+export function parallelToolCallsOf(ai: unknown): boolean | undefined {
+  const v = (ai as { parallelToolCalls?: unknown } | undefined)?.parallelToolCalls;
+  return typeof v === 'boolean' ? v : undefined;
+}
+
+export function parallelRunsOf(ai: unknown): boolean {
+  const v = (ai as { parallelRuns?: unknown } | undefined)?.parallelRuns;
+  return typeof v === 'boolean' ? v : true;
+}

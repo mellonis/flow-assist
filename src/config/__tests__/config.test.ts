@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { hostConfigSchema } from '../schema';
 import { z } from 'zod';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getDeep, setDeep, unsetDeep, parseValue, validateConfigWriteValue, configWarnings, saveConfigSetting, saveConfigUnset, configDir, hostStateDir, loadConfig, acceptedConfigPath, configMarks } from '../load';
 import { oldThemeKeys } from '../../playback/palette-config';
+import { parallelToolCallsOf, parallelRunsOf } from '../../assistant/agent';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +69,43 @@ test('config set ai.peerFollowUp takes a boolean, unset inherits backgroundFollo
   // No mark on it: `ai` is the leash root and the read is per landing — it applies
   // live, as `ai.backgroundFollowUp` has none.
   expect(configMarks(hostConfigSchema, 'ai.peerFollowUp')).toMatchObject({ maySet: null, maySave: null, restart: false });
+});
+
+test('schema parses ai.parallelToolCalls and ai.parallelRuns as optional booleans', () => {
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelToolCalls', true)).toEqual({ ok: true, value: true });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelToolCalls', false)).toEqual({ ok: true, value: false });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelRuns', true)).toEqual({ ok: true, value: true });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelRuns', false)).toEqual({ ok: true, value: false });
+  // Both read as unset on a config without them — the unset default holds.
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelToolCalls', 'yes').ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelRuns', 'yes').ok).toBe(false);
+  expect(hostConfigSchema.safeParse({}).success).toBe(true);
+  // No mark on either: `ai` is the leash root and both are read with every turn.
+  expect(configMarks(hostConfigSchema, 'ai.parallelToolCalls')).toMatchObject({ maySet: null, maySave: null, restart: false });
+  expect(configMarks(hostConfigSchema, 'ai.parallelRuns')).toMatchObject({ maySet: null, maySave: null, restart: false });
+});
+
+test('parallelToolCallsOf and parallelRunsOf read what the schema parsed, leniently', () => {
+  // Unset: the wire field is not sent; runs default ON — false is the opt-out.
+  expect(parallelToolCallsOf(undefined)).toBeUndefined();
+  expect(parallelToolCallsOf({})).toBeUndefined();
+  expect(parallelToolCallsOf({ parallelToolCalls: undefined })).toBeUndefined();
+  expect(parallelRunsOf(undefined)).toBe(true);
+  expect(parallelRunsOf({})).toBe(true);
+  // Set: the value itself.
+  expect(parallelToolCallsOf({ parallelToolCalls: true })).toBe(true);
+  expect(parallelToolCallsOf({ parallelToolCalls: false })).toBe(false);
+  expect(parallelRunsOf({ parallelRuns: false })).toBe(false);
+  expect(parallelRunsOf({ parallelRuns: true })).toBe(true);
+  // Garbage falls back like the other `*Of` helpers — never a throw.
+  expect(parallelToolCallsOf('garbage')).toBeUndefined();
+  expect(parallelToolCallsOf(null)).toBeUndefined();
+  expect(parallelToolCallsOf({ parallelToolCalls: 'yes' })).toBeUndefined();
+  expect(parallelToolCallsOf({ parallelToolCalls: 1 })).toBeUndefined();
+  expect(parallelRunsOf('garbage')).toBe(true);
+  expect(parallelRunsOf(null)).toBe(true);
+  expect(parallelRunsOf({ parallelRuns: 'no' })).toBe(true);
+  expect(parallelRunsOf({ parallelRuns: 0 })).toBe(true);
 });
 
 test('config set ai.retryDelay takes 0 to 60 seconds', () => {
@@ -180,6 +218,23 @@ test('where the chat is — its mode and its panel — is a setting `config set`
   // The key a config written before the modes still has: read as `mode: full`.
   expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.fullscreen', true, plugins)).toEqual({ ok: true, value: true });
   expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.fullscreen', 'yes', plugins).ok).toBe(false);
+});
+
+// The descriptions the config_schema tool renders: the schema keys exist and the
+// model is told what each does (the listing pattern of
+// src/loader/__tests__/tools.test.ts, here beside the schema suite).
+test('config_schema lists both parallel keys with their descriptions', async () => {
+  const { assembleToolRegistry } = await import('../../loader/tools');
+  const dir = mkdtempSync(join(tmpdir(), 'fa-cfgschema-parallel-'));
+  const local = join(dir, 'config.local.json');
+  writeFileSync(local, '{}');
+  const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
+  const out = String(await reg.exec('config_schema', { key: 'ai' }, { configLocalPath: local }));
+  expect(out).toMatch(/- ai\.parallelToolCalls: true\|false — unset \(default: /);
+  expect(out).toMatch(/- ai\.parallelRuns: true\|false — unset \(default: /);
+  expect(out).toContain('parallel_tool_calls');
+  expect(out).toContain('read-only');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 // "A test never reaches the person's own files": under `bun test` the settings are read

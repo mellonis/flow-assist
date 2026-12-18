@@ -167,6 +167,16 @@ export const hostConfigSchema = z.object({
     // the rest, which the model loads by name (src/assistant/tool-loading.ts). 'all':
     // every tool in full on every request.
     toolLoading: z.enum(['all', 'onDemand']).optional(),
+    // Steers the MODEL to emit several tool calls in one message: sent as
+    // `parallel_tool_calls` on the OpenAI-compatible wire only while tools are active.
+    // Unset sends nothing and the provider's own default holds; on the Anthropic wire
+    // it is a no-op (src/assistant/agent.ts, the body assembly).
+    parallelToolCalls: z.boolean().optional().describe('unset — the model is not steered: no parallel_tool_calls field is sent and the provider\'s own default holds; true — the model is asked to emit several tool calls in one message on the OpenAI-compatible wire (sent only while tools are active; a no-op on the Anthropic wire); false — one tool call per message. The person\'s, read with every turn'),
+    // The HOST may execute a round's independent read-only tool calls concurrently
+    // (src/assistant/agent.ts, the tool-call loop): on unless false — writes, every
+    // pre-execution refusal and the host's own shell tools (one shared cwd) stay
+    // sequential; false returns the sequential walk for the whole turn.
+    parallelRuns: z.boolean().optional().describe('true — the host may run a round\'s independent read-only tool calls concurrently (writes and the host\'s own shell tools stay sequential, each write with its own y/n); false — one call after another. On by default; the person\'s, read with every turn'),
     // A background task's result lands in the chat when the running turn ends, and
     // one turn follows for everything that landed (src/assistant/conversation.ts,
     // `Conversation.takeInbox`); `false` keeps the results as rows, read with the next message.

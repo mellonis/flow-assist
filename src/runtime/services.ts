@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { createCacheService } from './services/cache.js';
 import { createLogService } from './services/log.js';
 import { globalMemoryService } from './services/memory.js';
-import { agentChat, maxRoundsOf, maxTurnTokensOf } from '../assistant/agent.js';
+import { agentChat, maxRoundsOf, maxTurnTokensOf, parallelRunsOf, parallelToolCallsOf } from '../assistant/agent.js';
 import { copyToClipboard as platformCopy } from '../assistant/copy.js';
 import { toolLoadingMode } from '../assistant/tool-loading.js';
 import { toolResultCapFromConfig } from '../assistant/tool-result-cap.js';
@@ -326,6 +326,12 @@ export function createServices({ config, tools, repo, onExit, brainClient }: Cre
       // keeps it.
       maxRounds: maxRoundsOf(config.ai),
       maxTurnTokens: maxTurnTokensOf(config.ai),
+      // The parallel keys (issue #181): whether the model is steered to several tool
+      // calls per round (`parallel_tool_calls`, unset — nothing sent) and whether the
+      // host may run a round's read-only calls concurrently (on unless false). Defaults
+      // applied inside `agentChat`, as the caps' are.
+      parallelToolCalls: parallelToolCallsOf(config.ai),
+      parallelRuns: parallelRunsOf(config.ai),
       // A caller that names a model runs THAT model's ref: the endpoint follows it
       // (`withModel`: the provider, base URL, token of the entry the ref names) and
       // the ceilings climb the ladder at it (`answerCeiling`: the catalogue entry,

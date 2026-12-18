@@ -324,6 +324,13 @@ test('the description says when to use background and when not', () => {
   expect(d).toContain('Running as a task, or as a subagent the model started, nothing wakes you and your shells end with your run: run a command whose result you need in the foreground');
 });
 
+test('the description says independent long-running commands may run concurrently as background', () => {
+  const d = runCommandDescription({}, [], '/x');
+  expect(d).toContain('Independent long-running commands');
+  expect(d).toContain('runs them concurrently');
+  expect(d).toContain('its own confirmation');
+});
+
 test('the background parameter and shell_output say not to poll for the end', () => {
   const byName = Object.fromEntries(shellTools({}).tools.map((t) => [t.function.name, t.function]));
   const param = (byName.run_command!.parameters as { properties: { background: { description: string } } }).properties.background.description;
