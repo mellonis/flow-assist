@@ -119,6 +119,7 @@ export class ChatTarget {
   killJob(name: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.killJob(this.id, name)); }
   pushPrompt(line: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.pushPrompt(this.id, line)); }
   takeBackLast(): Promise<Awaited<ReturnType<BrainClient['takeBackLast']>> | null> { return this.verb(() => this.client.takeBackLast(this.id)); }
+  takeBackAllOwn(): Promise<Awaited<ReturnType<BrainClient['takeBackAllOwn']>> | null> { return this.verb(() => this.client.takeBackAllOwn(this.id)); }
   restoreQueue(): Promise<Awaited<ReturnType<BrainClient['restoreQueue']>> | null> { return this.verb(() => this.client.restoreQueue(this.id)); }
   holdQueue(): Promise<WriteOutcome | null> { return this.verb(() => this.client.holdQueue(this.id)); }
   releaseQueue(): Promise<WriteOutcome | null> { return this.verb(() => this.client.releaseQueue(this.id)); }

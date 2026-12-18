@@ -914,23 +914,41 @@ test('setAutoMode takes the three rungs and refuses another, in the verb\'s own 
   expect(conv.autoMode).toBe('reads');
 });
 
-test('holdQueue and releaseQueue move the last queued message, and say so when there is none', async () => {
+test('holdQueue and releaseQueue flip the queue flag, and say so when nothing own is queued', async () => {
   const model = new ScriptedModel();
   const { client, conv, id } = clientOn(model);
-  expect(await client.holdQueue(id)).toEqual({ refused: 'holdQueue: nothing is queued' });
-  expect(await client.releaseQueue(id)).toEqual({ refused: 'releaseQueue: nothing is queued' });
+  expect(await client.holdQueue(id)).toEqual({ refused: 'holdQueue: nothing of yours is queued' });
+  expect(await client.releaseQueue(id)).toEqual({ refused: 'releaseQueue: nothing of yours is queued' });
 
   conv.enqueue('first');
   conv.enqueue('second');
   expect(await client.holdQueue(id)).toEqual({ ok: true });
-  expect(conv.queue.map((q) => [q.text, q.hold ?? false])).toEqual([['first', false], ['second', true]]);
-  // Holding the message already held is a no-op, not a let-go.
+  expect(conv.held).toBe(true);
+  // Holding a queue already held is a no-op, not a let-go.
   expect(await client.holdQueue(id)).toEqual({ ok: true });
-  expect(conv.queue.at(-1)?.hold).toBe(true);
+  expect(conv.held).toBe(true);
+  expect(conv.queueWait(conv.queue, 1)).toBe('end');
 
   expect(await client.releaseQueue(id)).toEqual({ ok: true });
-  expect(conv.queue.map((q) => [q.text, q.hold ?? false])).toEqual([['first', false], ['second', false]]);
-  expect(await client.releaseQueue(id)).toEqual({ refused: 'releaseQueue: the last queued message is not held' });
+  expect(conv.held).toBe(false);
+  expect(conv.queueWait(conv.queue, 1)).toBe('step');
+  expect(await client.releaseQueue(id)).toEqual({ refused: 'releaseQueue: the queue is not held' });
+});
+
+test('takeBackAllOwn hands every own queued line back, in order, authored ones stay', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  // Nothing own queued is the queue's own state, not a failure.
+  expect(await client.takeBackAllOwn(id)).toEqual({ ok: true, texts: null });
+
+  conv.enqueue('first');
+  conv.enqueue('second');
+  conv.enqueue('model words', 'model');
+  expect(await client.takeBackAllOwn(id)).toEqual({ ok: true, texts: ['first', 'second'] });
+  expect(conv.queue.map((q) => q.text)).toEqual(['model words']);
+  // The held flag died with the last own item.
+  conv.toggleHold();
+  expect(conv.held).toBe(false);
 });
 
 test('pushPrompt appends a submitted line to the conversation\'s history once, as ↑ reads it', async () => {
@@ -1281,6 +1299,7 @@ test('the queue exits name a session, never a task, and an empty id first', asyn
   const { brain, client } = clientOn(model);
   const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'always-no', reason: 'read-only' } });
   expect(await client.takeBackLast(task.key)).toEqual({ refused: `takeBackLast: ${task.key} is not a session` });
+  expect(await client.takeBackAllOwn(task.key)).toEqual({ refused: `takeBackAllOwn: ${task.key} is not a session` });
   expect(await client.restoreQueue(task.key)).toEqual({ refused: `restoreQueue: ${task.key} is not a session` });
   expect(await client.takeBackLast('')).toEqual({ refused: 'takeBackLast: an id is required' });
   expect(await client.restoreQueue('')).toEqual({ refused: 'restoreQueue: an id is required' });

@@ -395,21 +395,36 @@ that the window is gone.
   the message back on the queue, whole and in order, for the run's end boundary;
   delivered first, then the
   automatic compaction's size check, with the message counted — a compaction keeps it
-  after the question). **⇥ on the empty field holds** the last queued message for the
-  turn's end instead, and ⇥ again lets it go at the next step; a message naming an
+  after the question). **⇥ on the empty field holds** the person's OWN queued messages
+  for the turn's end instead, and ⇥ again lets them go at the next step; the hold is ONE
+  flag over the queue (`Conversation.held`), so a correction typed while held waits with
+  the rest — the way to send one line ahead of the others is the take-back (↑), not the
+  hold. An authored queued line (a parent model's, a sibling child's — `by`) is outside
+  the flag: it never waits because of it, and ⇥ with only authored lines queued does
+  nothing. A message naming an
   image waits for the turn's end too (it goes as a message of its own, images and
   all). What is left when the turn ends goes out in order then — the head at once as a
   turn of its own (`afterTurn`'s take-up, below), a turn with no further round (an
   answer) delivering nothing mid-turn — and the first of it carries whatever waited in
-  the inbox (the two queues, below). The line over the field shows
-  the LAST one and what it waits for — `reaches the model after this step · ↑ back ·
-  ⇥ hold to end`, or `held to the turn's end · ↑ back · ⇥ release` — in a turn
-  (`queueWaits`), and `↑ takes it back` outside one (a slash command's wait); ↑ and ⇥
+  the inbox (the two queues, below). The strip above the field draws the person's own
+  queued messages one `⏎` line each (warn ink, no clustering), and UNDER them one dim
+  `◆` line each for everything that is NOT the person's own words — an authored queued
+  line with its writer named (`◆ «peer» says: …`), a waiting inbox item with its label
+  (`◆ scout: …`, at most three and then `… +K more`). The blocks hold their order
+  however the arrivals interleaved: ALL `⏎` lines stand above ALL `◆` lines — the
+  person's words are read first, and the diamond is the glyph the line wears when it
+  enters the chat as framed data. The key tails (`· ⇥ hold to end`, `· ↑ back`) ride
+  the LAST own line, the one ↑ takes back; a held queue draws `· held` on every own
+  line and its tail reads `· ⇥ release`. In a turn the tail also says what the line
+  waits for (`queueWaits`): `reaches the model after this step`, `held to the turn's
+  end`, `at the end of the turn (it names an image)`, `at the end of the turn (behind
+  an image)` (no ⇥ offered for either image state); outside a turn, `↑ takes it back ·
+  ⇥ hold to end`. ↑ and ⇥
   act only on an empty field, where they are offered. Two rules decide what waits
-  (`queueWait`, shared by the delivery and the line): **⇥ holds only the message it
-  was pressed on** — it goes at the turn's end, and messages queued after it are still
-  delivered at the next boundary (the person held that one on purpose; a correction
-  typed after it is meant to reach the model now). **A message naming an image waits
+  (`queueWait`, shared by the delivery and the line): **⇥'s flag holds every own
+  message the queue carries** — one typed while held with the ones already there (the
+  flag is the person's lever over their whole queue; the surgical path for one line is
+  the take-back). **A message naming an image waits
   for the turn's end AND keeps every message behind it waiting** — it was not held by
   choice, and delivering the later text first would reorder what the person wrote. The
   line says which: `held to the turn's end`, `at the end of the turn (it names an
@@ -453,8 +468,11 @@ that the window is gone.
   with the session and the park is not
   held by a queue (a conversation merely without a port is not left: its queue stays for
   its owner). A conversation being closed empties the queue with it (`close`): nothing is
-  ever run on into a conversation being torn down. **↑ on an EMPTY field takes the last queued
-  message back** before it steps into the history. **⇧⏎** is a newline, and so is
+  ever run on into a conversation being torn down. **↑ on an EMPTY field takes the
+  person's queued messages back** before it steps into the history: with own items
+  queued it takes ALL of them, joined by a blank line, in queue order — the way a held
+  or image-behind line returns to the next step (a re-Enter re-queues it unheld); with
+  none own it takes the LAST one, an authored line included. **⇧⏎** is a newline, and so is
   **Alt+⏎** (drawn `⌥⏎` on macOS); a blank line is kept. The hints name both, Shift
   first — `⇧⏎/⌥⏎` (`NEWLINE_KEY` in `src/views/modals.ts`, the one spelling every hint
   uses): the TTY backend asks for the kitty keyboard protocol, under which a terminal

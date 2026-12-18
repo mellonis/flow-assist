@@ -292,7 +292,7 @@ test('a queued person message and a child result at the same boundary: the perso
 test('a HELD queued message waits for the turn\'s end while a mid-turn child result rides in', async () => {
   const { model, rig, turn, messages } = await childTurn([{ text: 'Now the note.' }]);
   rig.conv.enqueue('not there, the other file');
-  rig.conv.toggleHoldLast();
+  rig.conv.toggleHold();
   expect(rig.conv.queueWait(rig.conv.queue, 0)).toBe('end');
   rig.conv.deliver(resultItem('task finished:\nall good'));
   model.release();

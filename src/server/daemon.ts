@@ -1605,8 +1605,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'holdQueue':
           case 'releaseQueue': {
-            // ⇥'s hold on the last queued message, and its let-go: the brain's queue, so a
-            // client's copy of the screen is never the truth of what waits where.
+            // ⇥'s hold on the person's own queued messages, and its let-go: the brain's
+            // queue, so a client's copy of the screen is never the truth of what waits
+            // where.
             if (!id) { refuse(peer, n, `${req.op}: an id is required`); return; }
             const moved = await (req.op === 'holdQueue' ? hub!.holdQueue(id) : hub!.releaseQueue(id));
             if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
@@ -1620,6 +1621,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const taken = await hub!.takeBackLast(id);
             if ('refused' in taken) refuse(peer, n, redactSecrets(taken.refused));
             else answer(peer, n, { text: taken.text === null ? null : redactSecrets(taken.text) });
+            return;
+          }
+          case 'takeBackAllOwn': {
+            // ↑'s other exit: EVERY own queued line back at once, in order. Each crosses a
+            // socket, so the list is redacted first, like every other line.
+            if (!id) { refuse(peer, n, 'takeBackAllOwn: an id is required'); return; }
+            const takenAll = await hub!.takeBackAllOwn(id);
+            if ('refused' in takenAll) refuse(peer, n, redactSecrets(takenAll.refused));
+            else answer(peer, n, { ownTexts: takenAll.texts === null ? null : redactDeep(takenAll.texts) });
             return;
           }
           case 'restoreQueue': {

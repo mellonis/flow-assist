@@ -654,23 +654,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           }
           const shownAuto = (): AutoMode =>
             autoWanted.current?.of === convId() ? autoWanted.current.mode : snap.autoMode;
-          // The same for ⇥'s hold, scoped to the line it was pressed on: a delivered line,
-          // a switch or the brain's own push drops the target, so a later ⇥ asks about the
-          // line it sees, not the one that is gone.
+          // The same for ⇥'s hold, scoped to the QUEUE it was pressed on: a delivery that
+          // empties the queue of own items, a switch or the brain's own push drops the
+          // target, so a later ⇥ asks about the queue it sees, not the one that is gone.
           const holdWanted = ui.useRef<{ of: string; at: number; text: string; held: boolean } | null>(null);
           if (holdWanted.current !== null) {
             const want = holdWanted.current;
             const last = snap.queued.at(-1);
             if (want.of !== convId()) holdWanted.current = null;
             else if (!last || snap.queued.length - 1 !== want.at || last.text !== want.text) holdWanted.current = null;
-            else if (last.hold === want.held) holdWanted.current = null;
+            else if (snap.held === want.held) holdWanted.current = null;
           }
           const shownHeld = (): boolean => {
             const want = holdWanted.current;
             const last = snap.queued.at(-1);
             return want !== null && want.of === convId() && snap.queued.length - 1 === want.at && last?.text === want.text
               ? want.held
-              : last?.hold === true;
+              : snap.held === true;
           };
           // A `/command` the chat runs itself joins the brain's ↑/↓ history: the verb
           // appends it with `pushHistory`'s dedup and tells the clients. The pushed read
@@ -4934,8 +4934,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // like every key below; a walk that lands where it started recalls nothing and
               // re-arms nothing.
               if (key.name === 'up' || key.name === 'down') {
-                // ↑ on an EMPTY field takes the last queued message back for editing,
-                // before history — which it reaches once the queue is empty. The bang
+                // ↑ on an EMPTY field takes the person's queued messages back for editing,
+                // before history — which it reaches once the queue is empty. With own
+                // items queued (no `by`) it takes ALL of them, joined by a blank line —
+                // the way a held ('end') or image-behind ('behind') message returns to the
+                // next step; re-Enter re-queues it unheld. With none own, today's
+                // takeBackLast stands (an authored last item comes back whole). The bang
                 // level goes to 0: a message is not a command.
                 if (key.name === 'up' && inputRef.current === '' && queued.length) {
                   histAt.current = null;
@@ -4943,14 +4947,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setBangLevel(0);
                   stampTyping();
                   disarmEsc();
-                  // The line leaves the brain's queue; the field takes it when the verb
+                  // The lines leave the brain's queue; the field takes them when the verb
                   // answers (the brain's own copy, redacted at a socket's boundary). A
                   // /resume before the answer moves the field to another session, whose
                   // text this is not — the drop rule takes the answer out whole then.
-                  void target().takeBackLast().then((fate) => {
+                  const ownQueued = queued.some((m) => !m.by);
+                  const ask = ownQueued ? target().takeBackAllOwn() : target().takeBackLast();
+                  void ask.then((fate) => {
                     if (fate === null) return;
                     if ('refused' in fate) { setError(fate.refused); host.notify(); return; }
-                    if (fate.text !== null) setField(fate.text);
+                    if (ownQueued) {
+                      const texts = (fate as { ok: true; texts: string[] | null }).texts;
+                      if (texts !== null && texts.length) setField(texts.join('\n\n'));
+                    } else {
+                      const text = (fate as { ok: true; text: string | null }).text;
+                      if (text !== null) setField(text);
+                    }
                   });
                   return true;
                 }
@@ -5101,11 +5113,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 host.notify();
                 return true;
               }
-              // ── Tab on the EMPTY field with a message queued in a turn: the last one is
+              // ── Tab on the EMPTY field with own messages queued in a turn: the QUEUE is
               // held for the turn's end, or let go at the next step again.
               if (key.name === 'tab' && !key.shift && !key.meta && !key.ctrl && inputRef.current === '' && snap.busy === 'turn' && queued.length) {
-                // ⇥ holds the last queued line to the turn's end, or lets it go at the next
-                // step again: the queue is the brain's, so the key asks it to move. The
+                // ⇥ holds the queue to the turn's end, or lets it go at the next step
+                // again: the queue is the brain's, so the key asks it to move. The
                 // target stands until the brain's push agrees, so two ⇥ in one tick count.
                 const held = shownHeld();
                 const id = convId();
@@ -5504,10 +5516,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
             },
             queued: queued.map((m) => ({ text: m.text, ...(m.by ? { by: m.by } : {}) })),
+            // The queue's ⇥ hold: ONE flag over the person's own lines, read from the
+            // drawn snapshot (absent = not held, or an older brain).
+            held: snap.held === true,
+            // The waiting inbox items, drawn dim under the queued lines: a child's result,
+            // a peer's message, a plugin's post — never the kinds that speak for
+            // themselves elsewhere (a pipeline trigger, a shell end).
+            inboxDrawn: snap.inboxDrawn ?? [],
             // What the last queued message waits for: the turn's next step, or its end
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
-            // By the delivery's own rule (`queueWait`).
-            queueWaits: queued.length && snap.busy === 'turn' ? queueWait(queued, queued.length - 1, (q) => q.image === true) : null,
+            // By the delivery's own rule (`queueWait`), with the queue's held flag.
+            queueWaits: queued.length && snap.busy === 'turn' ? queueWait(queued, queued.length - 1, (q) => q.image === true, snap.held === true) : null,
             // The title names what is on screen — the items' labels.
             subject: contextTitle(screen),
             // The model this conversation runs, after the chat's own name, with the

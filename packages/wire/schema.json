@@ -1784,6 +1784,23 @@
       ],
       "type": "object"
     },
+    "InboxDrawn": {
+      "additionalProperties": {},
+      "description": "One waiting inbox item as the chat strip draws it: the writer’s label and the first line of its text.",
+      "properties": {
+        "head": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "head"
+      ],
+      "type": "object"
+    },
     "InboxEvent": {
       "additionalProperties": {},
       "description": "What landed together in a conversation's inbox, or the outcome it declared: its count and the line an alert names.",
@@ -2900,6 +2917,19 @@
         "outcome": {
           "$ref": "#/$defs/AnswerOutcome"
         },
+        "ownTexts": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/PluginListRow"
@@ -3690,7 +3720,7 @@
     },
     "QueuedData": {
       "additionalProperties": {},
-      "description": "A message queued while something ran: who wrote it (absent is the person), whether ⇥ held it to the turn's end, and whether it names an image.",
+      "description": "A message queued while something ran: who wrote it (absent is the person), and whether it names an image. ⇥'s hold is the queue's own flag (`held` on the snapshot), never a field of a line.",
       "properties": {
         "by": {
           "anyOf": [
@@ -5091,6 +5121,9 @@
         "emptyAnswer": {
           "type": "boolean"
         },
+        "held": {
+          "type": "boolean"
+        },
         "imageBriefs": {
           "items": {
             "$ref": "#/$defs/ImageBrief"
@@ -5100,6 +5133,12 @@
         "images": {
           "items": {
             "type": "number"
+          },
+          "type": "array"
+        },
+        "inboxDrawn": {
+          "items": {
+            "$ref": "#/$defs/InboxDrawn"
           },
           "type": "array"
         },
@@ -5549,6 +5588,30 @@
       },
       "required": [
         "op"
+      ],
+      "type": "object"
+    },
+    "TakeBackAllOwnRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "takeBackAllOwn",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -6106,6 +6169,9 @@
         },
         {
           "$ref": "#/$defs/TakeBackLastRequest"
+        },
+        {
+          "$ref": "#/$defs/TakeBackAllOwnRequest"
         },
         {
           "$ref": "#/$defs/RestoreQueueRequest"

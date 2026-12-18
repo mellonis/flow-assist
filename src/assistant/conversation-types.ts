@@ -7,6 +7,7 @@ import type { ChildSlots } from './registry.js';
 import type { JobKilledBy, JobSpec, ShellJob, ShellJobs } from './shell-job.js';
 import type { AskIdentity, AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
+import { headClusters } from '../cells.js';
 import type { ContextItem } from './screen-context.js';
 import type { TurnPart } from './step.js';
 import type { ViewRecord, ViewRenderers } from './views.js';
@@ -75,9 +76,10 @@ export interface ShedMark { raw?: number }
 // person's.
 export type ReceiveFrom = 'model' | 'person' | { sibling: string };
 // A message sent to a conversation while its turn ran — the person's words, a parent
-// model's to the child it owns, or a SIBLING child's (`by` as `receive` hears it) — and
-// whether ⇥ held it to the turn's end.
-export type Queued = { text: string; hold?: boolean; by?: ReceiveFrom };
+// model's to the child it owns, or a SIBLING child's (`by` as `receive` hears it).
+// Whether the person's own ones wait for the turn's end is the QUEUE's flag
+// (`Conversation.held`), never a field of a line.
+export type Queued = { text: string; by?: ReceiveFrom };
 // When a queued message reaches the model in a running turn (`Conversation.queueWait`).
 export type QueueWait = 'step' | 'end' | 'image' | 'behind';
 
@@ -200,6 +202,11 @@ export interface SendOptions {
   origin?: 'pipeline' | 'model';
 }
 
+// One waiting inbox item, as the chat's strip draws it: the writer's label and the first
+// line of its text, single-spaced. It is drawn dim under the person's queued lines —
+// the diamond is the one the item wears as a framed data row when it reaches the model.
+export type InboxDrawn = { label: string; head: string };
+
 // What a chat draws of a conversation (`Conversation.getSnapshot`). The same object until
 // `version` moves.
 export interface ConversationSnapshot {
@@ -212,6 +219,9 @@ export interface ConversationSnapshot {
   readonly pendingConfirm: PendingConfirm | null;
   readonly pendingQuestion: AskState | null;
   readonly queued: readonly Queued[];
+  // The waiting inbox items the strip draws, beside `queued` — non-quiet, and none of the
+  // kinds another surface already speaks for (a pipeline trigger, a shell end).
+  readonly inboxDrawn: readonly InboxDrawn[];
   readonly autoMode: AutoMode;
   readonly continueOffer: boolean;
   readonly emptyAnswer: boolean; // the last turn ended with reasoning and no final text
@@ -439,6 +449,20 @@ export function peerItem(from: string, text: string): InboxItem {
 export function pipelineItem(text: string): InboxItem {
   return { kind: 'message', from: { key: 'pipeline', label: 'a pipeline trigger', what: 'pipeline' }, text, quiet: false };
 }
+// One waiting inbox item as the strip draws it: the writer's label and the first line of
+// its text, single-spaced, at most 120 clusters (`headClusters`). The kinds the queued
+// block already speaks for — a pipeline trigger, a shell end with its own toast path —
+// and quiet items (a stopped child: the person asked for no more) draw nothing. The
+// caller passes the items as they wait in the inbox; this reads nothing else.
+export function inboxDrawnRows(items: readonly InboxItem[]): InboxDrawn[] {
+  return items
+    .filter((i) => !i.quiet && (i.kind === 'message' || i.kind === 'result') && i.from.what !== 'pipeline' && i.from.what !== 'shell')
+    .map((i) => ({
+      label: headLabel(i.from.label),
+      head: headClusters(i.text.replace(/[\s\p{Cc}]+/gu, ' ').trim(), 120),
+    }));
+}
+
 // A label as the header line carries it. A model chooses it, so it stays one short line of
 // plain words: whitespace and control characters become one space, and the characters that
 // close or open the header's own brackets are dropped. Every place that puts a label into a

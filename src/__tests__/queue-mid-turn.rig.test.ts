@@ -94,7 +94,7 @@ test('↑ takes a queued message back before it is delivered', async () => {
 
 test('⇥ on the empty field holds the queued message for the turn\'s end', async () => {
   const { model, rig, turn, messages } = await heldTurn([{ text: 'Now the other file.' }]);
-  expect(rig.conv.toggleHoldLast()).toBe(true);
+  expect(rig.conv.toggleHold()).toBe(true);
   expect(rig.conv.queueWait(rig.conv.queue, 0)).toBe('end');
   model.release();
   await turn;
@@ -132,28 +132,29 @@ test('a message typed while idle goes out unframed', async () => {
   expect(wire.content).toBe('do the long thing');
 });
 
-test('⇥ holds only the message it was pressed on: a correction typed after it reaches the model mid-turn while the note waits', async () => {
+test('a held queue holds a correction typed after it: both wait for the turn\'s end, the take-back is the surgical path', async () => {
   const { model, rig, turn, messages } = await heldTurn([{ text: 'Now the note.' }]);
-  rig.conv.toggleHoldLast(); // this note, and only it, goes at the turn's end
+  rig.conv.toggleHold(); // the queue is held: this note and any correction go at the turn's end
   rig.conv.enqueue('and a correction');
   expect(rig.conv.queueWait(rig.conv.queue, 0)).toBe('end');
-  expect(rig.conv.queueWait(rig.conv.queue, 1)).toBe('step');
+  expect(rig.conv.queueWait(rig.conv.queue, 1)).toBe('end');
+  // The surgical path: ↑ takes both lines back, the queue empties, the hold dies — a
+  // re-queue starts unheld and reaches the model mid-turn again.
+  expect(rig.conv.takeBackAllOwn()).toEqual(['not there, the other file', 'and a correction']);
+  expect(rig.conv.held).toBe(false);
+  rig.conv.enqueue('and a correction');
+  expect(rig.conv.queueWait(rig.conv.queue, 0)).toBe('step');
   model.release();
   await turn;
-  await rig.until(() => rig.conv.lastAnswer() === 'Now the note.');
-  // The correction went in at the boundary, the held note waited for the end.
+  // The correction went in at the boundary; the note never went out (it is in the field).
   const wire = messages(1).at(-1)!;
   expect(wire.role).toBe('user');
   expect(String(wire.content).startsWith('and a correction\n\n')).toBe(true);
   expect(String(wire.content)).toContain('steered in mid-turn');
   expect(String(wire.content)).not.toContain('previous turn');
   expect(JSON.stringify(messages(1))).not.toContain('not there');
-  // The note waited for the end: its own turn, framed the other way.
-  const note = messages(2).at(-1)!;
-  expect(note.role).toBe('user');
-  expect(String(note.content).startsWith('not there, the other file\n\n')).toBe(true);
-  expect(String(note.content)).toContain('previous turn was running');
-  expect(String(note.content)).not.toContain('steered in mid-turn');
+  await rig.idle();
+  expect(model.requests).toHaveLength(2);
 });
 
 test('a message naming an image waits for the turn\'s end, and keeps the ones behind it waiting — the line says so for each', async () => {
@@ -303,7 +304,7 @@ test('a stopped headless session keeps its queue as the kept draft for the next 
 // turn, so the texts wait as the kept draft — a well-ended run behaves like a stopped one.
 test('a session the chat left keeps its queued texts however its run ends', async () => {
   const { model, rig, turn } = await heldTurn();
-  rig.conv.toggleHoldLast(); // ⇥-held: waits for the turn's end whatever a boundary does
+  rig.conv.toggleHold(); // ⇥-held: waits for the turn's end whatever a boundary does
   const { left } = rig.switchTo();
   model.release();
   await turn;

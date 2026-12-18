@@ -54,7 +54,7 @@ import type { ViewRenderers } from '../assistant/views.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelPanelRows, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel, effortPanelRows } from '../assistant/thinking.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -1824,15 +1824,15 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
-  // ⇥'s hold on the last queued message: held, it waits for the turn's end; let go, it
-  // reaches the model at the next step again. A conversation's queue is its own, and a
-  // message already in the state a verb asks for is a no-op, not a toggle.
+  // ⇥'s hold on the person's own queued messages: held, every one of them waits for the
+  // turn's end; let go, they reach the model at the next step again. A conversation's
+  // queue is its own, and a queue already in the state the verb asks for is a no-op,
+  // not a toggle.
   async holdQueue(id: string): Promise<WriteOutcome> {
     return this.write(() => {
       const c = this.session('holdQueue', id);
-      const last = c.queue.at(-1);
-      if (!last) return { refused: 'holdQueue: nothing is queued' };
-      if (!last.hold) c.toggleHoldLast();
+      if (!c.queue.some((q) => !q.by)) return { refused: 'holdQueue: nothing of yours is queued' };
+      if (!c.held) c.toggleHold();
       return { ok: true };
     });
   }
@@ -1840,10 +1840,9 @@ export class LocalBrainClient implements BrainClient {
   async releaseQueue(id: string): Promise<WriteOutcome> {
     return this.write(() => {
       const c = this.session('releaseQueue', id);
-      const last = c.queue.at(-1);
-      if (!last) return { refused: 'releaseQueue: nothing is queued' };
-      if (!last.hold) return { refused: 'releaseQueue: the last queued message is not held' };
-      c.toggleHoldLast();
+      if (!c.queue.some((q) => !q.by)) return { refused: 'releaseQueue: nothing of yours is queued' };
+      if (!c.held) return { refused: 'releaseQueue: the queue is not held' };
+      c.toggleHold();
       return { ok: true };
     });
   }
@@ -1852,6 +1851,13 @@ export class LocalBrainClient implements BrainClient {
   // with nothing queued answers `text: null` — its own state, not a failure.
   async takeBackLast(id: string): Promise<TakeBackOutcome> {
     return this.writeText('takeBackLast', id, (c) => ({ ok: true, text: c.takeBackLast() }));
+  }
+
+  // ↑'s other exit: EVERY own queued line back at once, in order; authored items stay
+  // queued. `texts: null` is a queue with nothing own queued — its own state, not a
+  // failure. The hold dies with the queue it described.
+  async takeBackAllOwn(id: string): Promise<TakeBackAllOwnOutcome> {
+    return this.writeText('takeBackAllOwn', id, (c) => ({ ok: true, texts: c.takeBackAllOwn() }));
   }
 
   // A failed run's exit: the whole queue back to the field, in order, the queue emptied.
@@ -2198,6 +2204,13 @@ export class LocalBrainClient implements BrainClient {
       pendingConfirm: s.pendingConfirm,
       pendingQuestion: s.pendingQuestion,
       queued: s.queued.map((q) => this.queuedOf(c, q)),
+      // The queue's ⇥ hold, one flag over the person's own lines: carried only when it
+      // stands — absent is "not held" (and a snapshot from an older brain, which had no
+      // flag at all).
+      held: c.held,
+      // The waiting inbox items the strip draws, beside `queued`. A copy: the snapshot's
+      // list is readonly and the SnapData field is not.
+      inboxDrawn: [...s.inboxDrawn],
       autoMode: s.autoMode,
       continueOffer: s.continueOffer,
       emptyAnswer: s.emptyAnswer,
@@ -2283,14 +2296,14 @@ export class LocalBrainClient implements BrainClient {
     return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}), ...aboveOf(offered.owner.getSnapshot().messages) };
   }
 
-  // One queued line as the wire carries it: its text, ⇥'s hold, who wrote it (the wire's
+  // One queued line as the wire carries it: its text, who wrote it (the wire's
   // author field — absent for the person's own line) and whether it names an
   // image the conversation holds (the line then waits for the turn's end, and so does
-  // every line behind it — `queueWait`'s rule).
-  private queuedOf(c: Conversation, q: { text: string; hold?: boolean; by?: 'model' | 'person' | { sibling: string } }): QueuedData {
+  // every line behind it — `queueWait`'s rule). ⇥'s hold is the QUEUE's flag
+  // (`Conversation.held`), carried on the snapshot beside `queued`, never per line.
+  private queuedOf(c: Conversation, q: { text: string; by?: 'model' | 'person' | { sibling: string } }): QueuedData {
     return {
       text: q.text,
-      ...(q.hold ? { hold: true } : {}),
       ...(q.by && q.by !== 'person' ? { by: q.by } : {}),
       ...(imagesInText(q.text, c.images).length ? { image: true } : {}),
     };

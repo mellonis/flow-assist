@@ -57,7 +57,7 @@ test('a queued message waits as the kept draft after a left turn ends; the park 
   const { sub, rig } = await heldTurnInA();
   rig.conv.enqueue('and one more thing');
   // Held with ⇥, so it waits for the turn's end rather than going out mid-turn.
-  rig.conv.toggleHoldLast();
+  rig.conv.toggleHold();
   const { left: a } = rig.switchTo();
   sub.release();
   await rig.until(() => sub.held);
@@ -197,7 +197,7 @@ test('a left turn that fails with a queued message puts the queue into the saved
   try {
     const { sub, rig } = await heldTurnInA();
     rig.conv.enqueue('queued while it ran');
-    rig.conv.toggleHoldLast();
+    rig.conv.toggleHold();
     const { left: a } = rig.switchTo();
     // The next request fails: the provider is gone.
     globalThis.fetch = (async () => { throw new Error('network down'); }) as unknown as typeof fetch;
@@ -215,7 +215,7 @@ test('a left turn that fails puts the queue ahead of the draft kept at the leave
     const { sub, rig } = await heldTurnInA();
     const a = rig.conv;
     a.enqueue('queued while it ran');
-    a.toggleHoldLast();
+    a.toggleHold();
     // The field held text when the person left: the port gives it up on detach.
     a.detach(rig.port);
     const typed = new DraftPort('typed at the leave');

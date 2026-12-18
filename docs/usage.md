@@ -212,10 +212,16 @@ empty field opens the work panel.
 
 ## Typing while it answers: the queue
 
-A message sent while an answer is still coming is queued (`⏎ queued`) and reaches the
+A message sent while an answer is still coming is queued (`⏎`) and reaches the
 assistant after its current step — between two tool rounds — so a correction lands
-while the work it means to steer is still going; ↑ on an empty field takes the last one
-back to edit until then, and ⇥ holds it for the end of the answer instead. Esc or
+while the work it means to steer is still going. The strip above the field draws each
+queued message on its own `⏎` line, and under them, dim, one `◆` line for everything
+that is not your own words: a line another agent wrote (named — `◆ «peer» says: …`)
+and a task or subagent whose result is still waiting (`◆ scout: …`). What waits above
+the strip is always your words first, whatever landed first. ↑ on an empty field takes
+ALL of your queued lines back into the field, joined by a blank line, to edit and send
+again; ⇥ holds every one of them for the end of the answer instead — a correction
+typed while held waits too (a held line draws `· held`, and ⇥ again releases). Esc or
 Ctrl+C stops the answer on the first press — then the waiting messages come back into
 the field instead of being sent, and so they do when a request fails. ↑/↓ walk
 everything you typed, `/commands` and `!commands` included, and the history is saved

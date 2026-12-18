@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -1569,6 +1569,23 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'takeBackLast: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `takeBackLast: ${e.message}` }),
         lost: () => resolve({ refused: 'takeBackLast: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // ↑'s other exit: EVERY own queued line back at once, in order; `texts: null` is a
+  // queue with nothing own queued. The reply carries the lines, redacted by the daemon.
+  takeBackAllOwn(id: string): Promise<TakeBackAllOwnOutcome> {
+    return new Promise<TakeBackAllOwnOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'takeBackAllOwn', id };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve({ ok: true, texts: Array.isArray(got.ownTexts) ? (got.ownTexts as unknown[]).map((t) => (typeof t === 'string' ? t : '')) : null }),
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'takeBackAllOwn: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `takeBackAllOwn: ${e.message}` }),
+        lost: () => resolve({ refused: 'takeBackAllOwn: the request was lost with the connection' }),
       });
       this.push(body);
     });

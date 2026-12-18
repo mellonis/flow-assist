@@ -39,6 +39,7 @@ import { formatDuration } from '../assistant/duration.js';
 import { sessionWhen } from '../assistant/session-text.js';
 import { headLabel } from '../assistant/conversation-types.js';
 import type { QueuedData, SessionRow } from '../server/protocol.js';
+import type { InboxDrawn } from '../assistant/conversation-types.js';
 import { outcomeStamps } from '../assistant/outcome.js';
 import { Fragment, createContext, createElement as h, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
@@ -2536,6 +2537,9 @@ export interface ChatRoomInput {
   input: string;
   cursor?: number;
   queued?: QueuedData[];
+  // The waiting inbox rows the strip draws under the queued ones (`InboxDrawn`), counted
+  // the same way the render draws them — at most three rows and a count.
+  inboxDrawn?: InboxDrawn[];
   pendingQuestion?: AskState | null;
   pendingConfirm?: ConfirmAsk | null;
   askNotice?: string | null;
@@ -2565,6 +2569,10 @@ export interface ChatRoomInput {
   attachKey?: string;
 }
 
+// The strip's `◆` lines: one per authored queued message (a line another agent wrote).
+// The count the measure reads and the render draws, so the two cannot drift.
+const authoredCount = (queued: readonly QueuedData[]): number => queued.filter((m) => !!m.by).length;
+
 // The measures of the chat's column, in one place so what is drawn and what a key may
 // act on cannot disagree. `besides` is everything in the column but the conversation and
 // the plan — the error, the queue line, the field strip (the field's place, the strip's
@@ -2574,7 +2582,7 @@ export interface ChatRoomInput {
 // `hidden`: a question, a y/n, `/context`, the pager, a watched child, the picker or a
 // command panel takes the column.
 export function chatRoom(p: ChatRoomInput) {
-  const { width, height, error = null, standing = null, where = '', input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null, imageBriefs = [], attachOpen = false, attachKey = '' } = p;
+  const { width, height, error = null, standing = null, where = '', input, cursor = 0, queued = [], inboxDrawn = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null, imageBriefs = [], attachOpen = false, attachKey = '' } = p;
   // The frame fills the area it is given — the panel, or the whole terminal.
   const boxW = width;
   const boxH = height;
@@ -2626,7 +2634,11 @@ export function chatRoom(p: ChatRoomInput) {
   // and it is not in the strip (`stripRows` below reads past it). But the plan may not
   // count on the row it takes: the conversation keeps a row of its OWN below it, so the
   // line's row joins the room the plan is measured against.
-  const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
+  // The strip's rows: one per own queued message and one per `◆` line the data block
+  // draws — the same lines the render draws, so the room kept and the room used cannot
+  // disagree.
+  const stripLines = queued.filter((m) => !m.by).length + authoredCount(queued) + Math.min(inboxDrawn.length, 3);
+  const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, stripLines ? stripLines : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
@@ -2672,6 +2684,8 @@ export function renderChatModal({
   pendingQuestion = null,
   queued = [],
   queueWaits = null,
+  inboxDrawn = [],
+  held = false,
   elapsed = 0,
   emptyNotice = '',
   continueOffer = false,
@@ -2800,6 +2814,13 @@ export function renderChatModal({
   // queued behind one that does (`behind`), neither of which ⇥ changes; null outside
   // a turn.
   queueWaits?: 'step' | 'end' | 'image' | 'behind' | null;
+  // The waiting inbox items, drawn dim under the queued lines: one `◆` row each, at most
+  // three and then a count. Same fields, same names as the snapshot's.
+  inboxDrawn?: InboxDrawn[];
+  // ⇥'s hold: ONE flag over the person's own queued lines, whatever their number. The
+  // per-line `held` spelling feeds it too (a test's shorthand); the snapshot's flag is
+  // the wire's.
+  held?: boolean;
   // The seconds of what is running NOW — a tool while one runs, the model's round
   // otherwise. The turn's own total is on the finished answer's quiet line.
   elapsed?: number;
@@ -2901,7 +2922,7 @@ export function renderChatModal({
   // is composed over the chat at the end of this render, so everything above keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen: true, docked, focused, hover, onPickRow });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
-  const props = { width, height, error, standing, where, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel, imageBriefs, attachOpen, attachKey };
+  const props = { width, height, error, standing, where, input, cursor, queued, inboxDrawn, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel, imageBriefs, attachOpen, attachKey };
   const base = chatRoom(props);
   const { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
   // The completion list starts under the caret: the gutter plus the field text before it
@@ -3093,29 +3114,61 @@ export function renderChatModal({
             promiseRest(planPromises) ? h(Text, { dim: true, color: m.warn }, `+${promiseRest(planPromises)} promises`) : null,
           )
         : null,
-      !pager && !watch && queued.length
+      !pager && !watch && (queued.length > 0 || inboxDrawn.length > 0)
         ? (() => {
-            // In a turn the line says when the message reaches the model — after the
-            // current step, or held to the turn's end — and ⇥ switches between the two.
+            // The strip's TWO blocks, the screen's mirror of what will be delivered: the
+            // person's own queued words first — one `⏎` line each, warn ink — and UNDER
+            // them everything that is not the person's own words, one dim `◆` line each
+            // (an authored queued message with its writer named, a waiting inbox item
+            // with its label). The diamond is the glyph the line wears as a framed data
+            // row when it enters the chat. The blocks hold their order however the
+            // arrivals interleaved: the person's words are read first.
             // ↑ and ⇥ act only on an empty field (in a draft they move the caret and
-            // complete), so they are offered only there.
+            // complete), so their tails are offered only there, on the LAST own line —
+            // the one ↑ takes back. In a turn the tail says when the line reaches the
+            // model — after the current step, or held to the turn's end (⇥ switches).
+            const own = queued.filter((m) => !m.by);
+            const authored = queued.filter((m) => !!m.by);
+            // The queue's ⇥ hold: ONE flag over the person's own lines, carried on the
+            // snapshot beside `queued` (the test feeds it per line — either way it is the
+            // queue's state, never a line's). The tail rides the LAST `⏎` line — the one
+            // ↑ takes back — and `· held` rides EVERY one while the queue is held. A tail
+            // that would not fit the line is cut with it, never wrapped onto a second row.
+            const isHeld = held || own.some((m) => (m as { held?: boolean }).held === true);
             const waits = queueWaits === 'end' ? ' · held to the turn\'s end' : queueWaits === 'image' ? ' · at the end of the turn (it names an image)' : queueWaits === 'behind' ? ' · at the end of the turn (behind an image)' : queueWaits === 'step' ? ' · reaches the model after this step' : '';
             const keys = input ? '' : queueWaits === 'image' || queueWaits === 'behind'
               ? ` · ${keyGlyph('up')} back`
               : queueWaits
-              ? ` · ${keyGlyph('up')} back · ${CAP.tab} ${queueWaits === 'step' ? 'hold to end' : 'release'}`
-              : ` · ${keyGlyph('up')} takes it back`;
-            // The last queued line is drawn as its author wrote it: the person's own keeps
-            // the `⏎` mark and its head byte for byte; a line another agent wrote takes the
-            // authored mark and ground (`◆`, the data family's) with its author's name
-            // after the head — never the person's typed look.
-            const last = queued.at(-1)!;
-            const who = last.by === 'model' ? 'the model: ' : last.by ? `«${headLabel(last.by.sibling)}» says: ` : '';
-            const tail = `${waits}${keys}`;
-            return h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, ...(last.by ? { backgroundColor: m.bgBg } : {}) },
-              h(Text, { bold: true, ...(last.by ? { color: m.bgAccent } : { color: m.warn }) }, `${last.by ? '◆' : CAP.enter} queued${queued.length > 1 ? ` (${queued.length})` : ''}: ${who}`),
-              h(Text, { wrap: 'truncate', ...(last.by ? {} : { color: m.warn }) }, `${queued.length > 1 ? '… ' : ''}${headClusters(last.text.replace(/[\s\p{Cc}]+/gu, ' '), Math.max(20, wrap - 16 - cellWidth(who) - tail.length))}`),
-              tail ? h(Text, { dim: true, wrap: 'truncate' }, tail) : null);
+              ? ` · ${keyGlyph('up')} back · ${CAP.tab} ${queueWaits === 'step' && !isHeld ? 'hold to end' : 'release'}`
+              : isHeld
+              ? ` · ${keyGlyph('up')} back · ${CAP.tab} release`
+              : ` · ${keyGlyph('up')} takes it back · ${CAP.tab} hold to end`;
+            const ownTail = (i: number): string => {
+              if (i === own.length - 1) return isHeld ? ` · held${waits}${keys}` : `${waits}${keys}`;
+              return isHeld ? ' · held' : '';
+            };
+            const block = (key: string) => (rows: Array<{ text: string; color?: string; dim?: boolean; bg?: string }>) =>
+              rows.map((r, i) => h(Box, { key: `${key}${i}`, flexDirection: 'row', width: '100%', flexShrink: 0 },
+                h(Text, { wrap: 'truncate', ...(r.color ? { color: r.color } : {}), ...(r.dim ? { dim: true } : {}), ...(r.bg ? { backgroundColor: r.bg } : {}) }, r.text)));
+            const inboxCap = 3;
+            const inboxRows = inboxDrawn.slice(0, inboxCap).map((r) => r.head);
+            const more = inboxDrawn.length > inboxCap ? `… +${inboxDrawn.length - inboxCap} more` : '';
+            const room = Math.max(16, wrap - 12);
+            const cut = (t: string, tail: string): string =>
+              `${headClusters(t.replace(/[\s\p{Cc}]+/gu, ' '), room - cellWidth(tail))}${tail}`;
+            return h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
+              ...own.map((m, i) => block(`o${i}`)([{
+                text: cut(`${CAP.enter} ${m.text}`, ownTail(i)),
+                color: (m as { warn?: string }).warn,
+              }])[0]!),
+              ...authored.map((m, i) => block(`a${i}`)([{
+                text: cut(`◆ ${m.by === 'model' ? 'the model: ' : m.by ? `«${headLabel(m.by.sibling)}» says: ` : ''}${m.text}`, ''),
+                dim: true,
+              }])[0]!),
+              ...inboxRows.map((head, i) => block(`i${i}`)([{
+                text: cut(`◆ ${inboxDrawn[i]!.label}: ${head}`, i === inboxRows.length - 1 ? (more ? ` · ${more}` : '') : ''),
+                dim: true,
+              }])[0]!));
           })()
         : null,
       // The field strip: the field (or the y/n or the question that stands in its place),
@@ -4324,7 +4377,7 @@ export function pendingChatRows({ width, question, confirm, notice = 0, watchNot
   const wrap = chatWrapWidth(width);
   const block = question ? askBlockRows(question, wrap) : notice && !confirm ? notice : confirmBlockRows(confirmView(confirm!, wrap), wrap);
   const planRows = question ? 0 : planBlockRows({ ...planView(todo ?? []), promises });
-  const parts = [1, 1 + (watchNotice ? 1 : 0), planRows, queued ? 1 : 0, block].filter((n) => n > 0);
+  const parts = [1, 1 + (watchNotice ? 1 : 0), planRows, queued || 0 ? Math.max(1, queued) : 0, block].filter((n) => n > 0);
   // The frame's border and its top padding, the parts, a gap between each two — the block
   // and the status row are separate parts and the strip really carries the gap row
   // between them.

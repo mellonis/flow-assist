@@ -115,13 +115,15 @@ test('two ⇥ in one tick hold the last line and then let it go again when the b
   await settleUntil(() => ui.backend.lastFrame.includes('Adjusted.'));
 });
 
-test('the queue line describes the last message: a correction typed after a held one goes after this step', async () => {
+test('a held queue holds a correction typed after it: both lines read held, ⇥ releases', async () => {
   const { model, ui } = await heldTurn();
-  await ui.press('tab'); // this note, and only it, goes at the turn's end
+  await ui.press('tab'); // the queue is held: this note and any correction go at the turn's end
   await ui.type('and a correction');
   await ui.press('return');
-  // The line describes the last message: it goes after this step.
-  expect(ui.backend.lastFrame).toMatch(/queued \(2\): … and a correction · reaches the model after this step/);
+  // The hold is one flag over the person's own messages: both lines carry `· held`, and
+  // the tail (the last line's, the one ↑ takes back whole) names ⇥ release.
+  expect(ui.backend.lastFrame).toMatch(/⏎ not there, the other file · held/);
+  expect(ui.backend.lastFrame).toMatch(/⏎ and a correction · held · held to the turn's end · ↑ back · ⇥ release/);
   model.script([{ text: 'Now the note.' }]);
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('Now the note.'));
@@ -158,7 +160,7 @@ test('a take-back reply that lands after /resume does not write into the new fie
   const gate = new Promise<void>((r) => { open = r; });
   const model = new ScriptedModel();
   model.script([{ text: 'X answer.' }], [{ hold: true }]);
-  const ui = await bootApp(model, 120, 30, undefined, {}, { brainClient: gatedVerb('takeBackLast', gate) });
+  const ui = await bootApp(model, 120, 30, undefined, {}, { brainClient: gatedVerb('takeBackAllOwn', gate) });
   await ui.press('F');
   await ui.type('X question');
   await ui.press('return');
@@ -171,7 +173,9 @@ test('a take-back reply that lands after /resume does not write into the new fie
   await settle(6);
   await ui.type('Y queued line');
   await ui.press('return');
-  await settleUntil(() => /queued/.test(ui.backend.lastFrame));
+  // The queued strip no longer carries the word `queued` — the lines draw bare under
+  // their glyph. The line is up when its text is.
+  await settleUntil(() => ui.backend.lastFrame.includes('Y queued line'));
   ui.backend.press({ name: 'up' });
   await ui.type('/resume 2');
   await ui.press('return');
@@ -213,7 +217,7 @@ test("a failed run's queue that lands after /resume stays out of the new field",
   await ui.press('return');
   await ui.type('Y queued line');
   await ui.press('return');
-  expect(ui.backend.lastFrame).toMatch(/queued/);
+  expect(ui.backend.lastFrame).toContain('Y queued line');
 
   failNow();
   await settleUntil(() => ui.backend.lastFrame.includes('upstream is down'));
@@ -247,7 +251,7 @@ test('a hold that lands after /resume does not apply to the new conversation', a
   await settle(6);
   await ui.type('B queued line');
   await ui.press('return');
-  await settleUntil(() => /queued/.test(ui.backend.lastFrame));
+  await settleUntil(() => ui.backend.lastFrame.includes('B queued line'));
   ui.backend.press({ name: 'tab' });
   await ui.type('/resume 2');
   await ui.press('return');

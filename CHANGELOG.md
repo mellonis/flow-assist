@@ -5,6 +5,21 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The chat's queue strip speaks in two glyphs, and ⇥ holds the whole queue.** A
+  message queued while an answer runs draws on its own `⏎` line (warn), and under them
+  one dim `◆` line each for everything that is not your own words — a queued line
+  another agent wrote (its author named) and a task or subagent result still waiting,
+  three at most and then `… +K more`. Your lines always stand above the `◆` lines,
+  whatever landed first. ⇥ on an empty field now holds the QUEUE — every message of
+  yours in it, one typed while held with the rest — instead of the one line it stood
+  on (the drawn `· held` names it, and ⇥ again releases); a line another agent wrote
+  never waits because of it. ↑ on an empty field takes ALL of your queued lines back
+  into the field, joined by a blank line — the way a held line comes back to the next
+  step — and with none of yours queued it still takes the last line back, whoever
+  wrote it. The wire carries the hold as the snapshot's `held` flag (no per-line
+  `hold` any more), the waiting items as `inboxDrawn`, and answers ↑'s new
+  `takeBackAllOwn` verb.
+
 - Nothing yet.
 
 ## 0.2.0 — 2026-12-17

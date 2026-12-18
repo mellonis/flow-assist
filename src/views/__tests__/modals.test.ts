@@ -178,9 +178,11 @@ test('a row another agent wrote is data, never the person\'s own look', async ()
   handle.unmount();
 });
 
-// The queued strip is the honesty family's last surface: a queued line another agent
-// wrote draws `◆` with its author named on the data ground, and the person's own line
-// keeps its `⏎` head byte for byte.
+// The queued strip is the honesty family's last surface, in TWO blocks by glyph: the
+// person's own queued messages wear `⏎` on the warn ink, one line each — everything
+// that is NOT the person's own words wears `◆` dim, no ground, no accent: an authored
+// queued line names its writer, a waiting inbox item names its label. `⏎` stands above
+// `◆` whatever landed first.
 test('a queued line names its author on the data look, a person\'s line is unchanged', async () => {
   const backend = new TestBackend(80, 24);
   const handle = await render(
@@ -195,12 +197,16 @@ test('a queued line names its author on the data look, a person\'s line is uncha
   const rows = backend.lastFrame.split('\n');
   const line = rows.find((r) => r.includes('patch the docs now')) ?? '';
   expect(line).not.toBe('');
-  expect(line).toContain('◆ queued: «alpha» says: patch the docs now');
-  expect(line).not.toContain(`${keyGlyph('return')} queued`);
+  // The authored class: one glyph, one dim ink — the diamond, never `queued:` and never
+  // the person's `⏎`.
+  expect(line).toContain('◆ «alpha» says: patch the docs now');
+  expect(line).not.toContain(`${keyGlyph('return')}`);
+  expect(line).not.toContain('queued:');
   const y = rows.indexOf(line);
   const mark = backend.lastBuffer!.get(line.indexOf('◆'), y).style;
-  expect(mark.fg).toBe(CHAT_DEFAULTS.bgAccent);
-  expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).toBe(CHAT_DEFAULTS.bgBg);
+  expect(mark.fg).toBeUndefined();
+  expect(mark.dim).toBe(true);
+  expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).toBeUndefined();
   expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).not.toBe(CHAT_DEFAULTS.userBg);
   handle.unmount();
   // The person's own queued line: its `⏎` head, its text flattened to one line — a NEL
@@ -210,9 +216,128 @@ test('a queued line names its author on the data look, a person\'s line is uncha
     h(renderChatModal, { ...baseChat, messages: [], queued: [{ text: 'typed\u0085line' }] as never }),
     plain,
   );
-  expect(plain.lastFrame).toContain(`${keyGlyph('return')} queued: typed line`);
+  expect(plain.lastFrame).toContain(`${keyGlyph('return')} typed line`);
   expect(plain.lastFrame).not.toContain('◆');
   h2.unmount();
+});
+
+// (a) The strip's two blocks in delivery order: the person's queued `⏎` line in the warn
+// ink, and UNDER it the waiting child result as a dim `◆ <label>: <head>` row — the
+// glyph is the one the line will wear when it enters the chat as framed data.
+test('a waiting child result draws a dim ◆ row under the queued ⏎ line', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      theme: { chat: CHAT_DEFAULTS },
+      messages: [],
+      queued: [{ text: 'check the diff next' }] as never,
+      inboxDrawn: [{ label: 'scout', head: 'task finished: all good' }] as never,
+    }),
+    backend,
+  );
+  const rows = backend.lastFrame.split('\n');
+  const queuedAt = rows.findIndex((r) => r.includes('check the diff next'));
+  const inboxAt = rows.findIndex((r) => r.includes('◆ scout: task finished: all good'));
+  expect(queuedAt).toBeGreaterThan(0);
+  expect(inboxAt).toBeGreaterThan(queuedAt);
+  // The queued line keeps its warn ink; the inbox row is dim with no ground of its own.
+  const markY = rows[inboxAt]!.indexOf('◆');
+  expect(backend.lastBuffer!.get(markY, inboxAt).style.fg).toBeUndefined();
+  expect(backend.lastBuffer!.get(markY, inboxAt).style.dim).toBe(true);
+  expect(backend.lastBuffer!.get(markY, inboxAt).style.bg).toBeUndefined();
+  handle.unmount();
+});
+
+// (a4) The blocks hold their order even when arrivals interleave: a queued message typed
+// after the result landed still draws ABOVE it — the person's words are read first.
+test('an own queued message stands above an older inbox item whatever landed first', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      theme: { chat: CHAT_DEFAULTS },
+      messages: [],
+      inboxDrawn: [{ label: 'scout', head: 'the scan ended' }] as never,
+      queued: [{ text: 'typed after it landed' }] as never,
+    }),
+    backend,
+  );
+  const rows = backend.lastFrame.split('\n');
+  const queuedAt = rows.findIndex((r) => r.includes('typed after it landed'));
+  const inboxAt = rows.findIndex((r) => r.includes('the scan ended'));
+  expect(queuedAt).toBeGreaterThan(0);
+  expect(inboxAt).toBeGreaterThan(queuedAt);
+  handle.unmount();
+});
+
+// (b) Four waiting items draw three `◆` rows and fold the rest into a count.
+test('more than three waiting inbox items fold into a count', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      theme: { chat: CHAT_DEFAULTS },
+      messages: [],
+      inboxDrawn: [
+        { label: 'alpha', head: 'first' },
+        { label: 'beta', head: 'second' },
+        { label: 'gamma', head: 'third' },
+        { label: 'delta', head: 'fourth' },
+      ] as never,
+    }),
+    backend,
+  );
+  const rows = backend.lastFrame.split('\n');
+  for (const line of ['◆ alpha: first', '◆ beta: second', '◆ gamma: third']) expect(rows.some((r) => r.includes(line))).toBe(true);
+  expect(rows.some((r) => r.includes('fourth'))).toBe(false);
+  expect(rows.some((r) => r.includes('… +1 more'))).toBe(true);
+  handle.unmount();
+});
+
+// (c) With nothing waiting, no `◆` row is drawn at all.
+test('no waiting inbox items draw no ◆ row', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, { ...baseChat, theme: { chat: CHAT_DEFAULTS }, messages: [] }),
+    backend,
+  );
+  expect(backend.lastFrame).not.toContain('◆');
+  handle.unmount();
+});
+
+// (a3) The key tails ride the LAST own line — the one ↑ takes back — and a held queue
+// draws `· held` on every own line, its tail naming ⇥ release. A tail that would not fit
+// is cut, never wrapped onto the line it rides.
+test('the key tails ride the last own line; a held queue marks each own line and offers ⇥ release', async () => {
+  const renderAt = async (queued: unknown[], width = 80) => {
+    const backend = new TestBackend(width, 24);
+    const handle = await render(
+      h(renderChatModal, { ...baseChat, width, theme: { chat: CHAT_DEFAULTS }, messages: [], queued } as never),
+      backend,
+    );
+    const rows = backend.lastFrame.split('\n');
+    const own = rows.filter((r) => r.includes('a queued line'));
+    const take = { rows: own, frame: backend.lastFrame, unmount: () => handle.unmount() };
+    return take;
+  };
+  const both = await renderAt([{ text: 'a queued line' }, { text: 'a queued line' }] as never);
+  expect(both.rows).toHaveLength(2);
+  expect(both.rows[0]).toContain('a queued line');
+  expect(both.rows[0]).not.toContain(keyGlyph('up')); // no tail on the line ↑ does not take
+  expect(both.rows[1]).toContain(`· ${keyGlyph('up')} takes it back · ${keyGlyph('tab')} hold to end`);
+  both.unmount();
+  const held = await renderAt([{ text: 'a queued line', held: true }] as never);
+  expect(held.rows[0]).toContain('· held');
+  expect(held.rows[0]).toContain(`· ${keyGlyph('tab')} release`);
+  expect(held.rows[0]).not.toContain('hold to end');
+  held.unmount();
+  // Two queued, held: both lines carry `· held`, the tail rides the last one.
+  const heldTwo = await renderAt([{ text: 'a queued line', held: true }, { text: 'a queued line', held: true }] as never);
+  expect(heldTwo.rows[0]).toContain('· held');
+  expect(heldTwo.rows[1]).toContain('· held');
+  expect(heldTwo.rows[1]).toContain(`· ${keyGlyph('up')} back · ${keyGlyph('tab')} release`);
+  heldTwo.unmount();
 });
 
 // A kept question and its answer are one block, not two loose lines: both rows sit on

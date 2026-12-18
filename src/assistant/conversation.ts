@@ -44,7 +44,8 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerClosedRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, HEAVY_KEEP_TURNS, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { inboxDrawnRows } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerClosedRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, HEAVY_KEEP_TURNS, type InboxDrawn, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import { rowStatus } from './session-picker.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
@@ -92,7 +93,7 @@ export const imageKey = (r: ImageRef) => `${r.path}\0${r.sha256}`;
 
 // The fields a chat draws, each written through `draw`.
 type Drawn = 'busyDrawn' | 'toolLabel' | 'phase' | 'verb' | 'toolCount' | 'turnTokens' | 'emptyAnswer'
-  | 'continueOffer' | 'queuedDrawn' | 'autoMode' | 'confirmDrawn' | 'questionDrawn';
+  | 'continueOffer' | 'queuedDrawn' | 'inboxDrawn' | 'autoMode' | 'confirmDrawn' | 'questionDrawn';
 
 // A `/btw` ask while it runs: the controller its one request goes out under, its
 // question and mode, when it started and its limit's timer (`BTW_TIMEOUT_MS`, or the
@@ -382,6 +383,13 @@ export class Conversation {
 
   // ── what waits
   queue: Queued[] = [];
+  // Whether ⇥ holds the person's own queued messages to the turn's end. ONE flag over
+  // the queue, never a field of a line: every own message waits while it stands — one
+  // typed while held with the rest. It is set only by ⇥ (`toggleHold`), and every change
+  // that leaves no own item queued resets it; `enqueue` never touches it, so a message
+  // typed into an empty queue is always non-held. An authored item (`by`) is outside the
+  // flag: it never waits because of it.
+  held = false;
   // What waits to land: each item's text, and whether it is quiet — it starts no
   // follow-up turn (a stopped child's row).
   // `nonce`: made once when the item lands in the inbox, so its frame never changes.
@@ -484,6 +492,10 @@ export class Conversation {
   confirmDrawn: PendingConfirm | null = null;
   questionDrawn: AskState | null = null;
   queuedDrawn: Queued[] = [];
+  // The waiting inbox items as the chat last drew them (`inboxDrawnRows`), mirrored the
+  // way `queuedDrawn` mirrors the queue: the strip reads the drawn copy, never the live
+  // inbox an item leaves the moment the model reads it.
+  inboxDrawn: InboxDrawn[] = [];
   private version = 0;
   private snap: ConversationSnapshot | null = null;
   private listeners = new Set<() => void>();
@@ -506,7 +518,7 @@ export class Conversation {
         busy: this.busyDrawn ? this.busyKind : null,
         activity: { label: this.toolLabel, phase: this.phase, verb: this.verb, toolCount: this.toolCount, turnTokens: this.turnTokens },
         pendingConfirm: this.confirmDrawn, pendingQuestion: this.questionDrawn,
-        queued: this.queuedDrawn, autoMode: this.autoMode,
+        queued: this.queuedDrawn, inboxDrawn: this.inboxDrawnReadonly(), autoMode: this.autoMode,
         continueOffer: this.continueOffer, emptyAnswer: this.emptyAnswer,
       };
     }
@@ -2352,10 +2364,14 @@ export class Conversation {
     const q = String(item.text ?? '').trim();
     if (!q) return;
     this.inbox.push({ ...item, text: q, quiet: item.quiet === true, nonce: crypto.randomBytes(4).toString('hex') });
+    this.syncInbox();
     if (!this.inboxTimer) this.inboxTimer = setInterval(() => this.takeInbox(), 400);
     this.takeInbox();
   }
   clearInbox(): void { if (this.inboxTimer) { clearInterval(this.inboxTimer); this.inboxTimer = null; } }
+  // The inbox items the chat's strip draws (`InboxDrawn`): the ones the queued block does
+  // not speak for. Read once per sync; the drawn copy is what the screen holds.
+  inboxDrawnRows(): InboxDrawn[] { return inboxDrawnRows(this.inbox); }
   // ── Two queues meet at a turn's end: the person's (`queue`, delivered at
   // the next round boundary) and the inbox (`inbox`, never inside a turn but for the
   // ends of the model's own shells, `takeShellEnds`).
@@ -2386,6 +2402,7 @@ export class Conversation {
     }
     this.inbox = [];
     this.clearInbox();
+    this.syncInbox();
     const rows = keepLast ? taken.slice(0, -1) : taken;
     if (rows.length) {
       // The author rides the row event (`by`, absent = the person's own line): a peer
@@ -2421,6 +2438,7 @@ export class Conversation {
   takeShellEnds(ready = this.readyShellEnds()): Array<InboxItem & { nonce: string }> {
     if (!ready.length) return [];
     this.inbox = this.inbox.filter((i) => !ready.includes(i));
+    this.syncInbox();
     if (!this.inbox.length) this.clearInbox();
     let read = false;
     for (const i of ready) {
@@ -2447,6 +2465,7 @@ export class Conversation {
   takeChildResults(ready = this.readyChildResults()): Array<InboxItem & { nonce: string }> {
     if (!ready.length) return [];
     this.inbox = this.inbox.filter((i) => !ready.includes(i));
+    this.syncInbox();
     if (!this.inbox.length) this.clearInbox();
     return ready;
   }
@@ -2460,6 +2479,7 @@ export class Conversation {
   takePipelineTriggers(ready = this.readyPipelineTriggers()): Array<InboxItem & { nonce: string }> {
     if (!ready.length) return [];
     this.inbox = this.inbox.filter((i) => !ready.includes(i));
+    this.syncInbox();
     if (!this.inbox.length) this.clearInbox();
     return ready;
   }
@@ -2648,6 +2668,7 @@ export class Conversation {
         // ↑ took it back meanwhile. What lands then is the inbox: for a stopped run as
         // rows only — the interrupt adds no follow-up.
         if (!next) { this.takeInbox(stopped ? 'rows' : 'turn'); return; }
+        if (!this.hasOwn()) this.held = false;
         this.syncQueue();
         if (!this.confirm && !this.question) this.landInbox();
         // The model reads it framed as written while the turn that just ended ran
@@ -2676,12 +2697,30 @@ export class Conversation {
   // delivery and the queue line share. The rule is pure (`./queue-wait.ts`), so a client
   // reading the queue off the read side draws the same boundary the brain delivers by.
   queueWait(list: readonly Queued[], at: number): QueueWait {
-    return queueWait(list, at, (m) => imagesInText(m.text, this.images).length > 0);
+    return queueWait(list, at, (m) => imagesInText(m.text, this.images).length > 0, this.held);
   }
-  syncQueue(): void { this.queuedDrawn = this.queue.slice(); this.changed(true); this.deps.notify(); }
+  syncQueue(): void {
+    this.queuedDrawn = this.queue.slice();
+    this.changed(true);
+    this.deps.notify();
+  }
+  // The inbox's drawn copy, beside the queue's: what the strip reads. Every change of the
+  // inbox moves it — an item landing in it draws its row; one the model reads (a take)
+  // loses it the moment it leaves. Nothing to move tells nobody.
+  syncInbox(): void {
+    const next = this.inboxDrawnRows();
+    if (JSON.stringify(next) === JSON.stringify(this.inboxDrawn)) return;
+    this.inboxDrawn = next;
+    this.changed(true);
+    this.deps.notify();
+  }
+  // The waiting inbox items as the strip draws them, as the snapshot carries them
+  // (a readonly list; the mutable mirror is `inboxDrawn`).
+  inboxDrawnReadonly(): readonly InboxDrawn[] { return this.inboxDrawn; }
   // ⏎ while an answer is coming: queued instead of dropped. A parent model's words to its
   // child are queued the same way, with their author kept (`by`) so the frame at the
-  // delivery never reads them as the person's.
+  // delivery never reads them as the person's. The queue's hold flag is never set here: a
+  // message typed into an empty queue is always non-held.
   enqueue(text: string, by?: ReceiveFrom): void { this.queue.push({ text, ...(by ? { by } : {}) }); this.syncQueue(); }
 
   // ── the sibling channel's spin cap (`SIBLING_SEND_MAX`)
@@ -2717,25 +2756,47 @@ export class Conversation {
   takeBackLast(): string | null {
     const last = this.queue.pop();
     if (!last) return null;
+    this.takeBackOwnReset();
     this.syncQueue();
     return last.text;
   }
-  // ⇥ on the empty field in a turn: the last one held for the turn's end, or let go at
-  // the next step again. false with nothing queued.
-  toggleHoldLast(): boolean {
-    const last = this.queue.at(-1);
-    if (!last) return false;
-    this.queue = [...this.queue.slice(0, -1), { ...last, hold: !last.hold }];
+  // Whether any OWN item (no `by`) is queued: ⇥'s reach and ↑'s take-back both stop here.
+  private hasOwn(): boolean { return this.queue.some((m) => !m.by); }
+  // The hold's reset rule: a queue left with no own item holds nobody.
+  private takeBackOwnReset(): void { if (!this.hasOwn()) this.held = false; }  // ⇥ on the empty field in a turn: the person's own queued messages wait for the turn's
+  // end, or go at the next step again. false with nothing own queued — an authored item
+  // is outside the flag's reach.
+  toggleHold(): boolean {
+    if (!this.hasOwn()) return false;
+    this.held = !this.held;
     this.syncQueue();
     return true;
   }
+  // ↑ on an empty field: EVERY own queued text back, in queue order, removed from the
+  // queue; authored items stay queued. null with none own. The hold dies with the queue
+  // it described — a re-queued line starts unheld.
+  takeBackAllOwn(): string[] | null {
+    if (!this.hasOwn()) return null;
+    const texts: string[] = [];
+    const rest: Queued[] = [];
+    for (const m of this.queue) {
+      if (m.by) rest.push(m);
+      else texts.push(m.text);
+    }
+    this.queue = rest;
+    this.held = false;
+    this.syncQueue();
+    return texts;
+  }
   // The queue's texts in order, the queue emptied; null when nothing was queued. It is
   // what a run that sends nothing hands back: the field (the chat's failed restore) or
-  // the kept draft of a conversation no view holds.
+  // the kept draft of a conversation no view holds. An empty queue holds nobody: the
+  // flag dies here.
   restoreQueue(): string[] | null {
     if (!this.queue.length) return null;
     const texts = this.queue.map((m) => m.text);
     this.queue = [];
+    this.held = false;
     this.syncQueue();
     return texts;
   }

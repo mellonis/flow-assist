@@ -149,18 +149,26 @@ export interface TreeNodeData {
   shell?: ShellData;
 }
 
-// A message the person sent while something ran, whether ⇥ held it to the turn's end, and
-// whether it names an image the conversation holds — a line that waits for the turn's end
-// and keeps the lines behind it waiting too (`queueWait`'s rule), carried so a screen
-// draws the boundary without the conversation's images map.
+// A message the person sent while something ran, and whether it names an image the
+// conversation holds — a line that waits for the turn's end and keeps the lines behind it
+// waiting too (`queueWait`'s rule), carried so a screen draws the boundary without the
+// conversation's images map. ⇥'s hold is the QUEUE's flag (`Conversation.held`), carried
+// on the snapshot beside `queued` — never a field of a line.
 export interface QueuedData {
   text: string;
-  hold?: boolean;
   image?: boolean;
   // Who wrote the queued line — the model of the conversation that started the child, or
   // a sibling child (whose `{ sibling }` carries its label); absent = the person's own
   // line. A line another agent wrote never draws as the person's typed text.
   by?: 'model' | { sibling: string };
+}
+
+// One waiting inbox item, as the chat's strip draws it: the writer's label and the first
+// line of its text, single-spaced. It draws dim under the person's queued lines — the
+// diamond is the one the item wears as a framed data row when it reaches the model.
+export interface InboxDrawn {
+  label: string;
+  head: string;
 }
 
 // What waits for the person in a conversation: its own y/n or question, else the oldest
@@ -233,6 +241,12 @@ export interface SnapData {
   pendingConfirm: import('../assistant/conversation-types.js').PendingConfirm | null;
   pendingQuestion: import('../assistant/ask.js').AskState | null;
   queued: QueuedData[];
+  // ⇥'s hold: ONE flag over the person's own queued lines, whatever their number.
+  // Absent is "not held" — and a snapshot from an older brain, which carried no flag.
+  held?: boolean;
+  // The waiting inbox items the strip draws, one dim `◆` row each. Absent is a snapshot
+  // from an older brain; a screen that wants the strip reads `?? []`.
+  inboxDrawn?: InboxDrawn[];
   autoMode: import('../assistant/auto.js').AutoMode;
   continueOffer: boolean;
   emptyAnswer: boolean;
@@ -736,8 +750,10 @@ export interface NewSessionCarry {
 
 // What a queue exit did: the line ↑ handed back (`null` — nothing was queued, the queue's
 // own state, never a failure), or the texts a failed run restored to the field, or a
-// refusal in the verb's own words.
+// refusal in the verb's own words. `takeBackAllOwn` answers `texts: null | string[]` —
+// null with nothing own queued, the texts in queue order otherwise.
 export type TakeBackOutcome = { ok: true; text: string | null } | { refused: string };
+export type TakeBackAllOwnOutcome = { ok: true; texts: string[] | null } | { refused: string };
 export type RestoreQueueOutcome = { ok: true; texts: string[] } | { refused: string };
 
 // The engine state of one conversation, as its brain holds it: the plan snapshot the chat
@@ -1271,15 +1287,18 @@ export interface BrainClient {
   // The auto mode, the person's lever (`/auto`, ⇧⇥): one of the three rungs the picker
   // cycles. A value outside the vocabulary is refused, never coerced.
   setAutoMode(id: string, mode: import('../assistant/auto.js').AutoMode): Promise<WriteOutcome>;
-  // ⇥ on the empty field in a turn: the LAST queued message waits for the turn's end
-  // instead of its next step, and `releaseQueue` lets it go again at the next step. A
-  // queue with nothing queued is refused in the verb's own words.
+  // ⇥ on the empty field in a turn: the person's OWN queued messages wait for the turn's
+  // end instead of their next step, and `releaseQueue` lets them go again at the next
+  // step. A queue with nothing own queued is refused in the verb's own words.
   holdQueue(id: string): Promise<WriteOutcome>;
   releaseQueue(id: string): Promise<WriteOutcome>;
   // ↑ on an empty field: the last queued line back for editing, removed from the brain's
   // queue. `text: null` is a queue with nothing queued — the queue's own state, never a
   // failure. The line leaves the brain like every line that crosses a socket: redacted.
   takeBackLast(id: string): Promise<TakeBackOutcome>;
+  // ↑'s other exit: EVERY own queued line back at once, in order, authored items staying
+  // queued; the hold dies with them. `texts: null` is a queue with nothing own queued.
+  takeBackAllOwn(id: string): Promise<TakeBackAllOwnOutcome>;
   // A failed run hands its whole queue back to the field, in order, and the brain's queue
   // is emptied; an empty queue answers `texts: []`.
   restoreQueue(id: string): Promise<RestoreQueueOutcome>;

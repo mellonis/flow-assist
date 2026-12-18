@@ -55,7 +55,6 @@ const TreeNodeData = z.looseObject({
 
 const QueuedData = z.looseObject({
   text: z.string(),
-  hold: z.boolean().optional(),
   // The line names an image the conversation holds: it waits for the turn's end and
   // keeps the lines behind it waiting (`queueWait`), so a screen draws the boundary
   // without the conversation's images map.
@@ -64,7 +63,19 @@ const QueuedData = z.looseObject({
   // a sibling child (whose `{ sibling }` carries its label); absent is the person's own
   // line. A line another agent wrote never draws as the person's typed text.
   by: z.union([z.literal('model'), z.looseObject({ sibling: z.string() })]).optional(),
-}).meta({ id: 'QueuedData', description: "A message queued while something ran: who wrote it (absent is the person), whether ⇥ held it to the turn's end, and whether it names an image." });
+  // The per-line hold of the wire-1 shape, SENT BY NOBODY today: ⇥'s hold is the queue's
+  // own flag (`held` on the snapshot), and a client that still reads `hold` reads false
+  // on every line — the honest "no line is held by itself" of the queue rule.
+  hold: z.boolean().optional(),
+}).meta({ id: 'QueuedData', description: "A message queued while something ran: who wrote it (absent is the person), and whether it names an image. ⇥'s hold is the queue's own flag (`held` on the snapshot), never a field of a line." });
+
+// One waiting inbox item, as the chat's strip draws it: the writer's label and the first
+// line of its text, single-spaced. It draws dim under the person's queued lines — the
+// diamond is the one the item wears as a framed data row when it reaches the model.
+const InboxDrawn = z.looseObject({
+  label: z.string(),
+  head: z.string(),
+}).meta({ id: 'InboxDrawn', description: 'One waiting inbox item as the chat strip draws it: the writer\u2019s label and the first line of its text.' });
 
 // An ask's identity: the smallest thing a client can present back after losing its turn.
 // `at` is when the ask parked, `askId` is opaque and unique across a brain's restarts.
@@ -271,6 +282,13 @@ const SnapData = z.looseObject({
   pendingConfirm: PendingConfirm.nullable(),
   pendingQuestion: AskState.nullable(),
   queued: z.array(QueuedData),
+  // ⇥'s hold: ONE flag over the person's own queued lines, whatever their number.
+  // Optional so a client from before it parses; absent reads as "not held" — and as a
+  // snapshot from an older brain, which carried no flag at all.
+  held: z.boolean().optional(),
+  // The waiting inbox items the strip draws, one dim `◆` row each. Optional the same
+  // way; absent is a snapshot from an older brain, never a screen's guess.
+  inboxDrawn: z.array(InboxDrawn).optional(),
   autoMode: z.enum(['ask', 'reads', 'all']),
   continueOffer: z.boolean(),
   emptyAnswer: z.boolean(),
@@ -842,9 +860,9 @@ const ResumeRequest = request({ op: z.literal('resume'), id: z.string(), text: z
 const PostRequest = request({ op: z.literal('post'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'PostRequest' });
 // The engine state: a read of what the conversation's plan, history, queue, auto mode and
 // shell directory hold, and the verbs that move them. `setAutoMode` takes only the three
-// rungs the picker cycles; `holdQueue`/`releaseQueue` hold the LAST queued message to the
-// turn's end and let it go again; `pushPrompt` appends one submitted line to the ↑/↓
-// history the session saves.
+// rungs the picker cycles; `holdQueue`/`releaseQueue` hold the person's own queued
+// messages to the turn's end and let them go again; `pushPrompt` appends one submitted
+// line to the ↑/↓ history the session saves.
 const EngineRequest = request({ op: z.literal('engine'), id: z.string() }).meta({ id: 'EngineRequest' });
 const ContextRequest = request({ op: z.literal('context'), id: z.string() }).meta({ id: 'ContextRequest', description: '/context: the brain reads how full its next request would be.' });
 const SetModelRequest = request({ op: z.literal('setModel'), id: z.string(), model: z.string().nullable() }).meta({ id: 'SetModelRequest', description: "/model: the session's model, or null for the config's own." });
@@ -853,10 +871,12 @@ const SetAutoModeRequest = request({ op: z.literal('setAutoMode'), id: z.string(
 const HoldQueueRequest = request({ op: z.literal('holdQueue'), id: z.string() }).meta({ id: 'HoldQueueRequest' });
 const ReleaseQueueRequest = request({ op: z.literal('releaseQueue'), id: z.string() }).meta({ id: 'ReleaseQueueRequest' });
 const PushPromptRequest = request({ op: z.literal('pushPrompt'), id: z.string(), line: z.string() }).meta({ id: 'PushPromptRequest' });
-// The queue's exits: ↑ takes the last queued line back for editing and a failed run hands
+// The queue's exits: ↑ takes the last queued line back for editing (or, with
+// `takeBackAllOwn`, EVERY own line at once, authored ones staying) and a failed run hands
 // the whole queue back to the field. The answer carries the line(s), redacted at the
 // boundary like every line that leaves the daemon.
 const TakeBackLastRequest = request({ op: z.literal('takeBackLast'), id: z.string() }).meta({ id: 'TakeBackLastRequest' });
+const TakeBackAllOwnRequest = request({ op: z.literal('takeBackAllOwn'), id: z.string() }).meta({ id: 'TakeBackAllOwnRequest' });
 const RestoreQueueRequest = request({ op: z.literal('restoreQueue'), id: z.string() }).meta({ id: 'RestoreQueueRequest' });
 // The shell: the person's `!command` runs on the brain (its directory, roots and
 // process); `!cmd &` is the same verb with `background`, `cmd` the line as typed. `jobs`
@@ -1092,7 +1112,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
-  TakeBackLastRequest, RestoreQueueRequest,
+  TakeBackLastRequest, TakeBackAllOwnRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, CompletePathRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest, CloseChildRequest,
   MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
@@ -1135,6 +1155,10 @@ const OkReply = z.looseObject({
   // failed run handed to the field.
   text: z.string().nullable().optional(),
   texts: z.array(z.string()).optional(),
+  // `takeBackAllOwn`'s answer: the texts it took, null with nothing own queued. Named
+  // beside `texts` so the failed-run restore's shape (a list, `[]` when empty) never
+  // changes under an older client.
+  ownTexts: z.array(z.string()).nullable().optional(),
   // A child the person started: the node its later messages and stop name.
   node: z.string().optional(),
   // Where `/cd` left the shell — and the directory a `completePath` word is resolved in.

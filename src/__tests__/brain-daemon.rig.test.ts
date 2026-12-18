@@ -2969,9 +2969,9 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   expect(await client.takeBackLast('desk')).toEqual({ ok: true, text: 'second queued' });
   await settleUntil(() => queueNow().length === 1, 10_000);
   expect(await client.holdQueue('desk')).toEqual({ ok: true });
-  await settleUntil(() => queueNow()[0]?.hold === true, 10_000);
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')!.snap.held === true, 10_000);
   expect(await client.releaseQueue('desk')).toEqual({ ok: true });
-  await settleUntil(() => !queueNow()[0]?.hold, 10_000);
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')!.snap.held !== true, 10_000);
   expect(await client.restoreQueue('desk')).toEqual({ ok: true, texts: ['first queued'] });
   await settleUntil(() => queueNow().length === 0, 10_000);
   model.release();
