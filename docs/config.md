@@ -199,9 +199,9 @@ assistant may set or save".
   round's independent read-only tool calls together, keeping their results in the order
   the model wrote the calls. `config set ai.parallelRuns false` returns the sequential
   behaviour, one call after another. Writes and the host's own shell tools
-  (`run_command`, `cd` — they share one working directory) are always sequential, each
-  write with its own y/n; a plugin tool may declare `serial: true` to never join a
-  batch. The key is the person's — the assistant has no mark for it.
+  (e.g. `run_command`, `cd` — they share one working directory) are always
+  sequential, each write with its own y/n; a plugin tool may declare `serial: true`
+  to never join a batch — also the person's.
 - **Environment**: the host reads `LLM_TOKEN` (or the variable each provider's
   `tokenEnv` names — `ANTHROPIC_API_KEY` for a record whose `wire` is `anthropic` and
   names none) and the optional `FLOW_ASSIST_PLUGIN_REGISTRY_URL` /
