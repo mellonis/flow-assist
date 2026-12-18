@@ -2821,9 +2821,8 @@ export function renderChatModal({
   // The waiting inbox items, drawn dim under the queued lines: one `◆` row each, at most
   // three and then a count. Same fields, same names as the snapshot's.
   inboxDrawn?: InboxDrawn[];
-  // ⇥'s hold: ONE flag over the person's own queued lines, whatever their number. The
-  // per-line `held` spelling feeds it too (a test's shorthand); the snapshot's flag is
-  // the wire's.
+  // ⇥'s hold: ONE flag over the person's own queued lines, whatever their number — the
+  // queue's state (the snapshot's `held`, beside `queued`), never a line's.
   held?: boolean;
   // The seconds of what is running NOW — a tool while one runs, the model's round
   // otherwise. The turn's own total is on the finished answer's quiet line.
@@ -3134,25 +3133,26 @@ export function renderChatModal({
             const own = queued.filter((q) => !q.by);
             const authored = queued.filter((q) => !!q.by);
             // The queue's ⇥ hold: ONE flag over the person's own lines, carried on the
-            // snapshot beside `queued` (the test feeds it per line — either way it is the
-            // queue's state, never a line's). The tail rides the LAST `⏎` line — the one
+            // snapshot beside `queued`. The tail rides the LAST `⏎` line — the one
             // ↑ takes back — and `· held` rides EVERY one while the queue is held. The
             // mark and the tails are DIM (they are chrome, not the person's words): each
             // line is the text in its own ink, then the dim pieces in Text nodes of
             // their own. A tail that would not fit the line is cut with it, never
             // wrapped onto a second row.
-            const isHeld = held || own.some((q) => (q as { held?: boolean }).held === true);
             const waits = queueWaits === 'end' ? ' · held to the turn\'s end' : queueWaits === 'image' ? ' · at the end of the turn (it names an image)' : queueWaits === 'behind' ? ' · at the end of the turn (behind an image)' : queueWaits === 'step' ? ' · reaches the model after this step' : '';
+            // The ⇥ tail is offered exactly where the ⇥ handler acts — a running turn.
+            // `queueWaits` is null outside one, where the key would do nothing: a drawn
+            // key must never be a dead one.
             const keys = input ? '' : queueWaits === 'image' || queueWaits === 'behind'
               ? ` · ${keyGlyph('up')} back`
               : queueWaits
-              ? ` · ${keyGlyph('up')} back · ${CAP.tab} ${queueWaits === 'step' && !isHeld ? 'hold to end' : 'release'}`
-              : isHeld
-              ? ` · ${keyGlyph('up')} back · ${CAP.tab} release`
-              : ` · ${keyGlyph('up')} takes it back · ${CAP.tab} hold to end`;
+              ? ` · ${keyGlyph('up')} back · ${CAP.tab} ${queueWaits === 'step' && !held ? 'hold to end' : 'release'}`
+              : held
+              ? ` · ${keyGlyph('up')} back`
+              : ` · ${keyGlyph('up')} takes it back`;
             // The dim pieces of an own line: `· held` while the queue is held, and on the
             // LAST line (the one ↑ takes back) the waits note and the key tails.
-            const ownTail = (i: number): string => (isHeld ? ' · held' : '') + (i === own.length - 1 ? `${waits}${keys}` : '');
+            const ownTail = (i: number): string => (held ? ' · held' : '') + (i === own.length - 1 ? `${waits}${keys}` : '');
             const inboxCap = 3;
             const inboxRows = inboxDrawn.slice(0, inboxCap);
             const more = inboxDrawn.length > inboxCap ? ` · … +${inboxDrawn.length - inboxCap} more` : '';

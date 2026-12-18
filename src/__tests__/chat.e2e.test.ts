@@ -77,7 +77,7 @@ test('Enter while an answer is streaming queues the message, and it is sent when
   await ui.press('return');
 
   // Queued, said so, and the field is free again. Nothing was sent yet.
-  expect(ui.backend.lastFrame).toMatch(/queued.*and is CI green/);
+  expect(ui.backend.lastFrame).toContain('⏎ and is CI green');
   expect(ui.backend.lastFrame).not.toContain('❯ and is CI green');
   expect(model.requests).toHaveLength(1);
 
@@ -105,8 +105,7 @@ test('Esc stops the answer on the first press even with a message queued; the qu
   await ui.press('return');
   await ui.type('second thoughts');
   await ui.press('return');
-  expect(ui.backend.lastFrame).toMatch(/queued/);
-
+  expect(ui.backend.lastFrame).toContain('⏎ second thoughts');
   await ui.press('escape');
   await settle(24);
   // Stopped on the first press — and the queued message runs in a turn of its own,

@@ -201,8 +201,8 @@ test('a message sent during the grace queues and survives the takeover', async (
   // Sending is ordinary: the turn runs, so the drafted message queues — and the sentence
   // went with it, so the question takes the field at once.
   await ui.press('return');
-  await settleUntil(() => frameOf(ui).includes('queued'));
-  expect(frameOf(ui)).toContain('half');
+  await settleUntil(() => frameOf(ui).includes('⏎ half'));
+  expect(frameOf(ui)).toContain('⏎ half');
   expect(frameOf(ui)).toContain(BLOCK);
   expect(frameOf(ui)).not.toContain(HELD);
 

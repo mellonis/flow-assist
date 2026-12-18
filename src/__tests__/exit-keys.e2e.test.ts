@@ -209,7 +209,7 @@ test('a failed turn does not send the queue either — it comes back into the fi
   ui.app.unmount();
 });
 
-test('↑ on an empty field takes the last queued message back; with the queue empty it walks history', async () => {
+test('↑ on an empty field takes every queued message of theirs back; with the queue empty it walks history', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'one.' }], [{ text: 'Looking, ' }, { hold: true }, { text: 'done.' }], [{ text: 'ack.' }]);
   const ui = await bootApp(model, 100, 28);

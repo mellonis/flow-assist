@@ -56,7 +56,7 @@ test('a /btw aside draws ‡ rows mid-turn and splits the folded stretch', async
   await ui.type('and how do I fix it');
   await ui.press('return');
   await settle();
-  expect(frameOf(ui)).toContain('queued');
+  expect(frameOf(ui)).toContain('⏎ and how do I fix it');
 
   // On release the turn's second block lands — after the aside, so the work folds in
   // two stretches with the aside between them (settle first: the frame is read whole).

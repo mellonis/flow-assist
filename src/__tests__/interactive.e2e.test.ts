@@ -324,7 +324,7 @@ test('a message typed while the ask is being answered queues behind it, and Esc 
   await ui.type('and then?');
   await ui.press('return');
   await settle(10);
-  expect(ui.backend.lastFrame).toContain('queued');
+  expect(ui.backend.lastFrame).toContain('⏎ and then?');
   await ui.press('escape');
   await settle(20);
   // The stop ended the ask's turn; the queued message went out next as a turn of its own.

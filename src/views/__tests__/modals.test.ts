@@ -313,10 +313,10 @@ test('no waiting inbox items draw no ◆ row', async () => {
 // draws `· held` on every own line, its tail naming ⇥ release. A tail that would not fit
 // is cut, never wrapped onto the line it rides.
 test('the key tails ride the last own line; a held queue marks each own line and offers ⇥ release', async () => {
-  const renderAt = async (queued: unknown[], width = 80) => {
+  const renderAt = async (queued: unknown[], extra: Record<string, unknown> = {}, width = 80) => {
     const backend = new TestBackend(width, 24);
     const handle = await render(
-      h(renderChatModal, { ...baseChat, width, theme: { chat: CHAT_DEFAULTS }, messages: [], queued } as never),
+      h(renderChatModal, { ...baseChat, width, theme: { chat: CHAT_DEFAULTS }, messages: [], queued, ...extra } as never),
       backend,
     );
     const rows = backend.lastFrame.split('\n');
@@ -328,15 +328,21 @@ test('the key tails ride the last own line; a held queue marks each own line and
   expect(both.rows).toHaveLength(2);
   expect(both.rows[0]).toContain('a queued line');
   expect(both.rows[0]).not.toContain(keyGlyph('up')); // no tail on the line ↑ does not take
-  expect(both.rows[1]).toContain(`· ${keyGlyph('up')} takes it back · ${keyGlyph('tab')} hold to end`);
+  // Outside a turn ⇥ would do nothing, so its tail is withheld with it.
+  expect(both.rows[1]).toContain(`· ${keyGlyph('up')} takes it back`);
+  expect(both.rows[1]).not.toContain(keyGlyph('tab'));
   both.unmount();
-  const held = await renderAt([{ text: 'a queued line', held: true }] as never);
+  // In a turn the tail names what waits and the ⇥ that switches it.
+  const inTurn = await renderAt([{ text: 'a queued line' }, { text: 'a queued line' }] as never, { queueWaits: 'step' });
+  expect(inTurn.rows[1]).toContain(`· ${keyGlyph('up')} back · ${keyGlyph('tab')} hold to end`);
+  inTurn.unmount();
+  const held = await renderAt([{ text: 'a queued line' }] as never, { held: true, queueWaits: 'end' });
   expect(held.rows[0]).toContain('· held');
   expect(held.rows[0]).toContain(`· ${keyGlyph('tab')} release`);
   expect(held.rows[0]).not.toContain('hold to end');
   held.unmount();
   // Two queued, held: both lines carry `· held`, the tail rides the last one.
-  const heldTwo = await renderAt([{ text: 'a queued line', held: true }, { text: 'a queued line', held: true }] as never);
+  const heldTwo = await renderAt([{ text: 'a queued line' }, { text: 'a queued line' }] as never, { held: true, queueWaits: 'end' });
   expect(heldTwo.rows[0]).toContain('· held');
   expect(heldTwo.rows[1]).toContain('· held');
   expect(heldTwo.rows[1]).toContain(`· ${keyGlyph('up')} back · ${keyGlyph('tab')} release`);

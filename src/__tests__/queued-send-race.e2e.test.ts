@@ -40,7 +40,7 @@ test('a message queued during a !command goes out after it, and the command keep
   await ui.type('what happened?');
   await ui.press('return');
   await settle(4);
-  expect(ui.backend.lastFrame).toContain('queued');
+  expect(ui.backend.lastFrame).toContain('⏎ what happened?');
   armRace();
   await settleUntil(() => ui.backend.lastFrame.includes('Answered.'));
   globalThis.setTimeout = realSetTimeout;
@@ -61,7 +61,7 @@ test('a message queued during an answer goes out after it, and the answer keeps 
   await ui.type('two');
   await ui.press('return');
   await settle(4);
-  expect(ui.backend.lastFrame).toContain('queued');
+  expect(ui.backend.lastFrame).toContain('⏎ two');
   armRace();
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('Second answer.'));
