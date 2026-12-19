@@ -3,6 +3,13 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+- **Model discovery reads the input/output limit names some gateways use.** An
+  endpoint's `/models` naming `max_input_tokens` / `max_output_tokens` (TimeWeb
+  does) now fills the window and the answer limit the same way `max_model_len`,
+  `context_window` and `max_tokens` do; a limit named twice takes the smaller.
+
 ## 0.2.1 — 2026-12-19
 
 - **A round's read-only calls run together: `ai.parallelRuns`.** Unset (the default)

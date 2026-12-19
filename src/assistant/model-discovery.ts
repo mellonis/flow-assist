@@ -2,8 +2,8 @@
 // say about the models the config names, used to fill what the person left unset. The
 // ledger was clear that the numbers matter — a sent `max_tokens` above the family's real
 // output spec gives a degenerate round twice the room it should — and the endpoint
-// already advertises the limits (`max_tokens`, `max_model_len`, `context_window`, a Kong
-// router over vLLM-style backends), so no external catalog service is needed.
+// already advertises the limits (`max_tokens` / `max_output_tokens`, `max_model_len`,
+// `context_window`, `max_input_tokens`), so no external catalog service is needed.
 //
 // Every `ai.providers.<id>` record is asked at ITS OWN `baseUrl` with the token its
 // `tokenEnv` names — the marked-default record first, then the rest in key order — and
@@ -46,12 +46,25 @@ const FROM_ENDPOINT = "limits from the endpoint's /models";
 export const DISCOVERY_TIMEOUT_MS = 5_000;
 
 // What the endpoint's entry says about one model — only the two limits this host hand
-// on: `max_tokens` becomes `ai.models.<id>.maxTokens`, the window fields
-// (`max_model_len`, `context_window`) `ai.models.<id>.contextWindow`.
+// on: the output limit (`max_tokens`, or `max_output_tokens` where an endpoint names it
+// so) becomes `ai.models.<id>.maxTokens`, the window fields (`max_model_len`,
+// `context_window`, `max_input_tokens`) `ai.models.<id>.contextWindow`.
 export interface DiscoveredLimits { maxTokens?: number; contextWindow?: number }
 export type ModelCatalog = Map<string, DiscoveredLimits>;
 
 const posInt = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined);
+
+// The smallest of the limits the entry states, or nothing when it states none. Two
+// names for one limit are common (an endpoint re-brands its catalogue); the smaller
+// wins so an overstated figure never reaches the config.
+const smallest = (...values: unknown[]): number | undefined => {
+  let out: number | undefined;
+  for (const v of values) {
+    const n = posInt(v);
+    if (n !== undefined && (out === undefined || n < out)) out = n;
+  }
+  return out;
+};
 
 // A value as a plain record: an object, or nothing — a hand-written config may say
 // anything.
@@ -60,23 +73,29 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
 
 // The catalog out of a `/models` body: an OpenAI-style `{ data: [...] }`, or a bare
 // array. An entry is named by `id`; a limit field that is not a positive integer is not
-// a limit. When both window fields are present the SMALLER is kept — a window the
-// endpoint states too high lets the compaction counter wait past the real window.
-// A body that names no model list gives an empty catalog (the caller says so).
+// a limit. A limit the endpoint names twice takes the SMALLER — a window or an output
+// limit the endpoint states too high lets the compaction counter or the request wait
+// past the real figure. A body that names no model list gives an empty catalog (the
+// caller says so).
 export function parseModelCatalog(body: unknown): ModelCatalog {
   const out: ModelCatalog = new Map();
   const list = Array.isArray(body) ? body : Array.isArray((body as { data?: unknown } | null | undefined)?.data)
     ? (body as { data: unknown[] }).data
     : [];
   for (const raw of list) {
-    const e = raw as { id?: unknown; max_tokens?: unknown; max_model_len?: unknown; context_window?: unknown } | null | undefined;
+    const e = raw as {
+      id?: unknown;
+      max_tokens?: unknown;
+      max_output_tokens?: unknown;
+      max_model_len?: unknown;
+      context_window?: unknown;
+      max_input_tokens?: unknown;
+    } | null | undefined;
     if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !e.id.trim()) continue;
     const limits: DiscoveredLimits = {};
-    const maxTokens = posInt(e.max_tokens);
+    const maxTokens = smallest(e.max_tokens, e.max_output_tokens);
     if (maxTokens !== undefined) limits.maxTokens = maxTokens;
-    const a = posInt(e.max_model_len);
-    const b = posInt(e.context_window);
-    const window = a !== undefined && b !== undefined ? Math.min(a, b) : (a ?? b);
+    const window = smallest(e.max_model_len, e.context_window, e.max_input_tokens);
     if (window !== undefined) limits.contextWindow = window;
     if (limits.maxTokens !== undefined || limits.contextWindow !== undefined) out.set(e.id.trim(), limits);
   }

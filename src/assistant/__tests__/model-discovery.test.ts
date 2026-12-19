@@ -83,6 +83,33 @@ test('parse: the fields the endpoint advertises, window fields taken as the min'
   expect(parseModelCatalog(null).size).toBe(0);
 });
 
+test('parse: max_input_tokens and max_output_tokens name the two limits too, the min kept when both spellings appear', () => {
+  const parsed = parseModelCatalog({
+    object: 'list',
+    data: [
+      { id: 'anthropic/claude-opus-5-5', max_input_tokens: 1_000_000, max_output_tokens: 128_000 },
+      { id: 'both', max_tokens: 64_000, max_output_tokens: 16_000, max_model_len: 512_000, max_input_tokens: 262_144 },
+      { id: 'zero', max_input_tokens: 0, max_output_tokens: -1 },
+    ],
+  });
+  expect(parsed.get('anthropic/claude-opus-5-5')).toEqual({ maxTokens: 128_000, contextWindow: 1_000_000 });
+  expect(parsed.get('both')).toEqual({ maxTokens: 16_000, contextWindow: 262_144 });
+  expect(parsed.has('zero')).toBe(false);
+});
+
+test('discover: an endpoint speaking max_input_tokens / max_output_tokens fills the limits it names', async () => {
+  const ai = { providers: { timeweb: { default: true, wire: 'openai', baseUrl: 'https://api.timeweb.ai/v1', tokenEnv: 'TW', models: { 'anthropic/claude-opus-5-5': {} as { maxTokens?: number; contextWindow?: number } } } } };
+  const seen: string[] = [];
+  await discoverModelLimits(ai, {
+    env: { TW: 'secret' },
+    log: (l) => seen.push(l),
+    fetch: async () => new Response(JSON.stringify({ data: [{ id: 'anthropic/claude-opus-5-5', max_input_tokens: 1_000_000, max_output_tokens: 128_000 }] })),
+  });
+  // The output limit is capped by the built-in answer ceiling; the window is the endpoint's own.
+  expect(ai.providers.timeweb.models['anthropic/claude-opus-5-5']).toEqual({ maxTokens: ANSWER_CEILING_MAX, contextWindow: 1_000_000 });
+  expect(seen.join('\n')).toContain("limits from the endpoint's /models");
+});
+
 test('discover: a fetch that fails logs once in the failing thing\'s own words and never throws', async () => {
   const seen: string[] = [];
   const log = (line: string) => seen.push(line);
