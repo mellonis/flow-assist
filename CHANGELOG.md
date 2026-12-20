@@ -3,6 +3,13 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+- **A `run_command` result no longer repeats the command.** The call already carries
+  it; the copy in the result was a second run of every byte at the miss price (a long
+  heredoc counted twice). The directory line stays — a shell state of its own starts
+  where the call never said — and a move is still named: `Directory now: …`.
+
 ## 0.2.1 — 2026-12-19
 
 - **A round's read-only calls run together: `ai.parallelRuns`.** Unset (the default)

@@ -366,6 +366,24 @@ test('a move is shown on the result line and told to the model', () => {
   expect(kept.forModel).toContain('cd led outside the roots');
 });
 
+test('the tool result does not repeat the command; the directory it ran in stays', () => {
+  const r = { code: 0, output: 'long body\n', cut: 0, timedOut: false, stopped: false, ms: 1200 };
+  const command = "python3 - <<'EOF'\nprint('long body')\nEOF";
+  const { forTool, display, forModel } = formatShell(command, r, '/w/app');
+  // The call holds the command; repeating it would be a second copy at the miss price.
+  expect(forTool).not.toContain(command);
+  // The directory stays: a shell state of its own starts where the call never said.
+  expect(forTool).toContain('Ran in /w/app');
+  // A directory that did not move is not said twice.
+  expect(forTool).not.toContain('Directory now');
+  // The person still sees the command, and a person's own `!command` still gets it back.
+  expect(display).toContain(command);
+  expect(forModel).toContain(command);
+  // The outcome and the output ride the result.
+  expect(forTool).toContain('(exit 0');
+  expect(forTool).toContain('long body');
+});
+
 test('output is handed over as it arrives, before the command ends', async () => {
   const seen: string[] = [];
   const r = await runShell('printf a; sleep 0.2; printf b', { cwd: process.cwd(), onOutput: (c) => seen.push(c) });
