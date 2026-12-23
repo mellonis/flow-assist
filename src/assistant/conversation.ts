@@ -35,6 +35,8 @@ import { formatDuration } from './duration.js';
 // How many turns in a row a session the chat has left may start from its inbox
 // without a message from the person (`ai.leftMaxWakes` overrides it).
 export const LEFT_MAX_WAKES = 25;
+// A count with its word: `1 time`, `25 times`.
+const times = (n: number): string => `${n} ${n === 1 ? 'time' : 'times'}`;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
@@ -2535,9 +2537,9 @@ export class Conversation {
   // An item that cannot start a turn lands as a row: a quiet one, and the end of a
   // background shell that may not wake the model now (`mayWake`).
   private inboxGate(mode: 'turn' | 'rows'): {
-    home: Conversation; cap: number; trigger: boolean;
+    trigger: boolean;
     starts: (i: InboxItem) => boolean; idle: Array<InboxItem & { nonce: string }>; shellEnds: Array<InboxItem & { nonce: string }>;
-    wantsTurn: boolean; capped: boolean; turn: boolean;
+    capped: boolean; turn: boolean;
   } {
     const ai = this.deps.config().ai as { backgroundFollowUp?: unknown; peerFollowUp?: unknown } | undefined;
     const followUp = ai?.backgroundFollowUp !== false;
@@ -2565,9 +2567,10 @@ export class Conversation {
     const mayFollow = (i: InboxItem): boolean => i.from.what === 'pipeline' || (i.from.what === 'peer' ? peerFollowUp : followUp);
     const wantsTurn = idle.length < this.inbox.length && this.inbox.some((i) => starts(i) && mayFollow(i));
     // A left session's budget (`ai.leftMaxWakes`) bounds the turns it starts from its
-    // inbox on its own: at the cap the landing is rows alone, and the person is told why.
+    // inbox on its own. The cap holds a landing in every mode: a park lands what it holds
+    // (`takeInbox('rows')`), and that landing says the cap was hit.
     const capped = wantsTurn && !trigger && !this.mayStartInboxTurn();
-    return { home: this.homeSession(), cap: this.homeSession().leftMax(), trigger, starts, idle, shellEnds, wantsTurn, capped, turn: mode === 'turn' && wantsTurn && !capped };
+    return { trigger, starts, idle, shellEnds, capped, turn: mode === 'turn' && wantsTurn && !capped };
   }
   // Would the inbox start a turn now? Nothing holds it, an item in it would start a turn,
   // and the session has the budget for it. The registry's quiescence reads it, so a left
@@ -2591,7 +2594,9 @@ export class Conversation {
     if (!this.inbox.length) { this.clearInbox(); return false; }
     if (this.inboxHeld()) return false;
     if (this.kind === 'subagent' && (this.spawnedBy ?? 'model') === 'person' && !this.idleNow && !atEnd) return false;
-    const { starts, idle, shellEnds, trigger, capped, turn, home, cap } = this.inboxGate(mode);
+    const { starts, idle, shellEnds, trigger, capped, turn } = this.inboxGate(mode);
+    const home = this.homeSession();
+    const cap = home.leftMax();
     // Quiet items go first, so the item the follow-up turn answers is never one of them.
     if (idle.length && idle.length < this.inbox.length) this.inbox = [...idle, ...this.inbox.filter(starts)];
     // A turn driven by the ends of the model's own shells alone is a woken turn: it counts
@@ -2609,19 +2614,19 @@ export class Conversation {
         try {
           const id = i.job?.id ?? i.from.key;
           const endTold = this.toastedEnd.delete(id);
-          const how = woken ? 'waking the model' : `left — the model was woken ${cap} times in a row without a message from you`;
+          const how = woken ? 'waking the model' : `left — the model was woken ${times(cap)} in a row without a message from you`;
           this.deps.showMessage(endTold ? `${id} — ${how}` : `${end} — ${how}`);
           if (!endTold) this.toldWake.add(id);
         } catch { /* a toast is never fatal */ }
       }
       this.noteRow(woken
         ? `${names} ended — waking the model`
-        : `${names} ended — left — the model was woken ${cap} times in a row without a message from you, so it reads this with your next message`);
+        : `${names} ended — left — the model was woken ${times(cap)} in a row without a message from you, so it reads this with your next message`);
     }
     // A left session past its budget lands what reached it as rows, and the person is told
     // that the model reads them with the next message.
     if (capped && shellEnds.length === 0) {
-      const line = `left — the model was woken ${cap} times in a row without a message from you, so it reads this with your next message`;
+      const line = `left — the model was woken ${times(cap)} in a row without a message from you, so it reads this with your next message`;
       try { this.deps.showMessage(line); } catch { /* a toast is never fatal */ }
       this.noteRow(line);
     }

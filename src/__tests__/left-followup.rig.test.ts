@@ -56,7 +56,7 @@ test('a left session stops at ai.leftMaxWakes turns in a row; the next landing i
   expect(at.rows().some((m) => m.role === 'bg' && String(m.content).includes('three'))).toBe(true);
 });
 
-test('a message from the person resets the left budget', async () => {
+test('taking the session back on screen resets the left budget', async () => {
   const model = new ScriptedModel();
   model.script([{ hold: true }, { text: 'working' }], [{ hold: true }, { text: 'a' }], [{ text: 'back' }], [{ text: 'b' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
@@ -73,6 +73,21 @@ test('a message from the person resets the left budget', async () => {
   await rig.idle();
   back.deliver(resultItem('scout finished:\nthree'));
   await rig.until(() => model.requests.length === 4, 5_000);
+});
+
+test('an inbox turn spends the budget and does not reset it; the next landing is a row', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ hold: true }, { text: 'a' }], [{ text: 'b' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
+  const at = await leftWhileBusy(rig, model, [resultItem('scout finished:\none')]);
+  await rig.until(() => model.requests.length === 2 && model.held, 5_000); // an inbox turn, not the person's
+  at.deliver(resultItem('scout finished:\ntwo'));
+  model.release();
+  await rig.until(() => at.inbox.length === 0, 5_000);
+  await rig.until(() => !at.busy, 5_000);
+  expect(model.requests.length).toBe(2); // the inbox turn left the one turn spent
+  expect(notes(at)).toContain('left — the model was woken 1 time in a row without a message from you, so it reads this with your next message');
+  expect(at.rows().some((m) => m.role === 'bg' && String(m.content).includes('two'))).toBe(true);
 });
 
 test('the session on screen has no cap: every landing starts its turn even with ai.leftMaxWakes: 1', async () => {
