@@ -374,9 +374,12 @@ export class ConversationRegistry {
   //   it starts sets `busy` in the same synchronous step, so `queue.length || busy` covers
   //   that hop;
   // - `configAsk`: the settings-file ask is in flight. It clears a microtask after its
-  //   y/n's answer, and its loop may park the next change before that.
+  //   y/n's answer, and its loop may park the next change before that;
+  // - `inboxWantsTurn`: the inbox would start a turn now, which the end of a turn does a
+  //   macrotask after it ends. Parking lands the inbox as rows and closes the session, so
+  //   a landing that still starts a turn keeps it loaded until that turn runs.
   quiescent(c: Conversation): boolean {
-    return !c.busy && !c.hasWorkingChildren && !c.confirm && !c.question && c.queue.length === 0 && !c.configAsk;
+    return !c.busy && !c.hasWorkingChildren && !c.confirm && !c.question && c.queue.length === 0 && !c.configAsk && !c.inboxWantsTurn();
   }
   // What parks each conversation kept headless once it is quiescent: one "off" per
   // conversation, dropping every listener of its watch.
@@ -441,6 +444,7 @@ export class ConversationRegistry {
     this.keptUnread.delete(c);
     this.answerSaid.delete(c);
     c.headless = false;
+    c.resetLeftWakes();
     this.waitingSaid.delete(c);
   }
   // A conversation the chat has left, put away: what waits in its inbox lands as rows, it

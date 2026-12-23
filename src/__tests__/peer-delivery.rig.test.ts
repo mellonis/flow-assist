@@ -277,12 +277,11 @@ test('a seat-restored target with ai.peerFollowUp on runs exactly one bg follow-
   expect(String((rig.sent(-1).at(-1) as unknown as { content?: unknown }).content)).toContain('<peer n=');
 });
 
-// (e) The closed half of the boundary: a target the chat LEFT takes no turn whatever the
-// gate says — headless, its landing is a row only (takeInbox's `!this.headless` clause),
-// and the registry's park keeps the row with the session.
-test('a target the chat left keeps the landing row-only, whatever ai.peerFollowUp says', async () => {
+// (e) A target the chat LEFT takes the landing and starts its follow-up turn: the
+// turn it runs goes on to its end, then the peer landing wakes one more turn.
+test('a target the chat left takes the landing and starts its follow-up turn', async () => {
   const model = new ScriptedModel();
-  model.script([{ hold: true }, { text: 'working' }]); // one turn, never a follow-up
+  model.script([{ hold: true }, { text: 'working' }], [{ text: 'Seen.' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: true, peerFollowUp: true } });
   const at = rig.conv;
   void at.send('go'); // the target works while the message arrives
@@ -294,11 +293,12 @@ test('a target the chat left keeps the landing row-only, whatever ai.peerFollowU
   expect(left).toBe(at);
   expect(outcome).toBe('kept');
   model.release();
-  await rig.until(() => bgRows(at).length === 1 && !at.busy);
+  await rig.until(() => bgRows(at).length === 1 && model.requests.length === 2, 5_000);
+  await rig.idle();
   theRow(bgRows(at), 'after you left');
-  expect(model.requests.length).toBe(1); // the gate is on and there is still no turn
-  // Parked away with its work done, the row is kept in its session.
-  await rig.until(() => at.closed);
+  expect(at.api.filter((m) => m.role === 'bg')).toHaveLength(1);
+  // Quiescent, the watch parks it, and the row is kept in its session.
+  await rig.until(() => at.closed, 5_000);
   const s = rig.sessionFile(at.sessionId!)!;
   expect(s.messages.map((m) => String((m as { content?: unknown }).content ?? ''))).toContain(bgRows(at)[0]!);
 });

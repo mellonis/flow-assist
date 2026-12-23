@@ -32,8 +32,9 @@ import { MAX_ENDED_JOBS, type JobKilledBy, type JobSpec, type ShellJob } from '.
 import { jobEndText, jobHow } from './job-text.js';
 import { formatDuration } from './duration.js';
 
-// How many turns in a row the end of a shell may start by itself, without a message from the person.
-export const MAX_WAKES = 3;
+// How many turns in a row a session the chat has left may start from its inbox
+// without a message from the person (`ai.leftMaxWakes` overrides it).
+export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
@@ -1888,9 +1889,9 @@ export class Conversation {
   // task whose result it reads. A session's turn is never background work; a task's
   // stays under the mark `startChild` sends it with.
   send(text: string, opts?: SendOptions): Promise<boolean> {
-    // A message from the person ends a run of woken turns (`mayWake`); the inbox's own
-    // follow-up, the host's ask and a pipeline's own leg do not.
-    if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin) this.wakeRun = 0;
+    // A message from the person ends a run of left-session turns (`leftWakes`); the inbox's
+    // own follow-up, the host's ask and a pipeline's own leg do not.
+    if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin) this.homeSession().leftWakes = 0;
     const turn = () => asConversationWork(this, () => runTurn(this, text, opts));
     return this.kind === 'session' ? asForegroundWork(turn) : turn();
   }
@@ -2492,39 +2493,89 @@ export class Conversation {
   // off — and the queued message rides that wake along (`afterAnswer`). A draft in
   // the field and a closed chat hold nothing.
   inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || (this.queue.length > 0 && !this.idle); }
-  // The woken turns since the person last wrote: a background shell the model started
-  // ended while it was idle, and the end started a turn by itself.
-  private wakeRun = 0;
+  // The turns a left session has started from its inbox since the person last wrote
+  // there; read on the home session (the session the conversation belongs to).
+  private leftWakes = 0;
+  private leftMax(): number {
+    const v = (this.deps.config().ai as { leftMaxWakes?: unknown } | undefined)?.leftMaxWakes;
+    return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : LEFT_MAX_WAKES;
+  }
   // The session a conversation belongs to: itself, or the one above a subagent.
   private homeSession(): Conversation {
     let c: Conversation = this;
     while (c.parent) c = c.parent;
     return c;
   }
-  // May the end of a shell the model started start a turn of the model by itself? Only a
-  // session the chat shows (the host's one on screen; a left, headless one waits for the
-  // person — `takeInbox` starts no turn for it at all), or a subagent the person started
-  // under one, which sleeps with its session when that is left; idle and with no question
-  // drawn (`inboxHeld`, checked by the caller), and no more than MAX_WAKES times in a row
-  // without a message from the person.
-  private mayWake(): boolean {
-    if ((this.kind !== 'session' && (this.spawnedBy ?? 'model') !== 'person') || this.wakeRun >= MAX_WAKES) return false;
+  // May this conversation start a turn from its inbox now? A session on screen
+  // always may; a left one (`headless`) spends one budget for its whole tree.
+  private mayStartInboxTurn(): boolean {
     const home = this.homeSession();
-    if (home.headless) return false;
-    // A question or y/n drawn in the session above holds a subagent's wake too.
-    if (this !== home && (home.question || home.confirm)) return false;
-    const shown = home.deps.current?.();
-    return !shown || shown === home;
+    return !home.headless || home.leftWakes < home.leftMax();
   }
-  // Whether the cap of woken turns, not a left session, is what keeps this conversation's
-  // model from being woken by the end of its shell.
-  private wakeCapped(): boolean {
-    return (this.kind === 'session' || (this.spawnedBy ?? 'model') === 'person') && this.wakeRun >= MAX_WAKES;
+  resetLeftWakes(): void { this.leftWakes = 0; }
+  // May the end of a shell the model started start a turn of the model by itself? A
+  // session, or a subagent the person started under one; idle and with no question
+  // drawn (`inboxHeld`, checked by the caller). Whether a left session has budget
+  // left is `mayStartInboxTurn`'s question, not this one.
+  private mayWake(): boolean {
+    if (this.kind !== 'session' && (this.spawnedBy ?? 'model') !== 'person') return false;
+    const home = this.homeSession();
+    // A question or y/n drawn in the session above holds a subagent's wake too.
+    return !(this !== home && (home.question || home.confirm));
   }
   // A line in the list and the journal that is neither the person's nor the model's.
   private noteRow(text: string): void {
     this.journal({ t: 'row', role: 'note', text });
     this.setRows((cur) => [...cur, { role: 'note', content: text }]);
+  }
+  // What the inbox's landing stands on, read in one place (`takeInbox` decides with it,
+  // and `inboxWantsTurn` asks it): which items start a turn, which are held back, and
+  // whether a left session's budget (`ai.leftMaxWakes`) caps the landing.
+  // Quiet items start nothing: the item the follow-up turn answers is never one of them.
+  // An item that cannot start a turn lands as a row: a quiet one, and the end of a
+  // background shell that may not wake the model now (`mayWake`).
+  private inboxGate(mode: 'turn' | 'rows'): {
+    home: Conversation; cap: number; trigger: boolean;
+    starts: (i: InboxItem) => boolean; idle: Array<InboxItem & { nonce: string }>; shellEnds: Array<InboxItem & { nonce: string }>;
+    wantsTurn: boolean; capped: boolean; turn: boolean;
+  } {
+    const ai = this.deps.config().ai as { backgroundFollowUp?: unknown; peerFollowUp?: unknown } | undefined;
+    const followUp = ai?.backgroundFollowUp !== false;
+    // A peer message reads its own knob beside `ai.backgroundFollowUp`, the same `!== false`
+    // default semantics; unset it follows `ai.backgroundFollowUp`'s value. One waist read:
+    // only where peer landings decide (`starts` and `mayFollow`).
+    const peerFollowUp = ai?.peerFollowUp !== undefined ? ai.peerFollowUp !== false : followUp;
+    // A pipeline trigger always wakes a pipeline run — the trigger is the work, and a run
+    // that took it as a row would wait forever for a turn that never comes. It starts its
+    // turn whatever `ai.backgroundFollowUp` says, spends no budget of a left session and is
+    // never capped by one; every other item keeps that policy and the cap below.
+    const trigger = this.inbox.some((i) => !i.quiet && i.from.what === 'pipeline');
+    const may = this.mayWake();
+    // A peer message starts a turn by its own knob (`ai.peerFollowUp`); a quiet one
+    // never starts, and a shell's end only its own `wake` may.
+    const starts = (i: InboxItem): boolean =>
+      !i.quiet && (i.from.what === 'peer' ? peerFollowUp : i.from.what !== 'shell' || (i.wake === true && may));
+    const idle = this.inbox.filter((i) => !starts(i));
+    const shellEnds = this.inbox.filter((i) => i.from.what === 'shell' && i.wake === true && !i.quiet);
+    // The batch may spend a turn when at least one item it would send is on its kind's own
+    // knob: a pipeline trigger always (it is the work the run exists for), a peer message
+    // `ai.peerFollowUp`, the rest `ai.backgroundFollowUp`. A task's or a subagent's result
+    // follows `ai.backgroundFollowUp`, not the shell-wake rule: `mayWake` gates the ends of
+    // the model's own shells alone.
+    const mayFollow = (i: InboxItem): boolean => i.from.what === 'pipeline' || (i.from.what === 'peer' ? peerFollowUp : followUp);
+    const wantsTurn = idle.length < this.inbox.length && this.inbox.some((i) => starts(i) && mayFollow(i));
+    // A left session's budget (`ai.leftMaxWakes`) bounds the turns it starts from its
+    // inbox on its own: at the cap the landing is rows alone, and the person is told why.
+    const capped = wantsTurn && !trigger && !this.mayStartInboxTurn();
+    return { home: this.homeSession(), cap: this.homeSession().leftMax(), trigger, starts, idle, shellEnds, wantsTurn, capped, turn: mode === 'turn' && wantsTurn && !capped };
+  }
+  // Would the inbox start a turn now? Nothing holds it, an item in it would start a turn,
+  // and the session has the budget for it. The registry's quiescence reads it, so a left
+  // session whose landing is about to wake it is not parked first.
+  inboxWantsTurn(): boolean {
+    if (!this.inbox.length || this.inboxHeld()) return false;
+    if (this.kind === 'subagent' && (this.spawnedBy ?? 'model') === 'person' && !this.idleNow) return false;
+    return this.inboxGate('turn').turn;
   }
   // Takes the inbox when nothing holds it: the items land, and ONE follow-up turn
   // runs for all of them (`ai.backgroundFollowUp`, true unless set false; false
@@ -2540,44 +2591,15 @@ export class Conversation {
     if (!this.inbox.length) { this.clearInbox(); return false; }
     if (this.inboxHeld()) return false;
     if (this.kind === 'subagent' && (this.spawnedBy ?? 'model') === 'person' && !this.idleNow && !atEnd) return false;
-    const ai = this.deps.config().ai as { backgroundFollowUp?: unknown; peerFollowUp?: unknown } | undefined;
-    const followUp = ai?.backgroundFollowUp !== false;
-    // A peer message reads its own knob beside `ai.backgroundFollowUp`, the same `!== false`
-    // default semantics; unset it follows `ai.backgroundFollowUp`'s value. One waist read:
-    // only where peer landings decide (`starts` and the gate below).
-    const peerFollowUp = ai?.peerFollowUp !== undefined ? ai.peerFollowUp !== false : followUp;
-    // A pipeline trigger always wakes a pipeline run — the trigger is the work, and a run
-    // that took it as a row would wait forever for a turn that never comes. It starts its
-    // turn whatever `ai.backgroundFollowUp` says and though nobody draws the run; every
-    // other item keeps that policy and the headless rule below.
-    const trigger = this.inbox.some((i) => !i.quiet && i.from.what === 'pipeline');
-    // A conversation nobody draws starts no turn: what landed is read with the person's
-    // next message there.
-    // Quiet items go first, so the item the follow-up turn answers is never one of them;
-    // with nothing but quiet items there is no turn.
-    // An item that cannot start a turn lands as a row: a quiet one, and the end of a
-    // background shell that may not wake the model now (`mayWake`).
-    const may = this.mayWake();
-    // A peer message starts a turn by its own knob (`ai.peerFollowUp`); a quiet one
-    // never starts, and a shell's end only its own `wake` may.
-    const starts = (i: InboxItem): boolean =>
-      !i.quiet && (i.from.what === 'peer' ? peerFollowUp : i.from.what !== 'shell' || (i.wake === true && may));
-    const idle = this.inbox.filter((i) => !starts(i));
+    const { starts, idle, shellEnds, trigger, capped, turn, home, cap } = this.inboxGate(mode);
+    // Quiet items go first, so the item the follow-up turn answers is never one of them.
     if (idle.length && idle.length < this.inbox.length) this.inbox = [...idle, ...this.inbox.filter(starts)];
-    const shellEnds = this.inbox.filter((i) => i.from.what === 'shell' && i.wake === true && !i.quiet);
-    // The batch may spend a turn when at least one item it would send is on its kind's own
-    // knob: a pipeline trigger always (it is the work the run exists for), a peer message
-    // `ai.peerFollowUp`, the rest `ai.backgroundFollowUp`.
-    const mayFollow = (i: InboxItem): boolean => i.from.what === 'pipeline' || (i.from.what === 'peer' ? peerFollowUp : followUp);
-    // A task's or a subagent's result follows `ai.backgroundFollowUp` (`followUp` above),
-    // not the shell-wake rule: `mayWake` gates the ends of the model's own shells alone.
-    const turn = mode === 'turn' && (!this.headless || trigger) && idle.length < this.inbox.length && this.inbox.some((i) => starts(i) && mayFollow(i));
     // A turn driven by the ends of the model's own shells alone is a woken turn: it counts
-    // until the person writes, and the person is told. At the cap the end only lands, and
-    // the person is told that instead.
+    // until the person writes, and the person is told. At the cap the landing only lands,
+    // and the person is told that instead.
     const woken = turn && this.inbox.filter(starts).every((i) => i.from.what === 'shell');
-    const capped = !turn && shellEnds.length > 0 && mode === 'turn' && followUp && !this.homeSession().headless && this.wakeCapped();
-    if (woken || capped) {
+    if (turn && !trigger) home.leftWakes++;
+    if (woken || (capped && shellEnds.length > 0)) {
       const names = shellEnds.map((i) => i.from.label).join(', ');
       for (const i of shellEnds) {
         this.emit({ type: 'shell-wake', job: i.job?.id ?? i.from.key, command: i.job?.command ?? '', woke: woken });
@@ -2587,18 +2609,22 @@ export class Conversation {
         try {
           const id = i.job?.id ?? i.from.key;
           const endTold = this.toastedEnd.delete(id);
-          const how = woken ? 'waking the model' : `the model was not woken (woken ${MAX_WAKES} times in a row without a message from you)`;
+          const how = woken ? 'waking the model' : `left — the model was woken ${cap} times in a row without a message from you`;
           this.deps.showMessage(endTold ? `${id} — ${how}` : `${end} — ${how}`);
           if (!endTold) this.toldWake.add(id);
         } catch { /* a toast is never fatal */ }
       }
-      const away = this.homeSession().deps.current?.();
-      const why = away && away !== this.homeSession() ? ` and this is not the session on screen` : '';
       this.noteRow(woken
         ? `${names} ended — waking the model`
-        : `${names} ended — the model has been woken ${MAX_WAKES} times in a row without a message from you${why}, so it reads this with your next message`);
+        : `${names} ended — left — the model was woken ${cap} times in a row without a message from you, so it reads this with your next message`);
     }
-    if (woken) this.wakeRun++;
+    // A left session past its budget lands what reached it as rows, and the person is told
+    // that the model reads them with the next message.
+    if (capped && shellEnds.length === 0) {
+      const line = `left — the model was woken ${cap} times in a row without a message from you, so it reads this with your next message`;
+      try { this.deps.showMessage(line); } catch { /* a toast is never fatal */ }
+      this.noteRow(line);
+    }
     if (!turn) { this.landInbox(); this.settleReadAsks(); return false; }
     const last = this.landInbox(true).at(-1)!;
     const options: SendOptions = { fromInbox: true, framed: last.framed, ...(last.from ? { from: last.from } : {}), ...(last.jobLines != null ? { jobLines: last.jobLines } : {}) };
