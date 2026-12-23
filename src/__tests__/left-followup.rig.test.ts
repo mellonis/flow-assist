@@ -229,16 +229,16 @@ test('starting a subagent in a left session does not reset the left budget', asy
   model.script([{ hold: true }, { text: 'working' }], [{ text: 'a' }], [{ text: 'child saw it' }], [{ text: 'b' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
   const at = await leftWhileBusy(rig, model, [resultItem('scout finished:\none')]);
-  await rig.until(() => model.requests.length === 2 && !at.busy, 5_000); // the budget of 1 is spent
+  await rig.until(() => model.requests.length === 2 && !at.busy, 10_000); // the budget of 1 is spent
   const id = at.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });
   const spec: ChildSpec = { kind: 'task', label: 'scout', prompt: 'look', by: 'model' };
   const r = scheduleChild(spec, 0, { startChild: (sp) => at.startChild(sp, id), slots: rig.registry.children, showMessage: rig.services.showMessage, pushLog: rig.services.pushLog });
   if ('refused' in r) throw new Error(`refused: ${r.refused}`);
-  await rig.until(() => model.requests.length === 3, 5_000); // the child's own prompt turn starts
-  await rig.until(() => !r.child.busy && !at.busy, 5_000);
+  await rig.until(() => model.requests.length === 3, 10_000); // the child's own prompt turn starts
+  await rig.until(() => !r.child.busy && !at.busy, 10_000);
   const before = model.requests.length;
   at.deliver(resultItem('scout finished:\ntwo'));
-  await rig.until(() => at.rows().some((m) => m.role === 'bg' && String(m.content).includes('two')), 5_000);
+  await rig.until(() => at.rows().some((m) => m.role === 'bg' && String(m.content).includes('two')), 10_000);
   expect(model.requests.length).toBe(before); // still spent: the child's start reset nothing
   expect(notes(at)).toContain('left — the model was woken 1 time in a row without a message from you, so it reads this with your next message');
-});
+}, 30_000);

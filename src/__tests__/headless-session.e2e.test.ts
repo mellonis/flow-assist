@@ -1,7 +1,7 @@
 // A session the chat leaves while its background task runs stays loaded here, locked and
 // drawn by nobody, until the task ends: the result lands in that session's file and
-// journal, not on screen, and starts no turn; the session is put away afterwards. Taken
-// back while the task runs, it is the same conversation, with its draft
+// journal, not on screen, and wakes a follow-up turn in it; the session is put away once
+// that turn is done. Taken back while the task runs, it is the same conversation, with its draft
 // (sessions-journal-spec.md (a host makes its conversations through one registry)).
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
@@ -60,10 +60,10 @@ async function startWithTask(model: ScriptedModel) {
   return { dir, ui, task, idA: a.id };
 }
 
-test('/new while a task runs: the result lands in the session left, not on screen, with a toast naming it and no turn; that session is put away after', async () => {
+test('/new while a task runs: the result lands in the session left and wakes its turn there, not on screen, with a toast naming it; that session is put away after', async () => {
   const model = new ScriptedModel();
   const { dir, ui, task, idA } = await startWithTask(model);
-  model.script([{ text: 'B answer' }]);
+  model.script([{ text: 'B answer' }], [{ text: 'A follow-up' }]);
   await ui.type('/new');
   await ui.press('return');
   await settle(4);
@@ -81,6 +81,8 @@ test('/new while a task runs: the result lands in the session left, not on scree
     if ((ui.backend.lastFrame ?? '').includes('⏳ job done — in «session A question»')) toast = true;
     return toast && bgRows(saved(dir, 'session A question')).length > 0;
   });
+  // The result wakes A's own turn, which reads it and answers; its answer is saved in A's file.
+  await settleUntil(() => saved(dir, 'A follow-up')?.id === idA, { ms: 5_000 });
   await pastTick();
 
   // In A's file — though the list the chat last drew of A lacks it — and A's journal.
@@ -91,10 +93,12 @@ test('/new while a task runs: the result lands in the session left, not on scree
   expect(bgLines(dir, idB)).toEqual([]);
   expect(toast).toBe(true);
   expect(ui.backend.lastFrame).not.toContain('job result');
+  expect(ui.backend.lastFrame).not.toContain('A follow-up');
   expect(ui.backend.notifications).toEqual([]); // nor an alert, as for this chat's own
-  // No follow-up turn for a session nobody draws: nothing went out for it.
-  expect(chatRequests(model)).toBe(sent);
-  // Put away once its task ended: saved, and its lock released.
+  // One request more, and it is A's own woken turn carrying the result, not B's.
+  expect(chatRequests(model)).toBe(sent + 1);
+  // Put away once its task ended and its woken turn finished: saved, and its lock released.
+  await settleUntil(() => !fs.existsSync(lockOf(dir, idA)), { ms: 5_000 });
   expect(fs.existsSync(lockOf(dir, idA))).toBe(false);
   expect(fs.existsSync(lockOf(dir, idB))).toBe(true);
   ui.app.unmount();

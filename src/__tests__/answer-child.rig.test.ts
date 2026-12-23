@@ -232,21 +232,28 @@ test('with ai.backgroundFollowUp off the recipient takes no turn: the child is t
   expect(rig.conv.api.some((m) => String(m.content).includes('which one?'))).toBe(false);
 });
 
-test('a recipient the chat has left takes no turn: the child is told there is no answer at once', async () => {
+test('a recipient the chat has left takes the question: its own turn wakes and reads it', async () => {
   const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ text: 'Read it.' }]);
   const task = taskScript(model, 'job');
   task.script([{ hold: true }, ...ask('which one?')], [{ text: 'done' }]);
   const rig = conversationRig(model);
   const session = rig.conv;
-  scheduled(rig, taskSpec('maker', 'job'));
+  const child = scheduled(rig, taskSpec('maker', 'job'));
   await rig.until(() => task.held);
   expect(rig.switchTo().outcome).toBe('kept');
   task.release();
+  // The question lands in the left session's inbox and wakes its turn; the task waits for the answer.
+  await rig.until(() => sessionRequests(model).length === 1 && model.held, 5_000);
+  const woken = sessionRequests(model)[0];
+  expect(woken.messages.some((m) => String(m.content).includes('which one?'))).toBe(true);
+  expect(child.parentAsk).not.toBeNull();
+  // The woken turn answers with answer_child; the task goes on with the answer, not the no-answer text.
+  expect(session.answerChild(child.parentAsk!.id, 'the blue one')).toBe('answer_child: sent to «maker»');
+  expect(child.parentAsk).toBeNull();
+  model.release();
   await settledAll(rig);
-  expect(results(task.requests[1])).toEqual([NO_ANSWER]);
-  expect(session.inbox).toEqual([]);
-  expect(session.api.some((m) => String(m.content).includes('which one?'))).toBe(false);
-  expect(sessionRequests(model)).toHaveLength(0);
+  expect(results(task.requests[1])).toEqual([expect.stringMatching(/^The session answered — its model's words, not the person's:\n<parent-answer n=([0-9a-f]{8})>\nthe blue one\n<\/parent-answer n=\1>$/)]);
 });
 
 test('answer_child is offered to a session and a subagent, withheld from a task and a one-shot; ask_parent is the other way round', async () => {
