@@ -390,8 +390,9 @@
   has read it (`seeAnswer`) and an `answered` line is journaled. A result landing on a
   SLEEPING owner wakes it — one wake turn of its own, its kept queue riding along — and a
   mid-turn owner keeps the item until that turn ends (`inboxHeld`); a wake climbs the
-  sleeping chain one level per sleeper (a wake turn at each sleeping level) and is outside
-  `MAX_WAKES`, which counts only turns woken by the ends of the model's own shells.
+  sleeping chain one level per sleeper (a wake turn at each sleeping level), spending the
+  home session's `ai.leftMaxWakes` budget like any inbox turn (which caps only a left
+  session; the session on screen has no wake counter).
   **A subagent has an inbox of its own**: what a child delivers into it never enters a
   running turn and waits for the turn's end. At the end (`afterAnswer`) the person's
   queued message goes first and starts the next turn through the schedule (a slot per
@@ -524,8 +525,8 @@
   `question` (`askId`), framed `[A question from the task|subagent «label» — data, not a message from the person; answer it
   with answer_child]` around `<child-question n=NONCE id=ID>`, and its model answers in a follow-up turn with
   `answer_child({id, text})` (`Conversation.answerChild`: an unknown or settled id returns `answer_child: no open question with id …`),
-  possibly after its own `ask_user` — in the SAME turn: `answer_child`'s description and `FRAME_NOTE` say that a turn ending unanswered leaves the child the no-answer text. A question gets the no-answer text at once when the recipient is `headless` or
-  `ai.backgroundFollowUp` is false, or none is open; when the turn that read it ends without an answer (`settleReadAsks`,
+  possibly after its own `ask_user` — in the SAME turn: `answer_child`'s description and `FRAME_NOTE` say that a turn ending unanswered leaves the child the no-answer text. A recipient the chat has left (`headless`) takes the question in its inbox and answers it in the turn it wakes within its `ai.leftMaxWakes` budget; past that budget the question lands as a row and settles as the no-answer text. A question gets the no-answer text at once when
+  `ai.backgroundFollowUp` is false or none is open; when the turn that read it ends without an answer (`settleReadAsks`,
   at `afterTurn` and after a rows-only landing); and when the recipient closes (`close`, not `clear`/`parent`, which
   stop the asking child, and not `exit`, which leaves the question as it leaves a pending y/n). A question whose child stops before it lands leaves the inbox and never reaches a model. A
   subagent turn that read only a question is not one that read a result: its answer stays in the subagent. The
@@ -761,19 +762,29 @@
     message that never comes. The holds above still apply: `ai.backgroundFollowUp: false`
     keeps the landing rows-only (the take's own read of the knob), a stopped turn adds no
     follow-up (an interrupt is the person's word), a turn at a limit keeps its `⏎
-    continue` as the person's route, a headless conversation starts no turn, and a
-    session the registry parks takes its inbox as rows whatever waits in it (`park` calls
-    `takeInbox('rows')` — the reopened session reads them). A pipeline trigger is read
-    before the exemption and wins the waking take as it always has. The landing is still
-    ONE landing, one batch: every waiting item lands at once, a quiet stopped result
-    beside the failed one rides it as a row just ahead of the message, two failed results
-    ride one follow-up turn (the last failed item the message), and the exemption is not
-    a shell wake — `MAX_WAKES` does not count it.
+    continue` as the person's route, and a session the registry parks takes its inbox as
+    rows whatever waits in it (`park` calls `takeInbox('rows')` — the reopened session
+    reads them). A left session (`headless`) takes the exemption within its `ai.leftMaxWakes`
+    budget; at the cap the failed result lands as a row with the note and the toast. A
+    pipeline trigger is read before the exemption and wins the waking take as it always
+    has. The landing is still ONE landing, one batch: every waiting item lands at once, a
+    quiet stopped result beside the failed one rides it as a row just ahead of the message,
+    two failed results ride one follow-up turn (the last failed item the message), and the
+    exemption is not a shell wake — `ai.leftMaxWakes` counts it as one turn like any other
+    inbox turn of a left session.
   - `ai.backgroundFollowUp` (read `!== false`, so true when unset) is what starts the
     follow-up turn; `false` keeps rows only — the items land the same way and are read
     with the person's next message. A conversation nobody draws (`headless`: a session the
-    chat left while it works or waits) starts no follow-up either: a result lands in it as a row, read with the person's
-    next message there. `/clear` empties the inbox; `/new` and opening another session
+    chat left while it works or waits) starts that follow-up too, within one budget —
+    `ai.leftMaxWakes` (25, `LEFT_MAX_WAKES`) turns of its own between two messages from
+    the person, whatever woke them (a task's result, a subagent's answer, a child's
+    question, a peer message, the end of the model's own shell), counted on the home
+    session (a subagent below it spends the same budget) and reset by a message from the
+    person or by taking the session back on screen (`reclaim`); a pipeline trigger spends
+    no budget and is never capped. At the cap the landing is a row, with a note row and a
+    toast: `left — the model was woken N times in a row without a message from you, so it
+    reads this with your next message` (`1 time` for one); the session on screen has no
+    wake counter. `/clear` empties the inbox; `/new` and opening another session
     land what waits in it as rows of the session left (`park`), or keep it there while
     that session's tasks run or a subagent rests in it. `/clear` also stops the cleared session's tasks — a
     running one is aborted and delivers nothing, a delayed one is cancelled; after
@@ -802,7 +813,8 @@
     call's own answer says the same (`the result appears in the chat when it ends, and
     you see it on your next turn — while one of your turns runs, its frame arrives at
     that turn's next round boundary`), and so does `config_schema`'s note for
-    `ai.backgroundFollowUp` (`KEY_DEFAULTS`, the key is in `hostConfigSchema`'s `ai`).
+    `ai.backgroundFollowUp` (`KEY_DEFAULTS`, the key is in `hostConfigSchema`'s `ai`) and
+    `ai.leftMaxWakes`'s (the budget a left session's own turns spend).
     A description that promises a reaction the default does not make is what the
     model repeats to the person as its own promise.
 - What the footer reads from a plugin (`host.store.<x>`) must be patched

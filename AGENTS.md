@@ -716,7 +716,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
   100 views; history ~400 messages cut at a turn boundary, never between a
   call and its result). Sessions are made through ONE registry
   (`ConversationRegistry`): one lock token for the chat's life, `retire`/`park`
-  only when a conversation is **quiescent** (its six clauses), `park` THROWS
+  only when a conversation is **quiescent** (its seven clauses), `park` THROWS
   on a conversation that still has work. **The fork a person asks for is
   `/fork`** (`forkOf`): the copy becomes a session of its own — `… (fork)` in
   its title, `Forked from "…"` as its newest row, its journal opening
@@ -781,7 +781,18 @@ past incident may motivate a rule; keep the rule, drop the incident.
   (`ai.backgroundFollowUp`). A pending y/n or question holds the inbox; a
   draft does not; a closed chat does not — `◆ N new` and one alert per
   landing. A stopped/failed turn, and a turn ended at a limit with nothing
-  queued, lands the inbox as rows only.
+  queued, lands the inbox as rows only. **A session the chat has left
+  (`headless`) starts its inbox turns too** — a task's result, a subagent's
+  answer, a child's `ask_parent` question, a peer message, the end of the
+  model's own shell — within one budget, `ai.leftMaxWakes` (25,
+  `LEFT_MAX_WAKES`): turns of its own between two messages from the person,
+  whatever woke them, counted on the home session (a subagent below it spends
+  the same budget) and reset by a message from the person or taking it back on
+  screen (`reclaim`); a pipeline trigger is exempt (never capped, spends no
+  budget). At the cap the landing is a row, with a note row and a toast:
+  `left — the model was woken N times in a row without a message from you, so
+  it reads this with your next message` (`<names> ended — left — …` for a
+  shell's end; `1 time` for one). The session on screen has no wake counter.
 - **A conversation starts a child of its own** (`startChild`): `task` or
   `subagent`, with its own plan, shell, tool set and abort; the policy is made
   from its writes (`deny` never lifts and is write-blind all the way down;
@@ -798,8 +809,9 @@ past incident may motivate a rule; keep the rule, drop the incident.
   at the owner's turn end, never mid-turn: a mid-turn owner queues it to that
   turn's end, a sleeping owner is WOKEN by the landing (one wake turn, its kept
   queue riding along), and the wake climbs the chain — one wake turn per
-  sleeping level, outside `MAX_WAKES` (that cap counts only wakes by the end
-  of the model's own shells). Depth `ai.subagentDepth` (2) stops the
+  sleeping level, spending the home session's `ai.leftMaxWakes` budget like
+  any inbox turn (which caps only a left session; the session on screen has no
+  wake counter). Depth `ai.subagentDepth` (2) stops the
   recursion. A task that ends hands its children still live to its parent.
   **`stop` pauses, `close` ends**: `stopSubtree` aborts every running turn of
   the subtree — each run reports once, its partial as `<label> stopped: …` —
@@ -855,7 +867,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   read. An idle target runs exactly one `bg` follow-up turn; a working target
   takes the row at its turn's end and the follow-up rides it; a pending y/n or
   question holds the landing like every outside word; a target the chat left
-  takes the row and no turn whatever the knob says — kept with its session and
+  (`headless`) runs the follow-up turn too, within its `ai.leftMaxWakes`
+  budget (at the cap the row lands with the note and toast), its answer kept
   unread (`done` in the picker, the `◆ N new` strip) until it is opened; a
   session with nothing live here is read in like the picker's open and follows
   the knob like any idle target (the restore holds that conversation and its lock

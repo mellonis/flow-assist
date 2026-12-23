@@ -253,8 +253,9 @@ A task works on its own: it never asks you directly, and Esc in the chat does no
 When it cannot go on without an answer it may ask the conversation that started it (the
 session, or the subagent you started that began it): the assistant there reads the question
 as data another agent wrote, in a turn of its own, and answers it, asking you first if it
-must. A task that gets no answer — the turn ends without one, the conversation closes or
-was left, or `ai.backgroundFollowUp` is off — goes on with its best assumption and names it in
+must. A task that gets no answer — the turn ends without one, the conversation closes,
+`ai.backgroundFollowUp` is off, or the session it was sent to was left and its wake budget
+(`ai.leftMaxWakes`) is spent — goes on with its best assumption and names it in
 its result. Where the job merely leaves something open it makes an assumption without asking. Whatever would wait for your y/n (a command, a file change, a fetch off the
 allowlist) stops for your yes, asked as a subagent's is (see Subagents you start), and the task
 that waits does not hold one of the running places. A task the assistant starts read-only
@@ -272,7 +273,16 @@ A task's result goes to the session, or, when a subagent you started began the t
 that subagent (see Subagents you start). Leave that session while the task
 runs — `/new`, `/resume`, the picker — and it stays open here until the task ends
 (`here · working` in the picker): the result is a message there, not in the chat on
-screen, which gets only a toast naming it, and no turn starts for it. `/clear` stops the
+screen, which gets only a toast naming it, and the left session starts a turn of its own for
+it. A session the chat has left starts at most `ai.leftMaxWakes` (25 by default) turns of its
+own between two messages from you — a task's result, a subagent's answer, a child's question,
+a peer message, the end of the assistant's own background shell, whatever woke it — with the
+count on the session (a subagent below it spends the same budget). A message from you, or
+opening the session again, resets the count; a pipeline trigger never spends it. At the cap
+the result lands as a row, with a note row and a toast: `left — the model was woken N times in
+a row without a message from you, so it reads this with your next message` (`1 time` for
+one), and the assistant reads it with your next message. A session on screen has no such
+count. `/clear` stops the
 cleared session's tasks. A task stopped by `/clear` or by quitting says so in its
 session's journal, and `/export` shows it with its time (`*<label> stopped (exit)*`).
 Quitting also stops a `!command` or an assistant `run_command` still running in any
@@ -287,8 +297,9 @@ other session wrote, never a line you typed. It is answered when that session's 
 allows, never in the middle of one: a session at work takes it at the turn's end, and a
 y/n or a question waiting for you holds it first. The row can start one answer turn of
 its own — `config set ai.peerFollowUp false` keeps it as the row alone, read with your
-next message (unset, it follows `ai.backgroundFollowUp`) — and the key sits under `ai`,
-so it is yours alone to set, never the assistant's. A session another process holds takes
+next message (unset, it follows `ai.backgroundFollowUp`) — also in a session the chat has
+left, within that session's `ai.leftMaxWakes` budget (see Background work). The key sits
+under `ai`, so it is yours alone to set, never the assistant's. A session another process holds takes
 no messages (`«<title>» is held by another process — it takes no messages now`), and at
 most 8 messages go from one session to one other in a single turn (`«<title>» already has
 8 messages from you this turn`).
@@ -387,8 +398,9 @@ does: it wakes a resting one in a turn of its own (what you wrote before the sto
 wake along), and one that is working reads it once its turn ends — in one turn with your
 message, if you wrote one meanwhile; what the subagent then says reaches your conversation
 as its first answer does, a `◆` message. `ai.backgroundFollowUp: false` keeps such results
-as rows in the subagent, read with your next message to it. A task of the subagent's that
-you stop lands quiet and starts nothing.
+as rows in the subagent, read with your next message to it. When the session above is left,
+these turns spend that session's `ai.leftMaxWakes` budget like any other (see Background
+work). A task of the subagent's that you stop lands quiet and starts nothing.
 One that has ended takes no messages, and
 the line says so. A subagent ends when you close it, at `/clear`, and when flow-assist
 exits; what had slept when its session was last saved comes back where it was at the next
@@ -1414,13 +1426,19 @@ of a shell the assistant started can also start a turn of its own,
 so it reports without waiting for you. It does that only when
 
 - the conversation is idle, no question or y/n is drawn, no message of yours is queued, and it is
-  the session on screen, or a subagent you started under it (a session you left, and the subagents
-  under it, keep the end for the next turn);
+  the session on screen or the session the chat has left, or a subagent you started under either;
 - the end is of a shell the assistant started, that ended on its own or by a signal nobody here
   sent (one you started with `&` never wakes it);
 - the turn runs under the conversation's own auto mode and round cap, so its writes still ask;
-- fewer than three such turns have run in a row without a message from you: at the third the
-  next end only reaches you as a row and a toast, and the assistant reads it with your next message.
+- the session still has budget: one on screen has none, and one the chat has left starts at most
+  `ai.leftMaxWakes` (25 by default) turns of its own between two messages from you, whatever
+  woke them (a task's result, a subagent's answer, a child's question, a peer message, a shell's
+  end), with the count on the session (a subagent below it spends the same budget). A message
+  from you, or opening the session again, resets it. At the cap the end lands as a row and a
+  toast, with the note `<names> ended — left — the model was woken N times in a row without a
+  message from you, so it reads this with your next message` (`1 time` for one), and the
+  assistant reads it with your next message. A pipeline trigger spends no budget and is never
+  capped.
 
 `config set ai.backgroundFollowUp false` turns every such wake off: the ends then land as rows and
 are read with your next message.

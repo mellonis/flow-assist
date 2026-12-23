@@ -836,7 +836,7 @@ names against `^[a-zA-Z0-9_-]{1,128}$`.
   so its listener runs first, and flowtty, seeing another listener, unmounts without
   re-raising the signal (`src/__tests__/signal-exit.e2e.test.ts` sends a real SIGTERM).
   A session the chat leaves goes through it, and is put away only once it is
-  **quiescent** — `quiescent(c)`, six clauses: no turn, `!command`, `!!` ask's hop or
+  **quiescent** — `quiescent(c)`, seven clauses: no turn, `!command`, `!!` ask's hop or
   slash command runs (`busy`); no child of its own is counted (`children` — a task is
   untracked only after its delivery, so its result has landed; a subagent the person
   started stays counted while it rests, so a session with one is kept loaded, headless and
@@ -847,7 +847,10 @@ names against `^[a-zA-Z0-9_-]{1,128}$`.
   shifts the queue and the turn it starts sets `busy` in the same synchronous step, so
   the two clauses cover that hop between them); no settings-file ask is in flight
   (`configAsk`, which clears a microtask after its y/n's answer, while its loop may
-  already have parked the next change). `retire(c)` first drops the screens the
+  already have parked the next change); and the inbox would start no turn
+  (`!c.inboxWantsTurn()` — a left session's landing that starts a turn keeps it loaded
+  until that turn runs, within its `ai.leftMaxWakes` budget; a landing at the cap starts
+  none, so the session parks and its rows wait in the file). `retire(c)` first drops the screens the
   conversation's work deferred (`screens.dropFor`, "Screens the model can open"), then
   parks a quiescent one at once (`'parked'`); otherwise it marks it `headless` and watches it (`'kept'`): a
   `children` event, a `turn-end`, a y/n settled (`confirm` with no request) or a
@@ -888,7 +891,8 @@ names against `^[a-zA-Z0-9_-]{1,128}$`.
   The settings guard's own y/n carries `host: true` on its `confirm` event: the view
   closes no panel for it (a pager or the /context panel stays open under it), unlike a
   tool's y/n. `reclaim(c)` takes a kept one back (the watch dropped, `headless`
-  cleared; a check already deferred finds no watch and does nothing). `bySession(id)`
+  cleared, the `ai.leftMaxWakes` count reset (`resetLeftWakes`); a check already deferred
+  finds no watch and does nothing). `bySession(id)`
   is the open conversation holding a session here, if any; `statusOf(id)` is its status
   for the picker — `waiting` while a y/n or a question waits in it or anywhere below it, else `working`
   while a turn of its own or one of its tasks runs, else its own status (not

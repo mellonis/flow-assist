@@ -150,16 +150,23 @@
   nothing. A subagent that does not stay never reads an end that lands after its turn, so the
   person's toast covers it; one that stays reads it in its next turn. **The wake** is in
   `takeInbox` and only for a job with `by: 'model'` delivered to a session or to a subagent that
-  stays: `mayWake()` needs `wakeRun < MAX_WAKES` (3), the session above (`homeSession()`, the
-  conversation itself for a session) not headless, and the host's shown conversation to be that
-  session, so a left session's subagent sleeps with it, as it does while the session has a question or
-  y/n drawn. A shell end is a `result` item with `from.what: 'shell'`; `readsChildResult` leaves it out, so
-  the answer of the turn it woke stays in the subagent (`markAnswered`) instead of going up; the inbox holds
-  (`inboxHeld`: busy, y/n, question, queue) and a headless conversation starts no inbox turn
-  at all. A woken turn is the ordinary `send(…, {fromInbox: true})`, so it runs under the
-  conversation's own auto mode and round cap; it counts `wakeRun++`, adds a `note` row and the
-  event `shell-wake {job, command, woke}`, and a `send()` from the person resets the count. At
-  the cap the end lands as a row with a note and `shell-wake {woke: false}`. `Conversation.tellJobEnd`
+  stays: `mayWake()` admits a session or a subagent the person started, and holds when the session
+  above (`homeSession()`, the conversation itself for a session) has a question or y/n drawn, so
+  a subagent's wake is held as the session's own. A shell end is a `result` item with
+  `from.what: 'shell'`; `readsChildResult` leaves it out, so the answer of the turn it woke stays
+  in the subagent (`markAnswered`) instead of going up; the inbox holds (`inboxHeld`: busy, y/n,
+  question, queue). Whether a turn starts is `inboxGate`'s question: a session on screen always
+  starts it; a session the chat has left (`headless`) starts it while its budget lasts —
+  `ai.leftMaxWakes` (25, `LEFT_MAX_WAKES`) turns of its own between two messages from the person,
+  whatever woke them, counted on the home session (a subagent below it spends the same budget)
+  and reset by a message from the person or by `reclaim`. A woken turn is the ordinary
+  `send(…, {fromInbox: true})`, so it runs under the conversation's own auto mode and round cap;
+  it adds a `note` row (`<names> ended — waking the model`) and the event `shell-wake {job,
+  command, woke}`. At the cap the end lands as a row with a note and a toast —
+  `<names> ended — left — the model was woken N times in a row without a message from you, so it
+  reads this with your next message` (`1 time` for one) — and `shell-wake {woke: false}`. The
+  session on screen has no wake counter; a pipeline trigger spends no budget and is never
+  capped. `Conversation.tellJobEnd`
   toasts every kept job end through `deps.showMessage` (so a left session's shows too), except
   the ends by exit, clear and parent and one the wake toast already said (`toldWake`/`toastedEnd`).
   **The person's side.** `!cmd &` (`background-bang.ts`, `backgroundCommand`) takes only a bare
