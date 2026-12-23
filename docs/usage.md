@@ -282,7 +282,9 @@ opening the session again, resets the count; a pipeline trigger never spends it.
 the result lands as a row, with a note row and a toast: `left — the model was woken N times in
 a row without a message from you, so it reads this with your next message` (`1 time` for
 one), and the assistant reads it with your next message. A session on screen has no such
-count. `/clear` stops the
+count. `config set ai.leftMaxWakes N` sets the budget; the key sits under `ai`, so it is
+yours alone to set, never the assistant's, and it is read at every landing — a new value
+holds for the next result with no restart. `/clear` stops the
 cleared session's tasks. A task stopped by `/clear` or by quitting says so in its
 session's journal, and `/export` shows it with its time (`*<label> stopped (exit)*`).
 Quitting also stops a `!command` or an assistant `run_command` still running in any

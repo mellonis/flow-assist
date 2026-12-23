@@ -588,8 +588,9 @@ chat shows its text as one row. Nothing cuts into work in progress: while a turn
 a y/n, a question, a `!command` or a queued message is in the way) the item stands in the
 inbox, and it lands when the chat is free again, starting ONE follow-up turn for
 everything that landed. With nothing in the way it starts that turn at once. A
-conversation nobody draws starts no turn (its rows are read with the person's next
-message there), and `ai.backgroundFollowUp: false` leaves every post as a row alone.
+session the chat has left (`headless`) starts that turn too, within its
+`ai.leftMaxWakes` budget (at the cap the post lands as a row, with the note and toast
+saying so), and `ai.backgroundFollowUp: false` leaves every post as a row alone.
 `chatNote` is the display-only neighbour: the person sees it, the model never does.
 
 `host.services.chatLLM(messages, opts)` runs the host's agent loop — the model the

@@ -774,8 +774,8 @@
     inbox turn of a left session.
   - `ai.backgroundFollowUp` (read `!== false`, so true when unset) is what starts the
     follow-up turn; `false` keeps rows only — the items land the same way and are read
-    with the person's next message. A conversation nobody draws (`headless`: a session the
-    chat left while it works or waits) starts that follow-up too, within one budget —
+    with the person's next message. A session the chat has left (`headless`: left while it
+    works or waits) starts that follow-up too, within one budget —
     `ai.leftMaxWakes` (25, `LEFT_MAX_WAKES`) turns of its own between two messages from
     the person, whatever woke them (a task's result, a subagent's answer, a child's
     question, a peer message, the end of the model's own shell), counted on the home
