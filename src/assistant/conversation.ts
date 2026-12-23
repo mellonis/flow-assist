@@ -1893,9 +1893,11 @@ export class Conversation {
   // stays under the mark `startChild` sends it with.
   send(text: string, opts?: SendOptions): Promise<boolean> {
     // A message from the person ends a run of left-session turns (`leftWakes`). The
-    // invariant: only `fromInbox`, `hostAsk` and `origin` are not the person's — every
-    // other caller of `send` speaks for the person and resets the count.
-    if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin) this.homeSession().leftWakes = 0;
+    // invariant: only `fromInbox`, `hostAsk` and `origin` are not the person's, and the
+    // count belongs to the home session — only a message into that session resets it; a
+    // child's own turn-start (`startChild`'s `child.send(prompt)`) is the model at work,
+    // not the person.
+    if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin && this === this.homeSession()) this.leftWakes = 0;
     const turn = () => asConversationWork(this, () => runTurn(this, text, opts));
     return this.kind === 'session' ? asForegroundWork(turn) : turn();
   }
