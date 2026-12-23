@@ -435,21 +435,58 @@ git commit -m "feat(chat): a child's question to a left session waits for the wo
 
 - [ ] **Step 1: Flip the three tests in `shell-background.rig.test.ts:122-168`**
 
-- `'a session the chat has left does not wake: …'` (:122) → `'a session the chat has left wakes for the end of the model\'s shell'`: keep the setup, drop `expect(model.requests).toHaveLength(1)` and the empty-note check; assert `await rig.until(() => model.requests.length === 2, 5_000)` and that `left.rows()` carries the shell row as `bg`.
-- `'a headless session does not wake even when the host still names it as the one on screen'` (:139) → same flip: `await rig.until(() => model.requests.length === 2, 5_000)`.
-- `'a session that is not the one on screen does not wake, though the chat has not left it'` (:154) → `'a session that is not the one on screen still wakes for its shell'`: `await rig.until(() => model.requests.length === 2, 5_000)`; close `other` as the test already does.
+Each of these used `rig.conv` in a `bgApi(rig)` call AFTER `rig.switchTo()` — `rig.conv` is now the NEW session, so read the left one instead: `const bg = (c: Conversation) => c.api.filter((m) => m.role === 'bg').map((m) => String(m.content));` (or re-use `bgApi` with `{ conv: left } as unknown as Rig` as the file already does at :133). Each test's model script already has a spare turn (`[{ text: 'should not be asked' }]`) for the woken follow-up.
 
-- [ ] **Step 2: Flip/rewrite the three tests in `subagent-shell-wake.rig.test.ts:109-152`**
+- `'a session the chat has left does not wake: the end lands as a row and waits for the person'` (:122) → `'a session the chat has left wakes for the end of the model\'s shell'`: keep the setup verbatim; replace the tail with
+  ```ts
+  await rig.until(() => model.requests.length === 2, 5_000);
+  await rig.idle();
+  expect(bg(left)).toHaveLength(1);
+  expect(left.rows().some((m) => m.role === 'note' && String(m.content) === 'sh-1 ended — waking the model')).toBe(true);
+  ```
+- `'a headless session does not wake even when the host still names it as the one on screen'` (:139) → `'a headless session wakes for the end of the model\'s shell even when the host still names it as the one on screen'`: keep the setup, replace the tail with `await rig.until(() => model.requests.length === 2, 5_000); await rig.idle();`.
+- `'a session that is not the one on screen does not wake, though the chat has not left it'` (:154) → `'a session that is not the one on screen still wakes for its shell'`: keep the setup, replace the tail with `await rig.until(() => model.requests.length === 2, 5_000); await rig.idle();` and keep `other.close('exit')`.
 
-- `'after MAX_WAKES woken turns in a row the next end only lands'` (:109) → `'a subagent on screen has no wake cap: every end in a row starts its turn'`: script `leftMaxWakes: 1` in the rig (`resting({ ai: { leftMaxWakes: 1 } })`) and run three ends; assert `requestsOf(model)` rises every time and `seen.map(woke)` is `[true, true, true]`.
-- `'a subagent under a session the chat has left sleeps with it'` (:128) → `'a subagent under a session the chat has left wakes while the budget lasts'`: after `rig.switchTo()`, assert `requestsOf(model)` becomes `before + 1` and the request carries `<shell-end`.
-- `'a subagent under a session that is not the one on screen sleeps, though the chat has not left it'` (:142) → wakes: `requestsOf(model)` becomes `before + 1`.
+- [ ] **Step 2: Rewrite the three tests in `subagent-shell-wake.rig.test.ts:109-152` and drop its `MAX_WAKES` import (:8 — the file does not type-check until this is gone); update the header comment (:1-4) to say: a staying subagent is woken by the end of a job its model started (only a model-started job, idle, no question drawn, `ai.backgroundFollowUp` on) wherever its session is — a session on screen has no cap, a left one spends `ai.leftMaxWakes` (25, unset). A task, and a subagent the model started, are not woken.**
 
-- [ ] **Step 3: Add the left-session shell cap test** to `src/__tests__/left-followup.rig.test.ts` (copy `job` and `strays` from `shell-background.rig.test.ts:12-33`): with `ai.leftMaxWakes: 1`, leave a busy session, let one shell end wake it, then a second shell end lands as a row with the note wording from Task 2 and `wakes` showing `woke: true` then `woke: false`.
+- `'after ${MAX_WAKES} woken turns in a row the next end only lands'` (:109) → `'a subagent on screen has no wake cap: every end in a row starts its turn'`: `const { model, rig, child } = await resting({ leftMaxWakes: 1 }, Array.from({ length: 3 }, () => [{ text: 'Seen.' }]));` then loop `for (let i = 1; i <= 3; i++) { const before = requestsOf(model); job(child, `echo n${i}`); await rig.until(() => requestsOf(model) === before + 1, 5_000); await answered(rig, child); }` and assert `seen.map((s) => s.woke)` is `[true, true, true]`.
+- `'a subagent under a session the chat has left sleeps with it'` (:128) → `'a subagent under a session the chat has left wakes while the budget lasts'`: keep the setup, assert `expect(rig.switchTo().outcome).toBe('kept')`, then `await rig.until(() => requestsOf(model) === before + 1, 10_000)` and `expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain('<shell-end');`. Drop the `child.resume?.('go on')` lines.
+- `'a subagent under a session that is not the one on screen sleeps, though the chat has not left it'` (:142) → `'a subagent under a session that is not the one on screen still wakes for its shell'`: keep the setup, replace the tail with `await rig.until(() => requestsOf(model) === before + 1, 5_000);` and keep `other.close('exit')`.
+
+- [ ] **Step 3: Add the left-session shell cap test** to `src/__tests__/left-followup.rig.test.ts`: copy `strays`, `job` and `wakes` from `shell-background.rig.test.ts:12-33`/`subagent-shell-wake.rig.test.ts:37-43` (with their afterEach cleanup of strays), then:
+
+```ts
+test('a left session spends its budget on shell ends: the next end lands as a row with a note', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ text: 'one' }], [{ text: 'two' }]);
+  const rig = conversationRig(model, { ai: { leftMaxWakes: 1 } });
+  const at = rig.conv;
+  void at.send('go');
+  await rig.until(() => model.held, 5_000);
+  const seen = wakes(at);
+  const { left, outcome } = rig.switchTo(); // left while the turn runs: kept, headless
+  expect(left).toBe(at);
+  expect(outcome).toBe('kept');
+  const j1 = job(at, 'echo first');
+  await j1.wait(5_000);
+  model.release(); // the held turn ends; the shell end in the inbox wakes a turn, spending the budget
+  await rig.until(() => model.requests.length === 2, 5_000);
+  await rig.idle();
+  const j2 = job(at, 'echo second');
+  await j2.wait(5_000);
+  await rig.until(() => at.rows().some((m) => m.role === 'bg' && String(m.content).includes('echo second')), 5_000);
+  await rig.idle();
+  expect(model.requests.length).toBe(2); // the budget of 1 is spent
+  expect(seen.map((s) => s.woke)).toEqual([true, false]);
+  expect(at.rows().some((m) => m.role === 'note' && String(m.content) === 'sh-2 ended — left — the model was woken 1 time in a row without a message from you, so it reads this with your next message')).toBe(true);
+});
+```
+
+Adjust only the hold/wait placements if a real timing needs it — never loosen the assertions. A left session at rest is parked at once, so the session must have work when the chat leaves it (`held` turn or a running job).
 
 Run: `bun test src/__tests__/shell-background.rig.test.ts src/__tests__/subagent-shell-wake.rig.test.ts src/__tests__/left-followup.rig.test.ts` → PASS.
 
-- [ ] **Step 4: Grep for other tests that pin the old rule** — `grep -rn "MAX_WAKES\|headless" src/**/__tests__ src/__tests__`; a test that still asserts a left session stays quiet belongs to this change: flip it with the behaviour it pins, never by loosening an assertion. (The whole suite runs once at the end, on the controller's word.)
+- [ ] **Step 4: Grep for other tests that pin the old rule** — `grep -rn "MAX_WAKES\|headless" src/__tests__ src/assistant/__tests__`; a test that still asserts a left session stays quiet belongs to this change: flip it with the behaviour it pins, never by loosening an assertion. Also fix the stale comment in `src/assistant/__tests__/conversation-turn.test.ts:345` (it names `mayWake, MAX_WAKES`). (The whole suite runs once at the end, on the controller's word.)
 
 - [ ] **Step 5: Commit**
 
