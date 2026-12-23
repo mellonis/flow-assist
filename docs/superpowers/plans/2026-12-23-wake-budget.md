@@ -341,26 +341,26 @@ git commit -m "feat(chat): a left session starts its follow-up turns from the in
 - [ ] **Step 1: Write the failing test** — append to `src/__tests__/ask-parent.rig.test.ts`:
 
 ```ts
-test('a model-started child\'s ask_parent to a session the chat has left lands in its inbox and is read by the woken turn', async () => {
+test('a model-started child\'s ask_parent reaches a session the chat has left and wakes its turn', async () => {
   const model = new ScriptedModel();
-  subScript(model, 'look').script([{ hold: true }, { tool: 'ask_parent', args: { question: 'which one?' } }]);
-  model.when((req) => !system(req).includes("The person's task: look"))
-    .script([{ hold: true }, { text: 'working' }], [{ text: 'Read it.' }]);
+  const sub = subScript(model, 'look');
+  sub.script([{ hold: true }, { tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  model.script([{ hold: true }, { text: 'Read it.' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: true } });
   const session = rig.conv;
-  const child = scheduled(rig, spec('scout', 'look', { by: 'model' }));
-  await rig.until(() => model.held, 5_000);
-  const { left } = rig.switchTo(); // left while the child works
+  scheduled(rig, spec('scout', 'look', { by: 'model' }));
+  await rig.until(() => sub.held, 5_000);
+  const { left, outcome } = rig.switchTo(); // left while the child works
   expect(left).toBe(session);
-  expect(left.headless).toBe(true);
-  model.release(); // the child's turn asks
-  await rig.until(() => rig.models()[0] !== undefined && child.parentAsk !== null, 5_000);
-  await rig.until(() => model.requests.length >= 2, 5_000);
-  const read = model.requests.find((r) => JSON.stringify(r.messages).includes('which one?'));
-  expect(read).toBeDefined();
-  const id = child.parentAsk!.id;
-  expect(session.answerChild(id, 'the blue one')).toContain('sent to «scout»');
-  await settledAll(rig);
+  expect(outcome).toBe('kept');
+  expect(session.headless).toBe(true);
+  session.deliver({ kind: 'result', from: { key: 'c1', label: 'scout', what: 'subagent' }, text: 'scout finished:\nlooked', quiet: false });
+  model.release(); // the held turn ends; the inbox turn wakes the left session
+  await rig.until(() => model.held, 5_000);
+  sub.release(); // the child's turn asks; the question lands in the session's inbox
+  await rig.until(() => model.requests.some((r) => !system(r).includes("The person's task: look") && JSON.stringify(r.messages).includes('which one?')), 5_000);
+  model.release();
+  await rig.until(() => !session.busy, 5_000);
 });
 ```
 
@@ -386,11 +386,32 @@ Run: `bun test src/__tests__/ask-parent.rig.test.ts` → PASS. If the script is 
 
 ```ts
 test('at the budget a child\'s question lands as a row and the child gets the no-answer text', async () => {
-  // ai.leftMaxWakes: 1, spend it on one result, then the child asks
+  const model = new ScriptedModel();
+  const sub = subScript(model, 'look');
+  sub.script([{ hold: true }, { tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  model.script([{ hold: true }, { text: 'go done' }], [{ text: 'a' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
+  const session = rig.conv;
+  scheduled(rig, spec('scout', 'look', { by: 'model' }));
+  await rig.until(() => sub.held, 5_000);
+  void session.send('go');
+  await rig.until(() => model.held, 5_000);
+  const { left, outcome } = rig.switchTo(); // left while the turn runs and the child works
+  expect(left).toBe(session);
+  expect(outcome).toBe('kept');
+  session.deliver({ kind: 'result', from: { key: 'c1', label: 'scout', what: 'subagent' }, text: 'scout finished:\nlooked', quiet: false });
+  model.release(); // the turn ends and the inbox spends the one turn of the budget
+  await rig.until(() => model.requests.filter((r) => !system(r).includes("The person's task: look")).length === 2, 5_000);
+  await rig.until(() => !session.busy, 5_000);
+  sub.release(); // the child asks: the budget is spent, so the question lands as a row
+  await settledAll(rig);
+  expect(results(sub.requests.at(-1))).toEqual([NO_ANSWER]);
+  expect(session.inbox).toEqual([]);
+  expect(session.rows().some((m) => m.role === 'bg' && String(m.content).includes('which one?'))).toBe(true);
 });
 ```
 
-Assert: the child's next tool result is `NO_ANSWER`, the session's inbox is empty, and the session's `rows()` carry the question as a row.
+Assert: the child's next tool result is `NO_ANSWER`, the session's inbox is empty, and the session's `rows()` carry the question as a row. (If the script's hold counts do not line up with the turn sequence, adjust the hold placements — not the assertions.)
 
 - [ ] **Step 6: Commit**
 
