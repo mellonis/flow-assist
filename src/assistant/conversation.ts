@@ -35,8 +35,6 @@ import { formatDuration } from './duration.js';
 // How many turns in a row a session the chat has left may start from its inbox
 // without a message from the person (`ai.leftMaxWakes` overrides it).
 export const LEFT_MAX_WAKES = 25;
-// A count with its word: `1 time`, `25 times`.
-const times = (n: number): string => `${n} ${n === 1 ? 'time' : 'times'}`;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
@@ -65,6 +63,9 @@ import { usageArgs, usageBody, usageNoHome } from './usage-command.js';
 import { usageRows } from './usage-log.js';
 import { usageReport } from './usage-report.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
+
+// A count with its word: `1 time`, `25 times`.
+const times = (n: number): string => `${n} ${n === 1 ? 'time' : 'times'}`;
 
 export { NO_FILE };
 // Live views, coalesced: the latest record per view waits at most
@@ -1891,8 +1892,9 @@ export class Conversation {
   // task whose result it reads. A session's turn is never background work; a task's
   // stays under the mark `startChild` sends it with.
   send(text: string, opts?: SendOptions): Promise<boolean> {
-    // A message from the person ends a run of left-session turns (`leftWakes`); the inbox's
-    // own follow-up, the host's ask and a pipeline's own leg do not.
+    // A message from the person ends a run of left-session turns (`leftWakes`). The
+    // invariant: only `fromInbox`, `hostAsk` and `origin` are not the person's — every
+    // other caller of `send` speaks for the person and resets the count.
     if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin) this.homeSession().leftWakes = 0;
     const turn = () => asConversationWork(this, () => runTurn(this, text, opts));
     return this.kind === 'session' ? asForegroundWork(turn) : turn();
@@ -2495,8 +2497,8 @@ export class Conversation {
   // off — and the queued message rides that wake along (`afterAnswer`). A draft in
   // the field and a closed chat hold nothing.
   inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || (this.queue.length > 0 && !this.idle); }
-  // The turns a left session has started from its inbox since the person last wrote
-  // there; read on the home session (the session the conversation belongs to).
+  // The turns the home session has started from its inbox while left, since the person
+  // last wrote there or took it back on screen.
   private leftWakes = 0;
   private leftMax(): number {
     const v = (this.deps.config().ai as { leftMaxWakes?: unknown } | undefined)?.leftMaxWakes;
@@ -2514,7 +2516,7 @@ export class Conversation {
     const home = this.homeSession();
     return !home.headless || home.leftWakes < home.leftMax();
   }
-  resetLeftWakes(): void { this.leftWakes = 0; }
+  resetLeftWakes(): void { this.homeSession().leftWakes = 0; }
   // May the end of a shell the model started start a turn of the model by itself? A
   // session, or a subagent the person started under one; idle and with no question
   // drawn (`inboxHeld`, checked by the caller). Whether a left session has budget
@@ -2596,14 +2598,17 @@ export class Conversation {
     if (this.kind === 'subagent' && (this.spawnedBy ?? 'model') === 'person' && !this.idleNow && !atEnd) return false;
     const { starts, idle, shellEnds, trigger, capped, turn } = this.inboxGate(mode);
     const home = this.homeSession();
-    const cap = home.leftMax();
     // Quiet items go first, so the item the follow-up turn answers is never one of them.
     if (idle.length && idle.length < this.inbox.length) this.inbox = [...idle, ...this.inbox.filter(starts)];
     // A turn driven by the ends of the model's own shells alone is a woken turn: it counts
     // until the person writes, and the person is told. At the cap the landing only lands,
     // and the person is told that instead.
     const woken = turn && this.inbox.filter(starts).every((i) => i.from.what === 'shell');
-    if (turn && !trigger) home.leftWakes++;
+    if (turn && !trigger && home.headless) home.leftWakes++;
+    // The budget the cap's words name: what the home session has actually spent, so a
+    // lowered `ai.leftMaxWakes` mid-run cannot make the sentence state a count that is not
+    // the one spent.
+    const spent = home.leftWakes;
     if (woken || (capped && shellEnds.length > 0)) {
       const names = shellEnds.map((i) => i.from.label).join(', ');
       for (const i of shellEnds) {
@@ -2614,19 +2619,19 @@ export class Conversation {
         try {
           const id = i.job?.id ?? i.from.key;
           const endTold = this.toastedEnd.delete(id);
-          const how = woken ? 'waking the model' : `left — the model was woken ${times(cap)} in a row without a message from you`;
+          const how = woken ? 'waking the model' : `left — the model was woken ${times(spent)} in a row without a message from you`;
           this.deps.showMessage(endTold ? `${id} — ${how}` : `${end} — ${how}`);
           if (!endTold) this.toldWake.add(id);
         } catch { /* a toast is never fatal */ }
       }
       this.noteRow(woken
         ? `${names} ended — waking the model`
-        : `${names} ended — left — the model was woken ${times(cap)} in a row without a message from you, so it reads this with your next message`);
+        : `${names} ended — left — the model was woken ${times(spent)} in a row without a message from you, so it reads this with your next message`);
     }
     // A left session past its budget lands what reached it as rows, and the person is told
     // that the model reads them with the next message.
     if (capped && shellEnds.length === 0) {
-      const line = `left — the model was woken ${times(cap)} in a row without a message from you, so it reads this with your next message`;
+      const line = `left — the model was woken ${times(spent)} in a row without a message from you, so it reads this with your next message`;
       try { this.deps.showMessage(line); } catch { /* a toast is never fatal */ }
       this.noteRow(line);
     }

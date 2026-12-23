@@ -1,9 +1,10 @@
 // A session the chat has left: what lands in its inbox starts a turn on its own, the
-// budget `ai.leftMaxWakes` bounds it — the ends of the model's shells included — and a
-// message from the person resets it.
+// budget `ai.leftMaxWakes` bounds it — the ends of the model's shells included — and
+// `reclaim` (taking the session back on screen) resets it; `send()`'s reset by the
+// person's own message is a safety net behind that.
 import { afterEach, expect, test } from 'bun:test';
 import type { Conversation } from '../assistant/conversation.ts';
-import type { InboxItem } from '../assistant/conversation-types.ts';
+import { pipelineItem, type InboxItem } from '../assistant/conversation-types.ts';
 import type { ShellJob } from '../assistant/shell-job.ts';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
@@ -144,4 +145,80 @@ test('a left session spends its budget on shell ends: the next end lands as a ro
   expect(model.requests.length).toBe(2); // the budget of 1 is spent
   expect(seen.map((s) => s.woke)).toEqual([true, false]);
   expect(at.rows().some((m) => m.role === 'note' && String(m.content) === 'sh-2 ended — left — the model was woken 1 time in a row without a message from you, so it reads this with your next message')).toBe(true);
+});
+
+test('on-screen inbox turns do not spend the left budget', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'a' }], [{ text: 'b' }], [{ hold: true }, { text: 'held' }], [{ text: 'c' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
+  const at = rig.conv;
+  // Two landings on screen: each starts a turn and neither spends the left budget.
+  at.deliver(resultItem('scout finished:\none'));
+  await rig.until(() => model.requests.length === 1, 5_000);
+  await rig.idle();
+  at.deliver(resultItem('scout finished:\ntwo'));
+  await rig.until(() => model.requests.length === 2, 5_000);
+  await rig.idle();
+  // A third landing holds its turn, so the chat leaves while the session is busy.
+  at.deliver(resultItem('scout finished:\nthree'));
+  await rig.until(() => model.held, 5_000);
+  const { left, outcome } = rig.switchTo();
+  expect(left).toBe(at);
+  expect(outcome).toBe('kept');
+  expect(at.headless).toBe(true);
+  at.deliver(resultItem('scout finished:\nfour'));
+  model.release();
+  // The budget is whole: the landing starts its turn.
+  await rig.until(() => model.requests.length === 4, 5_000);
+  expect(notes(at)).toEqual([]);
+});
+
+// A left session with two follow-up turns in a row: both start, so the budget is not 1.
+async function twoLeftTurns(started: unknown): Promise<void> {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ hold: true }, { text: 'a' }], [{ text: 'b' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: started } });
+  const at = await leftWhileBusy(rig, model, [resultItem('scout finished:\none')]);
+  await rig.until(() => model.requests.length === 2 && model.held, 5_000); // the first follow-up turn
+  at.deliver(resultItem('scout finished:\ntwo'));
+  model.release();
+  await rig.until(() => model.requests.length === 3, 5_000); // the second follow-up turn starts
+  expect(notes(at)).toEqual([]);
+}
+
+test('a bad ai.leftMaxWakes falls back to LEFT_MAX_WAKES (25)', async () => {
+  await twoLeftTurns(0);
+});
+for (const bad of [-1, 1.5, 'many']) test(`a bad ai.leftMaxWakes (${String(bad)}) falls back to LEFT_MAX_WAKES (25)`, async () => {
+  await twoLeftTurns(bad);
+});
+
+test('two inbox items landing in one batch start one turn and spend one budget', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ hold: true }, { text: 'a' }], [{ text: 'b' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
+  const at = await leftWhileBusy(rig, model, [resultItem('scout finished:\none'), resultItem('scout finished:\ntwo')]);
+  await rig.until(() => model.requests.length === 2 && model.held, 5_000); // one turn for the whole batch
+  at.deliver(resultItem('scout finished:\nthree'));
+  model.release();
+  await rig.until(() => at.rows().some((m) => m.role === 'bg' && String(m.content).includes('three')), 5_000);
+  expect(model.requests.length).toBe(2); // the budget of 1 is spent
+  expect(notes(at)).toContain('left — the model was woken 1 time in a row without a message from you, so it reads this with your next message');
+});
+
+test('a pipeline trigger is exempt from the left budget', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ hold: true }, { text: 'a' }], [{ hold: true }, { text: 'b' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
+  const at = await leftWhileBusy(rig, model, [resultItem('scout finished:\none')]);
+  await rig.until(() => model.requests.length === 2 && model.held, 5_000); // the budget of 1 is spent
+  at.deliver(pipelineItem('a pipeline body'));
+  model.release();
+  await rig.until(() => model.requests.length === 3 && model.held, 5_000); // the trigger still starts its turn
+  // The trigger spent no budget: a result is still a row at the cap of 1.
+  at.deliver(resultItem('scout finished:\ntwo'));
+  model.release();
+  await rig.until(() => at.rows().some((m) => m.role === 'bg' && String(m.content).includes('two')), 5_000);
+  expect(model.requests.length).toBe(3);
+  expect(notes(at)).toContain('left — the model was woken 1 time in a row without a message from you, so it reads this with your next message');
 });
