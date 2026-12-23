@@ -342,7 +342,7 @@ test('nothing lands when the conversation is idle: the drain runs at a request b
   await rig.idle();
   rig.conv.deliver(resultItem('task finished:\nall good'));
   await rig.idle();
-  // The inbox's own follow-up is the turn-end machinery's (`mayWake`, MAX_WAKES,
+  // The inbox's own follow-up is the turn-end machinery's (`mayWake`,
   // `ai.backgroundFollowUp`); the drain adds none of it — rows only land here, and no
   // turn the delivery itself starts. The mid-turn drain runs at a request boundary of
   // a turn ALREADY running, never on its own.

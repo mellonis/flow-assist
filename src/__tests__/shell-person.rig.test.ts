@@ -191,26 +191,24 @@ test('every kept job end is a toast: the code or the kill and how long, wherever
   expect(rig.toasts.some((t) => t.startsWith('sh-5 '))).toBe(false);
 });
 
-test('a job that woke the model says so in its toast, with the end and the job named; at the cap it says the model was not woken', async () => {
+test('a job that woke the model says so in its toast, with the end and the job named; on screen every end wakes it', async () => {
   const model = new ScriptedModel();
-  model.script(START, [{ text: 'w1' }], [{ text: 'w2' }], [{ text: 'w3' }]);
+  model.script(START, [{ text: 'w1' }], [{ text: 'w2' }], [{ text: 'w3' }], [{ text: 'w4' }]);
   const rig = conversationRig(model);
   await anchor(rig);
   job(rig.conv, 'echo built');
   await rig.until(() => model.requests.length === 2);
   await rig.idle();
   expect(rig.toasts.filter((t) => t.startsWith('sh-1 '))).toEqual([expect.stringMatching(/^sh-1 exited 0 after \S+ — waking the model$/)]);
-  for (let n = 2; n <= 3; n++) {
+  for (let n = 2; n <= 4; n++) {
     job(rig.conv, `echo run${n}`);
     await rig.until(() => model.requests.length === 1 + n);
     await rig.idle();
   }
-  const a = job(rig.conv, 'echo run4');
-  await a.wait(3000);
   await rig.until(() => rig.toasts.some((t) => t.startsWith('sh-4 ')));
   const t4 = rig.toasts.filter((t) => t.startsWith('sh-4 '));
   expect(t4).toHaveLength(1);
-  expect(t4[0]).toMatch(/^sh-4 exited 0 after \S+ — the model was not woken \(woken 3 times in a row without a message from you\)$/);
+  expect(t4[0]).toMatch(/^sh-4 exited 0 after \S+ — waking the model$/);
 });
 
 test('a model job whose wake is held (a turn runs) toasts its end at once and the wake when it comes', async () => {

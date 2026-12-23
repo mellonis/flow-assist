@@ -28,6 +28,7 @@ function job(c: Conversation, command: string, by: 'model' | 'person' = 'model')
   return r.job;
 }
 const bgApi = (rig: Rig) => rig.conv.api.filter((m) => m.role === 'bg').map((m) => String(m.content));
+const bg = (c: Conversation) => c.api.filter((m) => m.role === 'bg').map((m) => String(m.content));
 const notes = (rig: Rig) => rig.conv.rows().filter((m) => m.role === 'note').map((m) => String(m.content));
 const wakes = (c: Conversation) => { const seen: { job: string; woke: boolean }[] = []; c.on('shell-wake', (e) => seen.push({ job: e.job, woke: e.woke })); return seen; };
 const settleTick = () => new Promise((r) => setTimeout(r, 60));
@@ -119,7 +120,7 @@ test('the person\'s own job (`by: person`) ends into the inbox as a row and neve
   expect(bgApi(rig)[0]).toContain('sh-1 · echo mine — exited 0');
 });
 
-test('a session the chat has left does not wake: the end lands as a row and waits for the person', async () => {
+test('a session the chat has left wakes for the end of the model\'s shell', async () => {
   const model = new ScriptedModel();
   model.script(START, [{ text: 'should not be asked' }]);
   const rig = conversationRig(model);
@@ -130,13 +131,13 @@ test('a session the chat has left does not wake: the end lands as a row and wait
   expect(outcome).toBe('kept');
   expect(left.headless).toBe(true);
   await j.wait(5000);
-  await rig.until(() => bgApi({ conv: left } as unknown as Rig).length === 1);
-  await settleTick();
-  expect(model.requests).toHaveLength(1);
-  expect(left.rows().filter((m) => m.role === 'note')).toEqual([]);
+  await rig.until(() => model.requests.length === 2, 5_000);
+  await rig.idle();
+  expect(bg(left)).toHaveLength(1);
+  expect(left.rows().some((m) => m.role === 'note' && String(m.content) === 'sh-1 ended — waking the model')).toBe(true);
 });
 
-test('a headless session does not wake even when the host still names it as the one on screen', async () => {
+test('a headless session wakes for the end of the model\'s shell even when the host still names it as the one on screen', async () => {
   const model = new ScriptedModel();
   model.script(START, [{ text: 'should not be asked' }]);
   const rig = conversationRig(model);
@@ -145,13 +146,11 @@ test('a headless session does not wake even when the host still names it as the 
   rig.conv.headless = true;
   const j = job(rig.conv, 'echo quiet');
   await j.wait(3000);
-  await rig.until(() => bgApi(rig).length === 1);
-  await settleTick();
-  expect(model.requests).toHaveLength(1);
-  expect(notes(rig)).toEqual([]);
+  await rig.until(() => model.requests.length === 2, 5_000);
+  await rig.idle();
 });
 
-test('a session that is not the one on screen does not wake, though the chat has not left it', async () => {
+test('a session that is not the one on screen still wakes for its shell', async () => {
   const model = new ScriptedModel();
   model.script(START, [{ text: 'should not be asked' }]);
   const rig = conversationRig(model);
@@ -161,9 +160,8 @@ test('a session that is not the one on screen does not wake, though the chat has
   rig.registry.show(other);
   const j = job(first, 'echo away');
   await j.wait(3000);
-  await rig.until(() => bgApi({ conv: first } as unknown as Rig).length === 1);
-  await settleTick();
-  expect(model.requests).toHaveLength(1);
+  await rig.until(() => model.requests.length === 2, 5_000);
+  await rig.idle();
   other.close('exit');
 });
 
@@ -319,35 +317,20 @@ test('nothing wakes while a question is drawn: it waits, and wakes the model whe
   expect(String(rig.sent(1).at(-1)!.content)).toContain('sh-1 · echo meanwhile — exited 0');
 });
 
-test('at most 3 woken turns in a row: the next end only tells the person; a message of the person starts the count again', async () => {
+test('a session on screen has no wake cap: every end in a row starts its turn', async () => {
   const model = new ScriptedModel();
-  model.script(START, [{ text: 'w1' }], [{ text: 'w2' }], [{ text: 'w3' }], [{ text: 'answer' }], [{ text: 'w4' }]);
+  model.script(START, [{ text: 'w1' }], [{ text: 'w2' }], [{ text: 'w3' }], [{ text: 'w4' }]);
   const rig = conversationRig(model);
   await anchor(rig);
   const seen = wakes(rig.conv);
-  for (let n = 1; n <= 3; n++) {
+  for (let n = 1; n <= 4; n++) {
     job(rig.conv, `echo run${n}`);
     await rig.until(() => model.requests.length === 1 + n);
     await rig.idle();
   }
-  expect(seen.map((s) => s.woke)).toEqual([true, true, true]);
-  // The fourth end: no turn.
-  const fourth = job(rig.conv, 'echo run4');
-  await fourth.wait(3000);
-  await rig.until(() => bgApi(rig).length === 4);
-  await settleTick();
-  expect(model.requests).toHaveLength(4);
-  expect(seen.at(-1)).toEqual({ job: 'sh-4', woke: false });
-  expect(notes(rig).at(-1)).toBe('sh-4 ended — the model has been woken 3 times in a row without a message from you, so it reads this with your next message');
-  // It is read with the person's next message.
-  await rig.conv.send('and now?');
-  await rig.idle();
-  expect(rig.sent(4).map((m) => String(m.content)).join('\n')).toContain('sh-4 · echo run4');
-  // The message started the count again.
-  job(rig.conv, 'echo run5');
-  await rig.until(() => model.requests.length === 6);
-  await rig.idle();
-  expect(seen.at(-1)).toEqual({ job: 'sh-5', woke: true });
+  expect(seen.map((s) => s.woke)).toEqual([true, true, true, true]);
+  expect(model.requests).toHaveLength(5);
+  expect(notes(rig).some((t) => t.includes('without a message from you'))).toBe(false);
 });
 
 test('a woken turn runs under the conversation\'s auto mode: under ask a run_command still asks, even with shell.autoRun', async () => {
@@ -617,31 +600,6 @@ test('the port\'s kill refuses a job of another conversation by itself, whatever
   other.close('exit');
 });
 
-test('the cap note names what blocks the wake: the cap, and the session not being on screen when that holds too', async () => {
-  const model = new ScriptedModel();
-  model.script(START, [{ text: 'w1' }], [{ text: 'w2' }], [{ text: 'w3' }]);
-  const rig = conversationRig(model);
-  await anchor(rig);
-  for (let n = 1; n <= 3; n++) {
-    job(rig.conv, `echo run${n}`);
-    await rig.until(() => model.requests.length === 1 + n);
-    await rig.idle();
-  }
-  // At the cap and shown: the cap alone.
-  const a = job(rig.conv, 'echo run4');
-  await a.wait(3000);
-  await rig.until(() => notes(rig).length === 4);
-  expect(notes(rig).at(-1)).not.toContain('not the session on screen');
-  // At the cap and not shown: both.
-  const other = rig.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
-  rig.registry.show(other);
-  const b = job(rig.conv, 'echo run5');
-  await b.wait(3000);
-  await rig.until(() => notes(rig).length === 5);
-  expect(notes(rig).at(-1)).toContain('woken 3 times in a row without a message from you and this is not the session on screen, so it reads this with your next message');
-  other.close('exit');
-});
-
 test('a model job killed by a signal nobody here sent is not quiet: its end may wake the model, unlike a kill by the person or the model', async () => {
   const model = new ScriptedModel();
   model.script(START, [{ text: 'It was killed from outside.' }]);
@@ -657,33 +615,6 @@ test('a model job killed by a signal nobody here sent is not quiet: its end may 
   await rig.idle();
   expect(String(rig.sent(1).at(-1)!.content)).toContain('sh-1 · sleep 30 — killed (signal)');
   expect(seen).toEqual([{ job: 'sh-1', woke: true }]);
-});
-
-test('a send the host makes for itself (hostAsk) does not start the count of woken turns again; the person\'s does', async () => {
-  const model = new ScriptedModel();
-  model.script(START, [{ text: 'w1' }], [{ text: 'w2' }], [{ text: 'w3' }], [{ text: 'host ask answered' }], [{ text: 'after the person' }]);
-  const rig = conversationRig(model);
-  await anchor(rig);
-  const seen = wakes(rig.conv);
-  for (let n = 1; n <= 3; n++) {
-    job(rig.conv, `echo run${n}`);
-    await rig.until(() => model.requests.length === 1 + n);
-    await rig.idle();
-  }
-  await rig.conv.send('look at this', { hostAsk: true });
-  await rig.idle();
-  const fourth = job(rig.conv, 'echo run4');
-  await fourth.wait(3000);
-  await rig.until(() => seen.length === 4);
-  await settleTick();
-  expect(seen.at(-1)).toEqual({ job: 'sh-4', woke: false });
-  expect(model.requests).toHaveLength(5);
-  // The person's own message does start it again.
-  await rig.conv.send('and now?');
-  await rig.idle();
-  job(rig.conv, 'echo run5');
-  await rig.until(() => seen.length === 5);
-  expect(seen.at(-1)).toEqual({ job: 'sh-5', woke: true });
 });
 
 test('leaving a session during the settle of the model\'s background command asks nothing: the session stays loaded and headless, and the job is kept in it', async () => {

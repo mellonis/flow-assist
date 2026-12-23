@@ -1,11 +1,10 @@
-// A subagent the person started stays after its answer, and the end of a background shell
-// its model started wakes it as a session is woken: only a model-started job, idle, no
-// question drawn, under its session being the one on screen, at most MAX_WAKES in a row,
-// `ai.backgroundFollowUp` on. A task, and a subagent the model started, are not woken.
+// A staying subagent is woken by the end of a job its model started (only a model-started
+// job, idle, no question drawn, `ai.backgroundFollowUp` on) wherever its session is: a
+// session on screen has no cap, a left one spends `ai.leftMaxWakes` (25, unset). A task,
+// and a subagent the model started, are not woken.
 import { afterEach, expect, test } from 'bun:test';
 import { scheduleChild } from '../assistant/child-schedule.ts';
 import type { Conversation } from '../assistant/conversation.ts';
-import { MAX_WAKES } from '../assistant/conversation.ts';
 import type { ChildSpec } from '../assistant/conversation-types.ts';
 import type { ShellJob } from '../assistant/shell-job.ts';
 import { ScriptedModel, type RecordedRequest } from './helpers/scripted';
@@ -106,48 +105,36 @@ test('a question drawn in the subagent keeps it asleep, the end waiting in its i
   void rig;
 });
 
-test(`after ${MAX_WAKES} woken turns in a row the next end only lands`, async () => {
-  const scripts = Array.from({ length: MAX_WAKES }, () => [{ text: 'Seen.' }]);
-  const { model, rig, child } = await resting({}, scripts);
+test('a subagent on screen has no wake cap: every end in a row starts its turn', async () => {
+  const { model, rig, child } = await resting({ leftMaxWakes: 1 }, Array.from({ length: 3 }, () => [{ text: 'Seen.' }]));
   const seen = wakes(child);
-  for (let i = 1; i <= MAX_WAKES; i++) {
+  for (let i = 1; i <= 3; i++) {
     const before = requestsOf(model);
     job(child, `echo n${i}`);
     await rig.until(() => requestsOf(model) === before + 1, 5_000);
     await answered(rig, child);
   }
-  const before = requestsOf(model);
-  const j = job(child, 'echo over');
-  await j.wait(3000);
-  await settle();
-  expect(requestsOf(model)).toBe(before);
-  expect(seen.map((s) => s.woke)).toEqual([true, true, true, false]);
-  expect(bgRows(child).some((r) => r.includes('echo over'))).toBe(true);
+  expect(seen.map((s) => s.woke)).toEqual([true, true, true]);
 });
 
-test('a subagent under a session the chat has left sleeps with it', async () => {
+test('a subagent under a session the chat has left wakes while the budget lasts', async () => {
   const { model, rig, child } = await resting();
   const before = requestsOf(model);
   const j = job(child, 'sleep 0.3; echo late');
   expect(rig.switchTo().outcome).toBe('kept');
   await j.wait(5000);
-  await settle();
-  expect(requestsOf(model)).toBe(before);
-  // The end is read with the subagent's next turn.
-  child.resume?.('go on');
-  await rig.until(() => requestsOf(model) === before + 1, 5_000);
+  await rig.until(() => requestsOf(model) === before + 1, 10_000);
   expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain('<shell-end');
 });
 
-test('a subagent under a session that is not the one on screen sleeps, though the chat has not left it', async () => {
+test('a subagent under a session that is not the one on screen still wakes for its shell', async () => {
   const { model, rig, child } = await resting();
   const before = requestsOf(model);
   const other = rig.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
   rig.registry.show(other);
   const j = job(child, 'echo away');
   await j.wait(3000);
-  await settle();
-  expect(requestsOf(model)).toBe(before);
+  await rig.until(() => requestsOf(model) === before + 1, 5_000);
   other.close('exit');
 });
 

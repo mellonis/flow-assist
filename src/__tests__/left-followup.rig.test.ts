@@ -1,12 +1,27 @@
 // A session the chat has left: what lands in its inbox starts a turn on its own, the
-// budget `ai.leftMaxWakes` bounds it, and a message from the person resets it.
+// budget `ai.leftMaxWakes` bounds it — the ends of the model's shells included — and a
+// message from the person resets it.
 import { afterEach, expect, test } from 'bun:test';
 import type { Conversation } from '../assistant/conversation.ts';
 import type { InboxItem } from '../assistant/conversation-types.ts';
+import type { ShellJob } from '../assistant/shell-job.ts';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 
-afterEach(() => closeRigs());
+const strays: ShellJob[] = [];
+afterEach(() => {
+  for (const j of strays.splice(0)) { try { j.killNow('exit'); } catch { /* ended */ } }
+  closeRigs();
+});
+
+// A job of `c` started the way the model's tool starts one, kept at once.
+function job(c: Conversation, command: string, by: 'model' | 'person' = 'model'): ShellJob {
+  const r = c.startJob({ command, cwd: c.shell.cwd(), by });
+  if (!('job' in r)) throw new Error(r.refused);
+  strays.push(r.job);
+  return r.job;
+}
+const wakes = (c: Conversation) => { const seen: { job: string; woke: boolean }[] = []; c.on('shell-wake', (e) => seen.push({ job: e.job, woke: e.woke })); return seen; };
 
 const resultItem = (text: string, quiet = false): InboxItem =>
   ({ kind: 'result', from: { key: 'c1', label: 'scout', what: 'subagent' }, text, quiet });
@@ -102,4 +117,31 @@ test('the session on screen has no cap: every landing starts its turn even with 
     await rig.idle();
   }
   expect(notes(rig.conv)).toEqual([]);
+});
+
+test('a left session spends its budget on shell ends: the next end lands as a row with a note', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { text: 'working' }], [{ hold: true }, { text: 'one' }], [{ text: 'two' }]);
+  const rig = conversationRig(model, { ai: { leftMaxWakes: 1 } });
+  const at = rig.conv;
+  void at.send('go');
+  await rig.until(() => model.held, 5_000);
+  const seen = wakes(at);
+  const { left, outcome } = rig.switchTo(); // left while the turn runs: kept, headless
+  expect(left).toBe(at);
+  expect(outcome).toBe('kept');
+  const j1 = job(at, 'echo first');
+  await j1.wait(5_000);
+  // The held turn ends; the shell end in the inbox wakes a turn, spending the budget.
+  model.release();
+  await rig.until(() => model.requests.length === 2 && model.held, 5_000);
+  const j2 = job(at, 'echo second');
+  await j2.wait(5_000);
+  // The woken turn ends: the budget of 1 is spent, so this end lands as a row.
+  model.release();
+  await rig.until(() => at.rows().some((m) => m.role === 'bg' && String(m.content).includes('echo second')), 5_000);
+  await rig.idle();
+  expect(model.requests.length).toBe(2); // the budget of 1 is spent
+  expect(seen.map((s) => s.woke)).toEqual([true, false]);
+  expect(at.rows().some((m) => m.role === 'note' && String(m.content) === 'sh-2 ended — left — the model was woken 1 time in a row without a message from you, so it reads this with your next message')).toBe(true);
 });
