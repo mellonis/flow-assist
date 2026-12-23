@@ -2172,15 +2172,15 @@ export class Conversation {
   // Where a question goes (`parentAskDestination`) and whether it is answered on the spot:
   // the answer and who gave it, or null to leave it parked. A question to the person stays
   // parked for the chat to draw (`stepParentAsk`) and is never delivered to an inbox; one to
-  // a conversation is delivered to its inbox as framed data and waits for `answer_child`,
-  // unless that conversation cannot take a turn for it (it is left,
-  // `ai.backgroundFollowUp` is off) or none is left.
+  // a conversation is delivered to its inbox as framed data and waits for `answer_child` —
+  // also when that conversation is left. With `ai.backgroundFollowUp` off, or no conversation
+  // above, the question is answered at once with the no-answer text.
   routeParentAsk(ask: ParentAskInfo): { answer: string; by: 'model' | 'person' | 'none' } | null {
     const to = parentAskDestination(this);
     if (to === 'person') return null;
     if (!to) return { answer: NO_ANSWER, by: 'none' };
     const followUp = (to.deps.config().ai as { backgroundFollowUp?: unknown } | undefined)?.backgroundFollowUp !== false;
-    if (to.headless || !followUp) return { answer: NO_ANSWER, by: 'none' };
+    if (!followUp) return { answer: NO_ANSWER, by: 'none' };
     openAsks.set(ask.id, { child: this, recipient: to });
     to.deliver({ kind: 'question', askId: ask.id, from: { key: this.key, label: this.label, what: this.kind as 'task' | 'subagent' }, text: `${this.label} asks:\n${ask.text}`, quiet: false });
     return null;

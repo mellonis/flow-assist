@@ -249,3 +249,49 @@ test('the journal keeps the question and its answer: a subagent in its own file,
   expect(md).toContain('task question?');
   expect(md).toContain('no answer was given');
 });
+
+test('a model-started child\'s ask_parent reaches a session the chat has left and wakes its turn', async () => {
+  const model = new ScriptedModel();
+  const sub = subScript(model, 'look');
+  sub.script([{ hold: true }, { tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  model.script([{ hold: true }, { text: 'Read it.' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true } });
+  const session = rig.conv;
+  scheduled(rig, spec('scout', 'look', { by: 'model' }));
+  await rig.until(() => sub.held, 5_000);
+  const { left, outcome } = rig.switchTo(); // left while the child works
+  expect(left).toBe(session);
+  expect(outcome).toBe('kept');
+  expect(session.headless).toBe(true);
+  session.deliver({ kind: 'result', from: { key: 'c1', label: 'scout', what: 'subagent' }, text: 'scout finished:\nlooked', quiet: false });
+  sub.release(); // the child's turn asks; the question lands in the session's inbox (its turn is held)
+  await rig.until(() => session.inbox.length === 1, 5_000);
+  model.release(); // the held turn ends; the question is in the inbox, so a turn wakes
+  await rig.until(() => model.requests.some((r) => !system(r).includes("The person's task: look") && JSON.stringify(r.messages).includes('which one?')), 5_000);
+  await rig.until(() => !session.busy, 5_000);
+});
+
+test('at the budget a child\'s question lands as a row and the child gets the no-answer text', async () => {
+  const model = new ScriptedModel();
+  const sub = subScript(model, 'look');
+  sub.script([{ hold: true }, { tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  model.script([{ hold: true }, { text: 'go done' }], [{ text: 'a' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, leftMaxWakes: 1 } });
+  const session = rig.conv;
+  scheduled(rig, spec('scout', 'look', { by: 'model' }));
+  await rig.until(() => sub.held, 5_000);
+  void session.send('go');
+  await rig.until(() => model.held, 5_000);
+  const { left, outcome } = rig.switchTo(); // left while the turn runs and the child works
+  expect(left).toBe(session);
+  expect(outcome).toBe('kept');
+  session.deliver({ kind: 'result', from: { key: 'c1', label: 'scout', what: 'subagent' }, text: 'scout finished:\nlooked', quiet: false });
+  model.release(); // the turn ends and the inbox spends the one turn of the budget
+  await rig.until(() => model.requests.filter((r) => !system(r).includes("The person's task: look")).length === 2, 5_000);
+  await rig.until(() => !session.busy, 5_000);
+  sub.release(); // the child asks: the budget is spent, so the question lands as a row
+  await settledAll(rig);
+  expect(results(sub.requests.at(-1))).toEqual([NO_ANSWER]);
+  expect(session.inbox).toEqual([]);
+  expect(session.rows().some((m) => m.role === 'bg' && String(m.content).includes('which one?'))).toBe(true);
+});
