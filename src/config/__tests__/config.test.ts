@@ -71,6 +71,16 @@ test('config set ai.peerFollowUp takes a boolean, unset inherits backgroundFollo
   expect(configMarks(hostConfigSchema, 'ai.peerFollowUp')).toMatchObject({ maySet: null, maySave: null, restart: false });
 });
 
+test('config set ai.leftMaxWakes takes a positive integer — the model may not set it', () => {
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.leftMaxWakes', 25)).toEqual({ ok: true, value: 25 });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.leftMaxWakes', 0).ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.leftMaxWakes', -1).ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.leftMaxWakes', 2.5).ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.leftMaxWakes', 'many').ok).toBe(false);
+  // No mark on it: `ai` is the leash root and the read is per landing.
+  expect(configMarks(hostConfigSchema, 'ai.leftMaxWakes')).toMatchObject({ maySet: null, maySave: null, restart: false });
+});
+
 test('schema parses ai.parallelToolCalls and ai.parallelRuns as optional booleans', () => {
   expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelToolCalls', true)).toEqual({ ok: true, value: true });
   expect(validateConfigWriteValue(hostConfigSchema, 'ai.parallelToolCalls', false)).toEqual({ ok: true, value: false });

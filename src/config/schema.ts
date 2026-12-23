@@ -187,6 +187,10 @@ export const hostConfigSchema = z.object({
     // `ai.backgroundFollowUp`'s value — and `true` starts one follow-up turn even
     // where `ai.backgroundFollowUp` is off.
     peerFollowUp: z.boolean().optional(),
+    // A session the chat has left (headless, conversation.ts `takeInbox`) starts at
+    // most this many turns of its own from its inbox between two messages from the
+    // person; unset — LEFT_MAX_WAKES (25). Read on every landing.
+    leftMaxWakes: z.number().int().positive().optional(),
     // How deep a chain of background tasks may go (default 2).
     subagentDepth: z.number().int().min(1).optional(),
     // The reviewer seat behind a completion claim (src/assistant/reviews.ts), taken up
