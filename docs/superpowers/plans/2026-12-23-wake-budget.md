@@ -16,7 +16,7 @@
 - No new dependency. One new file: `src/__tests__/left-followup.rig.test.ts`.
 - `MAX_WAKES` and `wakeRun` are removed; the one constant is `LEFT_MAX_WAKES = 25`, the one key `ai.leftMaxWakes`.
 - Reading `ai.leftMaxWakes` is lenient: unset or a value that is not a positive integer → `LEFT_MAX_WAKES`, never a throw.
-- Run a test file with `bun test <file>`; run the whole suite with `bun test` before the final commit.
+- Run a test file with `bun test <file>`. Each task runs only its focused test file(s); the whole suite (`bun test`) is the ONE gate run at the end of all tasks, by the controller (Task 4 drops its whole-suite step for that reason).
 - Every test asserts behaviour on the real objects (no new seam, no test-only hooks); tests never touch the person's files.
 
 ## Review Focus
@@ -428,7 +428,7 @@ git commit -m "feat(chat): a child's question to a left session waits for the wo
 
 Run: `bun test src/__tests__/shell-background.rig.test.ts src/__tests__/subagent-shell-wake.rig.test.ts src/__tests__/left-followup.rig.test.ts` → PASS.
 
-- [ ] **Step 4: Run the whole suite** — `bun test` → PASS. If another test still asserts the old rule (a left session that stays quiet, or `MAX_WAKES`), it belongs to this change: flip it with the behaviour it pins, never by loosening an assertion.
+- [ ] **Step 4: Grep for other tests that pin the old rule** — `grep -rn "MAX_WAKES\|headless" src/**/__tests__ src/__tests__`; a test that still asserts a left session stays quiet belongs to this change: flip it with the behaviour it pins, never by loosening an assertion. (The whole suite runs once at the end, on the controller's word.)
 
 - [ ] **Step 5: Commit**
 
