@@ -19,7 +19,9 @@ const items = (prefix: string, from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `- ${prefix} ${String(from + i).padStart(2, '0')}`).join('\n');
 
 // 28 terminal rows leave the chat's conversation 19 rows — the frame's borders and
-// padding, the "where it is" note and the rows around the field take the rest.
+// padding, the "where it is" note and the rows around the field take the rest. The
+// field's strip draws its own rows (`◆` a waiting inbox item, `⏎` a queued line) above
+// the field, one row each out of what the list is given.
 const ROWS = 28;
 
 const CONVERSATION_ROWS = 19;
@@ -33,8 +35,13 @@ function conversation(frame: string): string[] {
   const bottom = lines.findIndex((l) => l.includes('╰'));
   // The `↓` / `↓ new` control over the bottom-right corner is not a row: it says the
   // list is away from its end, and whether something arrived since (jump-to-end tests).
-  const rows = lines.slice(top + 3, bottom - 5).map((l) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd());
-  expect(rows).toHaveLength(CONVERSATION_ROWS);
+  const row = (l: string) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd();
+  // A strip row drawn above the field takes a row from the list.
+  let end = bottom - 5;
+  while (end > top + 3 && /^[◆⏎]/.test(row(lines[end] ?? '').trimStart())) end--;
+  const rows = lines.slice(top + 3, end).map(row);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.length).toBeLessThanOrEqual(CONVERSATION_ROWS);
   return rows;
 }
 
@@ -189,7 +196,11 @@ test('a background result landing under an anchored answer does not move the rea
   expect(ui.backend.lastFrame).not.toContain('Esc stops');
   // (The gutter is left out: the live mark became the answer's `ƒ`.)
   const text = (rows: string[]) => rows.map((r) => r.slice(3));
-  expect(text(conversation(ui.backend.lastFrame))).toEqual(text(before));
+  // The `◆` row the strip drew for the waiting result is gone with it, so the list has two
+  // rows more — the rows the reader saw before are the same rows in the same place.
+  const after = conversation(ui.backend.lastFrame);
+  expect(after.length).toBeGreaterThan(before.length);
+  expect(text(after).slice(0, before.length)).toEqual(text(before));
   // It did land — below the fold, where the conversation ends.
   for (let i = 0; i < 4; i++) await ui.press('pagedown');
   expect(ui.backend.lastFrame).toContain('There are 14 TODO comments.');

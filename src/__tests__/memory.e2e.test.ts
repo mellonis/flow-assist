@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -38,12 +38,12 @@ test('after /clear the assistant still has its memory — and the chat says so, 
   await ui.press('F');
   await ui.type('think of 7 numbers');
   await ui.press('return');
-  await settle(24);
+  await settleUntil(() => factsUnder(dir).length === 1, { ms: 5_000 }, 'the fact on disk');
   expect(factsUnder(dir)).toEqual(['Prompt "focus": think of 7 random numbers and plan them']);
 
   await ui.type('/clear');
   await ui.press('return');
-  await settle();
+  await settleUntil(() => ui.backend.lastFrame.includes('1 memory is kept'), { ms: 5_000 }, 'the /clear note');
   // The conversation is gone; the memory is not — and that is SAID. Silent, it read
   // as "/clear does not work: the assistant still knows what I asked".
   expect(ui.backend.lastFrame).not.toContain('think of 7 numbers');
@@ -54,7 +54,7 @@ test('after /clear the assistant still has its memory — and the chat says so, 
   // system prompt's index.
   await ui.type('hello again');
   await ui.press('return');
-  await settle(20);
+  await settleUntil(() => model.requests.length === 3, { ms: 5_000 }, 'the request after /clear');
   const sent = model.requests.at(-1)!.messages;
   expect(sent.filter((m) => m.role !== 'system')).toEqual([{ role: 'user', content: 'hello again' }]);
   expect(systemOf(model)).toContain('7 random numbers');
@@ -81,7 +81,7 @@ test('after /clear the assistant still has its memory — and the chat says so, 
   // From now on the model does not know it either.
   await ui.type('and now');
   await ui.press('return');
-  await settle(20);
+  await settleUntil(() => model.requests.length === 4, { ms: 5_000 }, 'the request after the forget');
   expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain('7 random numbers');
   ui.app.unmount();
 });
@@ -109,10 +109,10 @@ test('a fact of project A never reaches project B\'s prompt; a global one reache
   await uiA.press('F');
   await uiA.type('remember two things');
   await uiA.press('return');
-  await settle(24);
+  await settleUntil(() => factsUnder(dir).length === 2, { ms: 5_000 }, 'both facts on disk');
   await uiA.type('and?');
   await uiA.press('return');
-  await settle(20);
+  await settleUntil(() => modelA.requests.length === 3, { ms: 5_000 }, 'the request after the facts');
   // In A: both lines of the index — and neither fact's own text, which is read with
   // workspace_read when a line is relevant.
   expect(systemOf(modelA)).toContain('[Build variable](memory/build-variable.md) — what the build needs');
@@ -128,7 +128,7 @@ test('a fact of project A never reaches project B\'s prompt; a global one reache
   await uiB.press('F');
   await uiB.type('hello');
   await uiB.press('return');
-  await settle(20);
+  await settleUntil(() => modelB.requests.length === 1, { ms: 5_000 }, 'the request of project B');
   expect(systemOf(modelB)).not.toContain('Build variable');
   expect(systemOf(modelB)).toContain('[Answer style](memory/answer-style.md)');
   uiB.app.unmount();
@@ -154,11 +154,11 @@ test('a test that stores a memory leaves the config directory alone', async () =
     await ui.press('F');
     await ui.type('remember how this repo works');
     await ui.press('return');
-    await settle(24);
+    await settleUntil(() => model.requests.length === 2, { ms: 5_000 }, 'the turn that stored the fact');
     // The fact was stored — it is in the system prompt of the next request…
     await ui.type('what do you know');
     await ui.press('return');
-    await settle(20);
+    await settleUntil(() => model.requests.length === 3, { ms: 5_000 }, 'the request after the fact');
     const sent = model.requests.at(-1)!.messages;
     expect(JSON.stringify(sent.filter((m) => m.role === 'system'))).toContain('rebase over merge');
     // …and nowhere near the config directory.
@@ -207,7 +207,7 @@ test('the first start moves memory.json into the global workspace and says so; t
   // The note is the person's; the facts reach the model as the global index.
   await ui.type('hello');
   await ui.press('return');
-  await settle(20);
+  await settleUntil(() => model.requests.length === 1, { ms: 5_000 }, 'the first request');
   expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain('Moved 2');
   expect(systemOf(model)).toContain('Prefers rebase over merge');
   ui.app.unmount();
