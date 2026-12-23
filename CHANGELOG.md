@@ -3,8 +3,19 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.2.2 — 2026-12-23
 
+- **A session you leave keeps its own loop: `ai.leftMaxWakes`.** A session the chat
+  has left starts its follow-up turns from its inbox on its own — a task's result, a
+  subagent's answer, `ask_parent` from a child the model started, a peer message
+  (`ai.peerFollowUp`), the end of the model's own background shell — at most
+  `ai.leftMaxWakes` turns (25) between two messages from you. The count lives on the
+  session, so a subagent below it spends the same budget; taking the session back on
+  screen resets it. At the cap a landing is a row, with a note row and a toast saying
+  the model reads it with your next message. A pipeline trigger is exempt. A session
+  on screen has no wake counter any more: `MAX_WAKES` and the "woken N times in a
+  row" note are gone. The key sits under `ai`, so it is yours alone to set —
+  `config set ai.leftMaxWakes N`, read on every landing, no restart.
 - **A `run_command` result no longer repeats the command.** The call already carries
   it; the copy in the result was a second run of every byte at the miss price (a long
   heredoc counted twice). The directory line stays — a shell state of its own starts
