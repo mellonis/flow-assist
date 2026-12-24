@@ -107,10 +107,11 @@ test('read whole, a block is open — and a trail has its earlier calls too — 
   expect(isOpen(openInFull(all, foldId(2, 'view', 0)), foldId(2, 'view', 0))).toBe(true);
 });
 
-test('a click on a trail cap opens it while the room is open and closing it is not an opening', () => {
+test('a click on a trail cap opens it whatever the room, and closing it is not an opening', () => {
   const tools = foldId(4, 'tools', 0);
-  // A cap's id as the click rule reads it (`:calls` as the last name).
-  const calls = '4:calls';
+  // A cap's real id, as `foldId` makes it: the kind is `calls`, numbered with its trail.
+  const calls = foldId(4, 'calls', 0);
+  expect(calls).toBe('4:calls:0');
   // The room open by the key: a stretch is open while its cap on earlier calls stays
   // folded — a cap follows neither the room nor a level, only a click.
   const roomOpen = flipFolds(allFolded());
@@ -123,6 +124,11 @@ test('a click on a trail cap opens it while the room is open and closing it is n
   const closed = clickFold(opened.next, calls);
   expect(closed.opening).toBe(false);
   expect(isClicked(closed.next, calls)).toBe(false);
+  // The room folded: the cap opens on the first click all the same, and closes on the next.
+  const fromShut = clickFold(allFolded(), calls);
+  expect(fromShut.opening).toBe(true);
+  expect(isClicked(fromShut.next, calls)).toBe(true);
+  expect(clickFold(fromShut.next, calls).opening).toBe(false);
   // Any other block reads the room: folded in a folded room, shut in an open one.
   expect(clickFold(allFolded(), tools).opening).toBe(true);
   expect(clickFold(openInFull(allFolded(), tools), tools).opening).toBe(false);

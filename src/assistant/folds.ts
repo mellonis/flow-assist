@@ -126,12 +126,14 @@ export function isRecordId(id: string): boolean {
 
 // What a click on a fold line does to its block, in whichever list draws it — the
 // conversation's or a watched child's. A block that reads the room flips with `isOpen`
-// (a record included, which is a fold like any other); the trail's cap follows neither
-// the room nor a level and is drawn open only by a click (`isClicked`), so a click on
-// it opens it where it stands. `opening` is whether the click opens the block — the
-// first-row-at-top ask is made on that alone.
+// (a record included, which is a fold like any other); a trail's cap — the block whose
+// kind is `calls` (`foldId`, `4:calls:0`) — follows neither the room nor a level and is
+// drawn open only by a click (`isClicked`), so a click on it opens it where it stands.
+// `opening` is whether the click opens the block — the first-row-at-top ask is made on
+// that alone.
 export function clickFold(state: FoldState, id: string): { next: FoldState; opening: boolean } {
-  const opening = id.endsWith(':calls') ? !isClicked(state, id) : !isOpen(state, id);
+  const cap = id.split(':')[1] === 'calls';
+  const opening = cap ? !isClicked(state, id) : !isOpen(state, id);
   return { next: toggleFold(state, id), opening };
 }
 

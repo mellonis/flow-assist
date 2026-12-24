@@ -589,6 +589,38 @@ test('a click on the watched trail\'s cap opens it while the room is open', asyn
   ui.app.unmount();
 }, 30_000);
 
+test('a click that opens a watched block puts its first row at the top of the watch\'s list', async () => {
+  // Fourteen calls drawn in `/notes open` on a short screen: opened, the trail is taller
+  // than the list, so the row it opens on is seen to be carried to the top.
+  const many = Array.from({ length: 14 }, (_, i) => ({ tool: i % 2 ? 'todo' : 'datetime', args: {} }));
+  const { children: [a], ui } = await boot([{ mark: 'WATK', script: [[{ hold: true as const }, ...many], [{ hold: true as const }, { text: 'WATK done' }]] }], { cols: 110, rows: 20 });
+  await ask(ui, '/notes open');
+  await settle(6);
+  await ask(ui, '/subagent WATK do it');
+  await settleUntil(() => a!.held);
+  await started(ui, 'watk-do-it');
+  a!.release();
+  await settleUntil(() => a!.held, { ms: 15_000 });
+  await watchFromStrip(ui);
+  await settleUntil(() => frameOf(ui).includes('14 tools:'));
+  expect(frameOf(ui)).toContain('❯ WATK do it');
+  const lineAt = rowsOf(ui).findIndex((r) => r.includes('▸ 14 tools:'));
+  expect(lineAt).toBeGreaterThan(0);
+  ui.backend.mouse('down', 12, lineAt);
+  ui.backend.mouse('up', 12, lineAt);
+  await settle(8);
+  // The opened block's first row is the list's own top row: the question above it has
+  // scrolled out of the list.
+  const rows = rowsOf(ui);
+  const noteAt = rows.findIndex((r) => /│ in [~/]/.test(r));
+  expect(noteAt).toBeGreaterThan(0);
+  expect(rows[noteAt + 1]).toContain('▾ 14 tools:');
+  expect(frameOf(ui)).not.toContain('❯ WATK do it');
+  expect(watching(ui)).toBe(true);
+  a!.release();
+  ui.app.unmount();
+}, 30_000);
+
 const COLLAPSE = { name: '\\', ctrl: true };
 test('a collapsed chat keeps the watch; one whose task answers meanwhile keeps its watch too', async () => {
   const { children: [a], ui } = await oneHeldTask('WATG', { cols: 160, rows: 40, mode: 'panel' });
