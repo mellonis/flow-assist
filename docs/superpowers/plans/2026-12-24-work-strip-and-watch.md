@@ -109,3 +109,32 @@ task: the strip inside the frame, height by content, ↑ close on any list, the 
 while watching, Esc/↑ back, click folding, the tick), `AGENTS.md` (~line 317: the strip's height
 and place), `docs/internal/agents/ask-children-spec.md` (watch keys / strip).
 Done: `bun test src/__tests__/docs.test.ts src/__tests__/docs-agents.test.ts` (if present).
+
+## Task 9 — the chat does not jump a line while the first thinking streams
+
+Seen by the person in the TUI (panel mode, a full transcript that already scrolls): while the
+FIRST thinking of a turn streams, the chat draws one line more than it does a moment later —
+then that line is gone and the content above it jumps (the transcript is anchored at its end,
+so a row added or removed moves every line). A rig probe (a full transcript of six turns, the
+reasoning delivered in twelve timed chunks, `src/__tests__/tmp-probe-thinking.e2e.test.ts`,
+now deleted) did NOT show the drop: rows went 2 → 5 → 8 (at the answer), with no shrink — so
+the row lives somewhere the scripted model does not reach, or on a shape the rig did not take.
+
+Where to look first: `src/views/modals.ts` — the live round's rows: `buildMessageRows` (the
+`m.reasoning`-only branch ~1567 vs the reasoning segment ~1606, their `gap: true` rows),
+`groupedRows`/`adopt` (the `▸ + 1 thought` summary arriving and its latch), `thoughtDone`, and
+the switch from a live round to the committed answer/step; `src/assistant/conversation-turn.ts`
+`paintStream` (what the message holds while reasoning streams: `reasoning` AND `parts`) and
+`onLiveCommit`; `src/plugins/assistant.ts` `watchView`/`chatRows` inputs if the watch is up.
+The suspect is a row that exists only while the round is live — a thought header or its gap
+counted twice, the `m.reasoning` branch and the parts branch both drawing, or the group
+summary standing beside its own header until the round settles.
+
+Acceptance: from the turn's first reasoning chunk to its end the transcript's row count never
+drops when the thinking settles: the rows the first thinking draws are still there (or were
+never drawn); nothing above moves by a row when the thought ends. Pin it in
+`src/views/__tests__/modals.test.ts` (`chatRows` for a live reasoning-only assistant message
+and for the same message settled give the same rows / the same count) and, if a live frame can
+be held, in a new `src/__tests__/thinking-rows.e2e.test.ts` (a `thinking` + `hold` script on a
+full transcript: the transcript's rows before and after the answer are the same length).
+Done: `bun test src/views/__tests__/modals.test.ts` plus any new e2e file.
