@@ -16,7 +16,10 @@ const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const settleUntil = async (cond: () => boolean, ms = 5000) => settleUntilShared(cond, { ms });
+// The gate runs several shards at once on one machine, which is slow enough that a
+// five-second wait on a drawn frame can expire before the frame arrives; the budget
+// is wall-clock patience only — the condition is what is waited for.
+const settleUntil = async (cond: () => boolean, ms = 20_000) => settleUntilShared(cond, { ms });
 type UI = Awaited<ReturnType<typeof bootApp>>;
 const frameOf = (ui: UI) => ui.backend.lastFrame ?? '';
 const rowsOf = (ui: UI) => frameOf(ui).split('\n');
