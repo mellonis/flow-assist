@@ -3,6 +3,7 @@
 import type { Conversation } from './conversation.js';
 import type { TreeNode } from './conversation-types.js';
 import { endedVerdict, nodeState } from './agent-tree.js';
+import { formatDuration } from './duration.js';
 
 // The labels from the session's child down to `node`, read from `parent`: the frame title's
 // breadcrumb. The session itself, which has no parent, is not a label.
@@ -20,8 +21,14 @@ export function endedWord(end: { outcome: string } | null, closeReason: string |
 }
 
 // The hint row's left text: what the node does as its tree row says it, or, once it ended,
-// `ended: <verdict>`. `node` is the node's tree entry (undefined once it left the tree).
+// `ended: <verdict>`. A working node's text carries its spent time and ends in `…`. `node`
+// is the node's tree entry (undefined once it left the tree).
 export function watchState(node: TreeNode | undefined, ended: string | null, now = Date.now()): string {
   if (ended !== null) return `ended: ${ended}`;
-  return node ? nodeState(node, now) : '';
+  if (!node) return '';
+  const base = nodeState(node, now);
+  if (node.status !== 'working') return base;
+  let text = base;
+  if (node.startedAt !== null && node.startedAt !== undefined) text += ` · ${formatDuration(Math.max(0, now - node.startedAt))}`;
+  return text.endsWith('…') ? text : `${text}…`;
 }

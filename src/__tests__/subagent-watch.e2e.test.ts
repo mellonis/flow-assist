@@ -1178,6 +1178,33 @@ test('in /status ⏎ under a stop question starts no watch', async () => {
   ui.app.unmount();
 });
 
+test('a watched working child ticks its state line with no key pressed, and holds still once the watch ends', async () => {
+  const { ui } = await oneHeld('WATW');
+  await watchFromStrip(ui);
+  expect(watching(ui)).toBe(true);
+  const stateLine = () => rowsOf(ui).find((l) => /⚙ \S.*· \S+…/.test(l)) ?? '';
+  expect(stateLine()).not.toBe('');
+  // Frames 700 ms apart differ in the state line (the seconds move) with no key pressed.
+  let moved = false;
+  let prev = stateLine();
+  for (let i = 0; i < 4 && !moved; i++) {
+    await sleep(700);
+    const next = stateLine();
+    moved = next !== prev;
+    prev = next;
+  }
+  expect(moved).toBe(true);
+  expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
+  // Esc ends the watch: the tick stops, and two frames 700 ms apart are equal.
+  await ui.press('escape');
+  await settle(4);
+  await sleep(700);
+  const first = frameOf(ui);
+  await sleep(700);
+  expect(frameOf(ui)).toBe(first);
+  ui.app.unmount();
+});
+
 test('Ctrl+C in a watch does not stop the session\'s turn: it arms the exit, and a second one exits', async () => {
   const { children: [a], ui, model } = await boot([{ mark: 'WCC' }], { main: [[{ hold: true as const }, { text: 'main answer' }]] });
   await ask(ui, '/subagent WCC do it');

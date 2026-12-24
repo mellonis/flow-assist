@@ -18,7 +18,11 @@ test('watchPath lists the labels from the session\'s child down to the node, the
 });
 
 test('watchState says what the tree row says of a live node, and `ended: <verdict>` once it ended', () => {
-  expect(watchState(node('a', { latest: 'read_file(a.ts)' }), null, 0)).toBe('⚙ read_file(a.ts)');
+  expect(watchState(node('a', { latest: 'read_file(a.ts)' }), null, 0)).toBe('⚙ read_file(a.ts) · <1s…');
+  expect(watchState(node('a', { latest: 'read_file(a.ts)', startedAt: 30_000 }), null, 32_000)).toBe('⚙ read_file(a.ts) · 2s…');
+  expect(watchState(node('a'), null, 0)).toBe('⚙ working · <1s…');
+  // A state that already ends in `…` takes no second one.
+  expect(watchState(node('a', { latest: 'thinking…', startedAt: null }), null, 0)).toBe('⚙ thinking…');
   expect(watchState(node('a', { status: 'waiting' }), null, 0)).toBe('⏸ waiting for a y/n');
   expect(watchState(node('a', { status: 'queued' }), null, 0)).toBe('○ queued');
   expect(watchState(node('a', { status: 'delayed', until: 4 * 60_000 }), null, 0)).toBe('○ in 4m');

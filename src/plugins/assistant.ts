@@ -1690,6 +1690,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             if (w.ended === null && node.answered) void target().answerSeen(w.node);
           }, [snap.version, snap.tree]);
+          // A watched node's state line carries its spent seconds, so the watch redraws on a
+          // tick while it lives: the timer clears when the watch ends, the node ends, the
+          // session changes (the watch is dropped there) and the component unmounts.
+          ui.useEffect(() => {
+            if (!watching || watching.ended !== null) return;
+            const t = setInterval(() => host.notify(), 600);
+            (t as { unref?: () => void }).unref?.();
+            return () => clearInterval(t);
+          }, [watching?.node ?? null, watching?.ended ?? null]);
           // A background shell opened: its output as a console block in the pager, growing
           // while the job prints (the pager asks the brain again on a tick). Opening it reads it.
           const openJobView = (name: string) => {
@@ -5352,6 +5361,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             rows: chatRows(((watchFate ?? watchCapped) ? [...(watchRows as ChatMsg[]), { role: 'note', content: (watchFate ?? watchCapped)! }] : watchRows) as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), forkKey: '' }),
             state: watchState(watchedNode, watching.ended),
             ended: watching.ended !== null,
+            working: watchedNode?.status === 'working',
             ask: watching.ask ? stopQuestion({ label: watching.label, below: watchedNode?.below ?? 0 }) : null,
             request: watchAsk?.kind === 'confirm' && watchAskIsBlock ? { ...watchAsk.request, path: watchAsk.path } : null,
             question: watchAsk?.kind === 'ask' && watchAskIsBlock ? watchAsk.request.state : null,

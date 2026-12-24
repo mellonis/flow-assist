@@ -2409,6 +2409,7 @@ export interface WatchView {
   rows: ChatRow[];
   state: string;
   ended: boolean;
+  working?: boolean;
   ask: string | null;
   request?: ConfirmAsk | null;
   question?: AskState | null;
@@ -3275,7 +3276,9 @@ export function renderChatModal({
           watch.notice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, watch.notice) : null,
           h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
             h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
-              h(Text, watch.ask !== null ? { color: m.warn, wrap: 'truncate' } : { dim: true, wrap: 'truncate' }, watch.ask ?? watch.state)),
+              watch.working === true && watch.ask === null && !watch.ended
+                ? h(Box, { overflow: 'hidden' }, h(Shimmer, { color: m.accent, highlight: TOOL_PULSE(m), width: 4, interval: 70, direction: 'ltr', running: true, children: watch.state }))
+                : h(Text, watch.ask !== null ? { color: m.warn, wrap: 'truncate' } : { dim: true, wrap: 'truncate' }, watch.ask ?? watch.state)),
             h(Text, { dim: true, wrap: 'truncate' }, `  ${watch.ended || watch.asked ? '' : 'x stop · '}${CAP.esc} ${watch.question ? 'dismiss' : 'back'}`))) :
         h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
         h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },

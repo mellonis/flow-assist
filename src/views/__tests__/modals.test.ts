@@ -3053,6 +3053,40 @@ test('chatRoom says hidden for a question, a y/n, /context, the pager, the picke
 // A watched child (ask-children-spec.md (watching a child)): its rows in the list's place under a
 // breadcrumb title, the hint row naming what it does and the keys, and none of the session's
 // plan, queue, field or completion.
+test('the watch\'s working state line shimmers; an ended state and a stop question keep their plain face', async () => {
+  const o: RowOpts = { wrap: 60, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {} };
+  const rows = chatRows([], o);
+  const draw = async (watch: Record<string, unknown>) => {
+    const backend = new TestBackend(100, 24);
+    const handle = await render(h(renderChatModal, {
+      ...baseChat, width: 100, messages: [],
+      watch: { path: ['outer', 'inner'], rows, state: '⚙ read_file(a.ts) · 3s…', ended: false, working: true, ask: null, ...watch },
+    } as never), backend);
+    const frame = backend.lastFrame ?? '';
+    const lines = frame.split('\n');
+    const state = String(watch.state ?? '⚙ read_file(a.ts) · 3s…');
+    const at = lines.findIndex((r) => r.includes(state));
+    const style = at >= 0 ? (backend.lastBuffer!.get(lines[at]!.indexOf(state), at).style as { fg?: string; dim?: boolean }) : null;
+    handle.unmount();
+    return { frame, style };
+  };
+  // Working: the state text is drawn through the shimmer, coloured rather than dim.
+  const working = await draw({});
+  expect(working.frame).toContain('⚙ read_file(a.ts) · 3s…');
+  expect(working.style).not.toBeNull();
+  expect(working.style!.dim).toBeFalsy();
+  // Ended: the plain dim state line.
+  const ended = await draw({ ended: true, working: false, state: 'ended: done' });
+  expect(ended.frame).toContain('ended: done');
+  expect(ended.style!.dim).toBe(true);
+  // A stop question takes the line and keeps its own warn face; the state is not drawn.
+  const asked = await draw({ ask: 'stop inner? y yes · n no' });
+  expect(asked.frame).toContain('stop inner? y yes · n no');
+  expect(asked.frame).not.toContain('⚙ read_file(a.ts)');
+  const askRow = asked.frame.split('\n').find((r) => r.includes('stop inner?'));
+  expect(askRow).toBeTruthy();
+});
+
 test('the chat draws a watched child: breadcrumb title, its rows, state and keys in the hint row, no field or plan', async () => {
   const o: RowOpts = { wrap: 60, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {} };
   const rows = chatRows([{ role: 'user', content: 'child task' }, { role: 'assistant', content: 'child words' }], o);
