@@ -256,7 +256,7 @@ const SLEEP_DEBT: Record<string, { sleeps: number; why: string }> = {
   'src/__tests__/subagent-verbs.rig.test.ts': { sleeps: 1, why: "the verb's reply settle — its assert is the failing end" },
   'src/__tests__/subagent-wait.rig.test.ts': { sleeps: 3, why: "the waiting child's settle — asserts after" },
   'src/__tests__/subagent-wake.rig.test.ts': { sleeps: 2, why: 'the wake settle — asserts after' },
-  'src/__tests__/subagent-watch.e2e.test.ts': { sleeps: 3, why: 'the watch redraw settles (beside the PAGE_UP act loop) — asserts after' },
+  'src/__tests__/subagent-watch.e2e.test.ts': { sleeps: 6, why: 'the watch redraw settles (beside the PAGE_UP act loop), and the watch tick test waits on the real 600 ms clock — the sign the tick moved, and the window after Esc in which no commit may land — asserts after' },
   'src/__tests__/subagent.e2e.test.ts': { sleeps: 2, why: 'the child start settle — asserts after' },
   'src/__tests__/subagent.rig.test.ts': { sleeps: 3, why: 'the tree settle — asserts after' },
   'src/__tests__/task-child.rig.test.ts': { sleeps: 6, why: 'inbox-retry windows and the task settle — asserts after' },
