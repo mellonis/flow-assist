@@ -13,7 +13,7 @@ import { askClock } from '../assistant/child-ask-guard.ts';
 import { hostStateDir } from '../config/load.ts';
 import { keyGlyph } from '../playback/keys.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
-import { closeStrip, openStrip, stripRows, stripUp } from './helpers/work-panel';
+import { closeStrip, openStrip, stripRows, stripText, stripUp } from './helpers/work-panel';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -126,33 +126,16 @@ const shell = async (ui: UI, line: string, id: string) => {
 const openByKey = async (ui: UI) => {
   await ui.press('escape', 'escape');
   await ui.press('J');
-  await settleUntil(() => frameOf(ui).includes('Flow Assist · Work'));
+  await settleUntil(() => stripUp(ui));
 };
 const openByCommand = async (ui: UI) => {
   await ask(ui, '/work');
-  await settleUntil(() => frameOf(ui).includes('Flow Assist · Work'));
+  await settleUntil(() => stripUp(ui));
 };
 // The panel is up; `panelUp` reads the frame, never a state the key set.
-const panelUp = (ui: UI) => frameOf(ui).includes('Flow Assist · Work');
+const panelUp = (ui: UI) => stripUp(ui);
 const fieldRow = (ui: UI) => rowsOf(ui).findLastIndex((r) => r.includes('❯ '));
-// The strip's own rows: inside its frame, from the tab row down to the frame's bottom
-// border — the chat above it says the same names (`subagent «hyn-go» started`), so a test
-// that asks what the PICKER says reads only this. The span is the frame's columns, cut
-// from the top border around its title: the plugin's side beside a docked chat draws on
-// the strip's rows too — a toast lands on the hint's row — and none of it is the strip's.
-function stripText(ui: UI) {
-  const rows = rowsOf(ui);
-  const heading = rows.findIndex((r) => r.includes('Flow Assist · Work'));
-  if (heading < 0) return '';
-  const top = rows[heading]!;
-  const at = top.indexOf('Flow Assist · Work');
-  const left = Math.max(0, top.lastIndexOf('╭', at));
-  const right = top.indexOf('╮', at);
-  const end = rows.findIndex((r, i) => i > heading && r.slice(left, right > left ? right + 1 : undefined).trim().startsWith('╰'));
-  return rows.slice(heading + 1, end > heading ? end : rows.length)
-    .map((r) => r.slice(left, right > left ? right + 1 : undefined)).join('\n');
-}
-// The strip's hint row: the last row inside its frame, over the bottom border.
+// The strip's hint row: the last row inside the chat frame, over the bottom border.
 const hintOf = (ui: UI) => stripText(ui).split('\n').at(-1) ?? '';
 // The row the cursor is on is the one with the panel's mark in front — a frame alone says
 // it, as a person sees it. Read through `stripText`: the chat above the strip says the
@@ -345,7 +328,7 @@ test('the picker opens on its key with both tabs and their rows', async () => {
   expect(stripText(rig.ui)).toContain('running — this chat');
   // Esc closes it; /work opens the same panel again, on Subagents.
   await rig.ui.press('escape');
-  await settleUntil(() => !frameOf(rig.ui).includes('Flow Assist · Work'));
+  await settleUntil(() => !stripUp(rig.ui));
   expect(frameOf(rig.ui)).not.toContain('Subagents');
   await openByCommand(rig.ui);
   expect(stripText(rig.ui)).toContain('Subagents (1)');
@@ -450,7 +433,7 @@ test('an empty tab offers no open or stop, and its hint names only the keys that
   rig.ui.app.unmount();
 }, 20_000);
 
-test('the panel is the bottom strip: the tabs under its top border and the hint at its own', async () => {
+test('the panel is a sheet inside the chat frame: tabs, a dim rule, the list and the hint', async () => {
   const rig = await boot([{ mark: 'HYN', kind: 'run' }, { mark: 'ALK', kind: 'run' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
@@ -459,14 +442,17 @@ test('the panel is the bottom strip: the tabs under its top border and the hint 
   await rig.ui.press('down');
   await settleUntil(() => panelUp(rig.ui));
   const rows = rowsOf(rig.ui);
-  const heading = rows.findIndex((r) => r.includes('Flow Assist · Work'));
-  // ONE tab row, right under the frame's top border.
-  expect(rows[heading + 1]).toContain('Subagents (2)');
-  expect(rows[heading + 1]).toContain('Shells (1)');
-  // The hint is the strip's last row inside the frame, the way out first. The cursor is
-  // on the first row of two, so ↑ closes there: the token names that close.
+  // ONE tab row inside the chat's own frame, with a dim rule under it.
+  const tab = rows.findIndex((r) => r.includes('Subagents (2)'));
+  expect(tab).toBeGreaterThan(0);
+  expect(rows[tab]).toContain('Shells (1)');
+  expect(rows[tab + 1]).toContain('─');
+  const buffer = (rig.ui.backend as unknown as { lastBuffer: { get(x: number, y: number): { style: { dim?: boolean } } } | null }).lastBuffer;
+  expect(buffer!.get(rows[tab + 1]!.indexOf('─'), tab + 1).style.dim).toBe(true);
+  // The hint is the sheet's last row inside the chat frame, the way out first. The
+  // cursor is on the first row of two, so ↑ closes there: the token names that close.
   const hint = rows.findIndex((r) => r.includes(`${keyGlyph('up')} close · ${keyGlyph('down')} pick`));
-  expect(hint).toBeGreaterThan(heading + 1);
+  expect(hint).toBeGreaterThan(tab + 1);
   expect(rows[hint]).toContain([
     `${keyGlyph('escape')} close`,
     `${keyGlyph('left')}${keyGlyph('right')} tabs`,
@@ -474,7 +460,7 @@ test('the panel is the bottom strip: the tabs under its top border and the hint 
     `${keyGlyph('return')} open`,
     `${keyGlyph('ctrl+d')} stop/kill`,
   ].join(' · '));
-  // The hint sits on the frame's last row: nothing of the strip is under it.
+  // The hint sits just over the chat frame's bottom border: nothing of the sheet is under it.
   expect(rows[hint + 1]).toContain('╰');
   expect(rows[hint + 1]).toContain('╯');
   rig.ui.app.unmount();
@@ -507,7 +493,7 @@ test('enter opens what is under the cursor', async () => {
   // The subagent row (the cursor starts on the first row a key runs): the picker closes
   // and its watch is on; Esc comes back to the field, where a command is typed.
   await rig.ui.press('return');
-  await settleUntil(() => !frameOf(rig.ui).includes('Flow Assist · Work'));
+  await settleUntil(() => !stripUp(rig.ui));
   expect(frameOf(rig.ui)).toMatch(/Flow Assist \(scripted\) · hyn-go/);
   await rig.ui.press('escape');
   await settle(4);
@@ -707,7 +693,7 @@ test('enter on a waiting subagent lands on its request', async () => {
   await rig.ui.press('F');
   await spawn(rig, 0);
   await ask(rig.ui, '/work');
-  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist · Work'));
+  await settleUntil(() => stripUp(rig.ui));
   // Its question parks while the picker is up: the row says so, nothing is answered.
   await released(rig, 0);
   await settleUntil(() => frameOf(rig.ui).includes('Subagents') && frameOf(rig.ui).includes('? waiting for you'));
@@ -716,7 +702,7 @@ test('enter on a waiting subagent lands on its request', async () => {
   // Enter closes the picker and the request block takes the keyboard.
   await rig.ui.press('return');
   await settleUntil(() => frameOf(rig.ui).includes('? from «ask-go»'));
-  expect(frameOf(rig.ui)).not.toContain('Flow Assist · Work');
+  expect(stripUp(rig.ui)).toBe(false);
   // The keyboard is the block's: the answer reaches the subagent.
   pause();
   await rig.ui.type('fine');
@@ -731,7 +717,7 @@ test('a sub whose grandchild waits on you is marked too, and Enter lands on that
   await rig.ui.press('F');
   await spawn(rig, 0);
   await ask(rig.ui, '/work');
-  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist · Work'));
+  await settleUntil(() => stripUp(rig.ui));
   // The task the subagent started parks its y/n while the picker is up: the request
   // waits BELOW `alpha-go`, and the marker names who waits on you — both rows.
   await released(rig, 0);
@@ -747,6 +733,6 @@ test('a sub whose grandchild waits on you is marked too, and Enter lands on that
   // the grandchild's y/n — takes the keyboard.
   await rig.ui.press('return');
   await settleUntil(() => frameOf(rig.ui).includes('Confirm write: run_command'));
-  expect(frameOf(rig.ui)).not.toContain('Flow Assist · Work');
+  expect(stripUp(rig.ui)).toBe(false);
   rig.ui.app.unmount();
 }, 20_000);

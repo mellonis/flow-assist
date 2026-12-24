@@ -45,7 +45,8 @@ export type PanelSpec = {
   // What the panel says when it has no rows.
   empty?: string;
   // Where the panel is drawn: a window in the conversation's place (the default), or a
-  // fixed strip over the chat's bottom that leaves the screen above it alone.
+  // sheet inside the chat's own frame, in the field strip's place, that leaves the screen
+  // above it alone.
   look?: 'window' | 'bottom';
   // The strip's tabs, read at every draw like `rows`; drawn in the `bottom` look when there
   // are any. What a tab IS and which rows it serves is the plugin's: the machine only draws

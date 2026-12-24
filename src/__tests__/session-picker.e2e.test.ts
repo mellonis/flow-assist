@@ -4,6 +4,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stripUp } from './helpers/work-panel';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import { hostStateDir } from '../config/load';
 import { OUTCOME_AT } from '../assistant/outcome';
@@ -402,7 +403,7 @@ test('a standing picker mutes the capitals: F, J and L open nothing over it and 
     expect(ui.backend.lastFrame).toBe(before);
     expect(ui.backend.lastFrame).toContain('Sessions ·');
     expect(ui.backend.lastFrame).not.toMatch(/╭─ Log/);
-    expect(ui.backend.lastFrame).not.toContain('Flow Assist · Work');
+    expect(stripUp(ui)).toBe(false);
     expect(host!.store.chat!.focus).toBe('plugin');
   }
   // The picker is alive, not frozen: with the keyboard back at the chat its own Esc

@@ -5,6 +5,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stripUp } from './helpers/work-panel';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -307,12 +308,12 @@ test('Esc Esc armed, then ↓ opens the work panel: the door disarms, and one Es
   // key was the person's, so the Esc-Esc arm goes with it — and the hint is the panel's
   // own keys, where one Esc closes the panel rather than firing the armed door.
   await ui.press('down');
-  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Work'));
+  await settleUntil(() => stripUp(ui));
   expect(ui.backend.lastFrame).not.toContain('again to collapse');
   expect(ui.backend.lastFrame).toContain('Esc close');
   await ui.press('escape');
-  await settleUntil(() => !ui.backend.lastFrame.includes('Flow Assist · Work'));
-  expect(ui.backend.lastFrame).not.toContain('Flow Assist · Work');
+  await settleUntil(() => !stripUp(ui));
+  expect(stripUp(ui)).toBe(false);
   expect(ui.exits()).toBe(0);
   ui.app.unmount();
 });

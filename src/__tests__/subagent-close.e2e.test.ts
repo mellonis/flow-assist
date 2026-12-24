@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
+import { stripUp } from './helpers/work-panel';
 import { parseSubagentLine } from '../assistant/subagent-command.ts';
 import { unguardConfigFiles, resetSessionConfig } from '../config/load.ts';
 
@@ -128,7 +129,7 @@ test('a node paused from the watch reads the end record when the close lands: th
   await settleUntil(() => model.held);
   // The watch on the task's row: x asks and y pauses — the stop answers the pause.
   await ui.press('down');
-  await settleUntil(() => frameOf(ui).includes('Flow Assist · Work'));
+  await settleUntil(() => stripUp(ui));
   await ui.press('return');
   await settle(4);
   expect(frameOf(ui)).toContain('Flow Assist (scripted) · cloe-do-it');

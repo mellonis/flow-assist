@@ -8,7 +8,7 @@ import path from 'node:path';
 import { hostStateDir } from '../config/load.ts';
 import { lockPath } from '../assistant/sessions.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared } from './helpers/scripted';
-import { stripRows } from './helpers/work-panel';
+import { stripRows, stripUp } from './helpers/work-panel';
 import { isSessionFile } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -28,7 +28,8 @@ async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('
 // A job's start is the toast: no row stands under the field. Its state is read in the work
 // strip (what it runs, whose it is) and in `/status` (the time, the line count).
 const started = (ui: UI, id: string) => settleUntil(() => frameOf(ui).includes(`${id} started in the background`));
-const stripUp = (ui: UI) => frameOf(ui).includes('Flow Assist · Work');
+// The leave question is a bottom sheet with no tabs and no title of its own: its keys name it.
+const leavePanel = (ui: UI) => frameOf(ui).includes('s stop') && frameOf(ui).includes('k keep running');
 
 // The app is unmounted, not exited, so the jobs it still holds are ended here: the host's state
 // file lists the groups this process started.
@@ -226,7 +227,7 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   await started(ui, 'sh-1');
   // Esc cancels the leave: the same session, the job running.
   await ask(ui, '/new');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
   expect(frameOf(ui)).toContain('s stop');
   expect(frameOf(ui)).toContain('k keep running');
@@ -236,7 +237,7 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   expect(frameOf(ui)).toContain('A answer.');
   await ui.press('escape');
   await settle(3);
-  expect(frameOf(ui)).not.toContain('Background shells are running');
+  expect(leavePanel(ui)).toBe(false);
   expect(frameOf(ui)).toContain('A answer.');
   // The job survived the cancel: the strip still lists it, running, in this chat.
   await ui.press('down');
@@ -248,7 +249,7 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   await settleUntil(() => !stripUp(ui));
   // Keep running: a new session; the first stays headless, working in the picker.
   await ask(ui, '/new');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   await ui.press('k');
   await settleUntil(() => !frameOf(ui).includes('A answer.'));
   expect(frameOf(ui)).not.toContain('A answer.');
@@ -265,7 +266,7 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
   await ask(ui, '/new');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   await ui.press('s');
   await settleUntil(() => !frameOf(ui).includes('A answer.'));
   await settleUntil(() => !frameOf(ui).includes('in backgro'));
@@ -296,13 +297,13 @@ test('switching to another session from the picker asks the same question; Esc s
     await settle(3);
   };
   await pickA();
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
   await ui.press('escape');
   await settle(3);
   expect(frameOf(ui)).toContain('B answer.');
   await pickA();
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   await ui.press('k');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
   expect(frameOf(ui)).toContain('A answer.');
@@ -383,7 +384,7 @@ test('/resume n with a shell running asks the same question, and k switches', as
   await ui.press('return');
   await started(ui, 'sh-1');
   await ask(ui, '/resume 2');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
   await ui.press('k');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -400,12 +401,12 @@ test('the leave panel survives its jobs ending while it is open: k and s still l
   await ui.press('return');
   await started(ui, 'sh-1');
   await ask(ui, '/new');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   await settleUntil(() => frameOf(ui).includes('sh-1 exited 0 after'), 4000);
-  expect(frameOf(ui)).toContain('Background shells are running');
+  expect(leavePanel(ui)).toBe(true);
   await ui.press('s');
   await settleUntil(() => !frameOf(ui).includes('A answer.'));
-  expect(frameOf(ui)).not.toContain('Background shells are running');
+  expect(leavePanel(ui)).toBe(false);
   expect(frameOf(ui)).not.toContain('A answer.');
   ui.app.unmount();
 }, 20_000);
@@ -428,7 +429,7 @@ test('a switch refused after the question (the session is open in another proces
   const at = rows.findIndex((r) => r.includes('session A question'));
   for (let i = 0; i < at; i++) { await ui.press('down'); await settle(1); }
   await ui.press('return');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   // Meanwhile another process takes session A.
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const aFile = walk(sessions).find((f) => { if (!isSessionFile(f)) return false; const t = fs.readFileSync(f, 'utf8'); return t.includes('session A question') && !t.includes('session B question'); })!;
@@ -453,7 +454,7 @@ test('/resume n refused after the question leaves the chat as it was: no picker 
   await ui.press('return');
   await started(ui, 'sh-1');
   await ask(ui, '/resume 2');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const aFile = walk(sessions).find((f) => { if (!isSessionFile(f)) return false; const t = fs.readFileSync(f, 'utf8'); return t.includes('session A question') && !t.includes('session B question'); })!;
   fs.writeFileSync(lockPath(path.dirname(aFile), path.basename(aFile, '.json')), JSON.stringify({ pid: process.ppid, host: os.hostname(), token: 'another-process', at: new Date().toISOString() }));
@@ -527,7 +528,7 @@ test('leaving a session whose only running shell belongs to a subagent asks, and
   // proof the job is there to be left behind (its start toast belongs to the child's view).
   await settleUntil(() => frameOf(ui).includes('subsh-go finished'));
   await ask(ui, '/new');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
   await ui.press('escape');
   ui.app.unmount();
@@ -542,7 +543,7 @@ test("the picker's delete refusal of a session kept open for a running shell say
   await ui.press('return');
   await started(ui, 'sh-1');
   await ask(ui, '/new');
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   await ui.press('k');
   await settleUntil(() => !frameOf(ui).includes('A answer.'));
   ui.backend.press({ name: 's', ctrl: true });
@@ -611,10 +612,10 @@ test('a cold jobs cache does not let a session with running shells leave unasked
   await ask(ui, '/new');
   await settle(20);
   expect(reads).toBeGreaterThan(0);
-  expect(frameOf(ui)).not.toContain('Background shells are running');
+  expect(leavePanel(ui)).toBe(false);
   expect(frameOf(ui)).toContain('A answer.');
   open();
-  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  await settleUntil(() => leavePanel(ui));
   expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
   // Keeping them leaves; the session's shells stay.
   await ui.press('k');

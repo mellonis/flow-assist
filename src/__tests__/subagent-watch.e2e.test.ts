@@ -11,6 +11,7 @@ import { acceptedConfigPath, guardConfigFiles, hostStateDir, loadConfig, resetSe
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
 import { createFrameMeter, type FrameMeter } from '../runtime/frame-stats.ts';
 import { askUp } from './helpers/ask-block';
+import { stripUp } from './helpers/work-panel';
 import { isSessionFile } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -25,7 +26,6 @@ const rowsOf = (ui: UI) => frameOf(ui).split('\n');
 async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('return'); }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const stripUp = (ui: UI) => frameOf(ui).includes('Flow Assist · Work');
 // A person-started subagent says it in the chat: no row stands under the field any more, and
 // the work strip is the one door into its watch.
 const started = (ui: UI, label: string) => settleUntil(() => frameOf(ui).includes(`subagent «${label}» started`));
@@ -624,13 +624,12 @@ test('a click that opens a watched block puts its first row at the top of the wa
 const COLLAPSE = { name: '\\', ctrl: true };
 test('a collapsed chat keeps the watch; one whose task answers meanwhile keeps its watch too', async () => {
   const { children: [a], ui } = await oneHeldTask('WATG', { cols: 160, rows: 40, mode: 'panel' });
-  // A docked chat draws the strip INSIDE its own area: its heading and its bottom border
-  // are the pane's rows, not the terminal's corner (where an absolute strip would be
-  // clipped by the pane's rect).
+  // A docked chat draws the sheet inside its own frame: its tab row and the chat frame's
+  // bottom border are the pane's rows, not the terminal's corner.
   await ui.press('down');
   await settleUntil(() => stripUp(ui));
   const paneRows = frameOf(ui).split('\n');
-  const tab = paneRows.findIndex((r) => r.includes('Flow Assist · Work'));
+  const tab = paneRows.findIndex((r) => /(?:Subagents|Shells) \(\d+\)/.test(r));
   const bottom = paneRows.findIndex((r, i) => i > tab && r.includes('╰'));
   expect(tab).toBeGreaterThan(0);
   expect(paneRows[bottom]).toContain('╰');

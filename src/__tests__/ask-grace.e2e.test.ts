@@ -10,6 +10,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ASK_GRACE_MS, askClock } from '../assistant/child-ask-guard.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared, type Turn } from './helpers/scripted';
+import { stripUp } from './helpers/work-panel';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -26,7 +27,6 @@ const rowsOf = (ui: UI) => frameOf(ui).split('\n');
 // there while the grace holds it back.
 const BLOCK = 'Strategy — Rebase or merge?';
 const HELD = '? a question is waiting';
-const PANEL = 'Flow Assist · Work';
 
 const askTurn = (): Turn => [{
   tool: 'ask_user',
@@ -179,7 +179,7 @@ test('a ↓ inside the grace opens nothing and leaves the question on its origin
   clock.t += ASK_GRACE_MS - 100;
   await ui.press('down');
   await settle(4);
-  expect(frameOf(ui)).not.toContain(PANEL);
+  expect(stripUp(ui)).toBe(false);
   expect(frameOf(ui)).toContain(HELD);
 
   // Nor is it the person typing: the question claims on the schedule its last real key

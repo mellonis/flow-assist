@@ -2686,7 +2686,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               };
               openPanel({
                 title: 'Background shells are running — stop them, or keep them running?',
-                // A strip over the chat's bottom: the session the person is about to leave
+                // A sheet inside the chat's frame: the session the person is about to leave
                 // stays on screen above the question, so being asked never reads as an
                 // emptied chat.
                 look: 'bottom',

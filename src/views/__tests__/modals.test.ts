@@ -1957,9 +1957,11 @@ test('the picker keeps the title, Esc and the y/n keys in a 42-column docked pan
 });
 
 // ─── A command panel's bottom look ───────────────────────────────────────────
-// The work panel is a glance strip over the chat's bottom: exactly 12 rows — the frame,
-// one tab strip row, an 8-row list window and the hint — with no padding and no gaps.
-// Its bottom edge is the area's last row, and its message takes the hint's row.
+// The work panel is a sheet inside the chat's own frame, where the field strip stands:
+// the tabs, a dim rule under them, the list rows and the hint row, on the field's own
+// ground. Its height follows its content and is capped at 12 rows; the list shrinks
+// first, the tabs and their rule go together before the list falls under two rows, and
+// the hint stays. The chat's frame keeps its title and its border.
 const stripView = (over: Partial<CommandPanelView> = {}): CommandPanelView => ({
   title: 'Work',
   rows: [
@@ -1982,246 +1984,188 @@ const stripView = (over: Partial<CommandPanelView> = {}): CommandPanelView => ({
   ...over,
 });
 
-const stripFrame = async (view: CommandPanelView, width = 100, height = 40) => {
+// The sheet rendered in the chat it belongs to — the only way the app draws it.
+const stripFrame = async (view: CommandPanelView, width = 100, height = 40, over: Record<string, unknown> = {}) => {
   const backend = new TestBackend(width, height);
-  const handle = await render(h(renderCommandPanel, { width, height, theme: undefined, panel: view }), backend);
-  const lines = (backend.lastFrame ?? '').split('\n');
-  const grid = (backend as unknown as { lastBuffer: AskGrid }).lastBuffer;
+  const handle = await render(h(renderChatModal, {
+    ...baseChat,
+    width,
+    height,
+    theme: stripTheme(),
+    messages: [{ role: 'user', content: 'transcript words' }],
+    input: 'draft words',
+    cursor: 11,
+    panel: view,
+    ...over,
+  }), backend);
   const frame = backend.lastFrame ?? '';
+  const lines = frame.split('\n');
+  const grid = (backend as unknown as { lastBuffer: AskGrid }).lastBuffer;
   handle.unmount();
   return { lines, grid, frame };
 };
 
-// The palette a real app resolves for the chat: the modal base laid under the chat's
-// own colours, so the strip paints a ground and what it covers is hidden.
-const stripTheme = () => ({ chat: { ...CHAT_DEFAULTS, bg: 'black', text: 'white' } });
+// The palette a real app resolves for the chat: the field's ground is its own, so the
+// sheet's cells are told apart from the conversation's ground.
+const stripTheme = () => ({ chat: { ...CHAT_DEFAULTS, bg: 'black', text: 'white', fieldBg: '#123456' } });
+const tabAt = (lines: string[]) => lines.findIndex((l) => l.includes('Subagents (') || l.includes('Shells ('));
 
-test('the bottom look is a fixed 12-row strip at the chat box\'s bottom', async () => {
-  const { lines, grid } = await stripFrame(stripView());
-  // The area is 40 rows and the chat box is 32 (82%), centred on rows 4-35: the strip is
-  // the box's last 12 rows, its bottom border on the box's bottom border.
-  const top = lines.findIndex((l) => l.includes('╭'));
-  const bottom = lines.findIndex((l) => l.includes('╰'));
-  expect(top).toBe(24);
-  expect(bottom).toBe(35);
-  // As wide as the chat's own window, centred in the area.
-  expect(lines[top]!.indexOf('╭')).toBe(5);
-  expect(stringWidth(lines[top]!.trim())).toBe(90);
-  // The strip is the row under the top border; the current tab is inverse, the other
-  // tab is not.
-  const strip = top + 1;
-  expect(lines[strip]).toContain('Subagents (2)');
-  expect(lines[strip]).toContain('Shells (1)');
-  const inverseAt = (text: string, row: number) => grid.get(lines[row]!.indexOf(text), row).style.inverse === true;
-  expect(inverseAt('Subagents (2)', strip)).toBe(true);
-  expect(inverseAt('Shells (1)', strip)).toBe(false);
-  // Eight rows of list between the strip and the hint, however many rows there are.
-  const hint = bottom - 1;
-  expect(hint - (top + 2)).toBe(8);
-  // The hint just over the bottom border: the way out first, then the tabs and the rows.
+test('the bottom look is a sheet inside the chat\'s own frame, in the field strip\'s place', async () => {
+  const { lines, grid, frame } = await stripFrame(stripView());
+  // ONE frame: the chat's own — its title kept, its border at the area's top and bottom.
+  expect(lines.filter((l) => l.includes('╭'))).toHaveLength(1);
+  expect(lines.filter((l) => l.includes('╰'))).toHaveLength(1);
+  expect(lines[0]).toContain('Flow Assist');
+  expect(lines[39]).toContain('╰');
+  // The sheet's tab row inside the chat's frame, the current tab inverse and the other
+  // one not.
+  const tab = tabAt(lines);
+  expect(tab).toBeGreaterThan(0);
+  expect(lines[tab]).toContain('Subagents (2)');
+  expect(lines[tab]).toContain('Shells (1)');
+  expect(grid.get(lines[tab]!.indexOf('Subagents (2)'), tab).style.inverse).toBe(true);
+  expect(grid.get(lines[tab]!.indexOf('Shells (1)'), tab).style.inverse).toBeFalsy();
+  // A dim rule ─ under the tabs, the inner width of the chat box (100 − border − padding).
+  expect(lines[tab + 1]).toContain('─'.repeat(96));
+  expect(grid.get(lines[tab + 1]!.indexOf('─'), tab + 1).style.dim).toBe(true);
+  // The list's rows between the rule and the hint.
+  const hint = 38;
   expect(lines[hint]).toContain([`${keyGlyph('escape')} close`, `${keyGlyph('left')}${keyGlyph('right')} tabs`, `${keyGlyph('up')}${keyGlyph('down')} pick`, `${keyGlyph('return')} open`, '^d stop/kill'].join(' · '));
-  // The tab keys are the strip's own: they are never said twice.
   expect(lines[hint]).not.toContain(`${keyGlyph('left')} tabs`);
+  expect(lines.slice(tab + 2, hint).join('\n')).toContain('a › writing');
+  expect(lines.slice(tab + 2, hint).join('\n')).toContain('job 1 · sleep 30');
+  expect(lines.slice(tab + 2, hint)).toHaveLength(4);
+  // The sheet's ground is the field's own ground.
+  expect(grid.get(lines[tab + 1]!.indexOf('─'), tab + 1).style.bg).toBe('#123456');
+  // The transcript stays above the sheet; the field and its hint are not drawn while the
+  // sheet holds the keys.
+  expect(lines.findIndex((l) => l.includes('❯ transcript words'))).toBeLessThan(tab);
+  expect(frame).not.toContain('draft words');
+  expect(frame).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} history`);
+});
 
-  // A 12-row area: the chat box is 8 rows (82% keeps a margin), centred on rows 2-9, and
-  // the strip is the box's whole height, flush with its bottom border.
-  const short = await stripFrame(stripView(), 100, 12);
-  expect(short.lines[2]).toContain('╭');
-  expect(short.lines[9]).toContain('╰');
-  expect(short.lines[3]).toContain('Shells (1)');
-  expect(short.lines[8]).toContain(`${keyGlyph('escape')} close`);
-  expect(short.lines[1]).not.toContain('╭');
-
-  // A notice takes the hint row's place, and the 12 rows stay as they are.
-  const told = await stripFrame(stripView({ notice: 'stop «a»? y stops it · n keeps it' }));
-  const toldTop = told.lines.findIndex((l) => l.includes('╭'));
-  const toldBottom = told.lines.findIndex((l) => l.includes('╰'));
-  expect(toldBottom - toldTop + 1).toBe(12);
-  expect(told.lines[toldBottom - 1]).toContain('stop «a»? y stops it · n keeps it');
-  expect(told.frame).not.toContain(`${keyGlyph('escape')} close`);
-
-  // The window follows the cursor through those 8 rows.
-  const many = stripView({ rows: Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, text: `row ${i}` })), cursor: 10 });
-  const moved = await stripFrame(many);
-  expect(moved.frame).toContain('row 4');
-  expect(moved.frame).not.toContain('row 3');
-
-  // Without tabs there is no tab row: the list gains it (nine rows), and the arrows the
-  // panel declares are its own again, so they are said.
+test('a short list draws a short sheet and a long list caps at twelve rows', async () => {
+  // Two rows, two tabs: tab + rule + 2 rows + hint = five rows, the sheet's last row the
+  // hint over the chat's bottom border (row 39 of a 40-row chat).
+  const two = await stripFrame(stripView({ rows: stripView().rows.slice(0, 2) }));
+  const tabTwo = tabAt(two.lines);
+  expect(tabTwo).toBe(34);
+  expect(two.lines.slice(tabTwo + 2, 38)).toHaveLength(2);
+  expect(two.lines[38]).toContain(`${keyGlyph('escape')} close`);
+  expect(two.lines[39]).toContain('╰');
+  // Twelve rows with the tabs: one tab row, one rule, nine list rows and the hint — the
+  // whole sheet 12 rows, tab row at 27.
+  const manyRows = Array.from({ length: 14 }, (_, i) => ({ id: `r${i}`, text: `listrow ${i}` }));
+  const many = await stripFrame(stripView({ rows: manyRows, cursor: 13 }));
+  const tabMany = tabAt(many.lines);
+  expect(tabMany).toBe(27);
+  expect(many.lines.slice(tabMany + 2, 38)).toHaveLength(9);
+  expect(many.lines[38]).toContain(`${keyGlyph('escape')} close`);
+  expect(many.lines.join('\n')).toContain('listrow 13');
+  expect(many.lines.join('\n')).not.toContain('listrow 0');
+  // Without tabs no rule is drawn and the list gains one row (ten at the cap): one hint,
+  // ten list rows, the tab row gone.
   const noTabs = await stripFrame(stripView({ cursor: 0, tabs: [] }));
-  const noTabsTop = noTabs.lines.findIndex((l) => l.includes('╭'));
-  const noTabsBottom = noTabs.lines.findIndex((l) => l.includes('╰'));
-  expect(noTabs.lines[noTabsTop + 1]).toContain('a › writing');
   expect(noTabs.frame).not.toContain('Subagents (2)');
-  expect(noTabsBottom - 1 - (noTabsTop + 1)).toBe(9);
-  expect(noTabs.lines[noTabsBottom - 1]).toContain(`${keyGlyph('left')} tabs · ${keyGlyph('right')} tabs`);
+  expect(noTabs.frame).not.toContain('Shells (1)');
+  expect(noTabs.lines.slice(1, 38).every((l) => !l.includes('─') || l.includes('╭') || l.includes('╰'))).toBe(true);
+  expect(noTabs.lines[34]).toContain('a › writing');
+  expect(noTabs.lines[38]).toContain(`${keyGlyph('escape')} close`);
+  expect(noTabs.lines[38]).toContain(`${keyGlyph('left')} tabs · ${keyGlyph('right')} tabs`);
+  const manyNoTabs = await stripFrame(stripView({ rows: manyRows, cursor: 13, tabs: [] }));
+  // A tabless sheet is 11 rows: ten list rows over the hint, the row above it the chat's.
+  expect(manyNoTabs.lines[28]).toContain('listrow');
+  expect(manyNoTabs.lines[27]).not.toContain('listrow');
+  expect(manyNoTabs.lines.slice(28, 38)).toHaveLength(10);
+  expect(manyNoTabs.lines[38]).toContain(`${keyGlyph('escape')} close`);
 });
 
-test('the strip names the tabs only when both arrows are declared', async () => {
-  // A panel that offers tabs but withholds the arrows — the stop question's own keys —
-  // must not be told its arrows switch tabs: the token goes, and `↑↓` still moves.
-  const held = await stripFrame(stripView({
-    keys: [
-      { cap: keyGlyph('return'), label: 'open' },
-      { cap: '^d', label: 'stop/kill' },
-    ],
-  }));
-  const bottom = held.lines.findIndex((l) => l.includes('╰'));
-  const hint = held.lines[bottom - 1]!;
-  expect(hint).toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-  expect(hint).not.toContain(`${keyGlyph('left')}${keyGlyph('right')} tabs`);
-  // With both arrows declared the strip says the token once (the first test pins the
-  // exact hint, arrows never said twice).
-  const both = await stripFrame(stripView());
-  expect(both.frame).toContain(`${keyGlyph('left')}${keyGlyph('right')} tabs`);
+test('a short chat box squeezes the list first, then drops the tabs and their rule together', async () => {
+  // A 9-row chat box leaves five rows for the sheet: the tabs and rule take two and the
+  // hint one, and the list shrinks to the two that remain.
+  const tight = await stripFrame(stripView({ rows: Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, text: `listrow ${i}` })) }), 100, 9);
+  const tab = tabAt(tight.lines);
+  expect(tab).toBeGreaterThan(0);
+  expect(tight.lines[tab + 1]).toContain('─');
+  // rows 0..8 are the box; the hint sits over the bottom border (row 8).
+  expect(tight.lines[7]).toContain(`${keyGlyph('escape')} close`);
+  expect(tight.lines[8]).toContain('╰');
+  const listRows = tight.lines.slice(tab + 2, 7);
+  expect(listRows).toHaveLength(2);
+  expect(listRows.join('\n')).toContain('listrow 0');
+  // An 8-row box leaves four rows for the sheet: the tabs and rule would leave the list
+  // one row, so they go together; the list takes what is left and the hint stays, naming
+  // the tabs' keys still (the panel has tabs).
+  const squeezed = await stripFrame(stripView({ rows: Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, text: `listrow ${i}` })) }), 100, 8);
+  expect(tabAt(squeezed.lines)).toBe(-1);
+  expect(squeezed.lines.slice(1, 7).join('\n')).not.toContain('─');
+  expect(squeezed.lines[6]).toContain(`${keyGlyph('escape')} close`);
+  expect(squeezed.lines[6]).toContain(`${keyGlyph('left')}${keyGlyph('right')} tabs`);
+  expect(squeezed.lines[5]).toContain('listrow');
+  expect(squeezed.lines[4]).toContain('listrow');
+  expect(squeezed.lines[3]).toContain('listrow');
+  expect(squeezed.lines[7]).toContain('╰');
 });
 
-// ONE token, computed once for both looks: a panel that closes on ↑ names the close on
-// its first row, and a hint reading `↑↓ pick` there would hide it. A list of one row
-// names that close alone — there is no second row to pick; zero rows name no token.
-test('the move token names the close on a closing panel\'s first row, the same in both looks', async () => {
-  const bottom = (lines: string[]) => lines.findIndex((l) => l.includes('╰'));
+test('the strip\'s message takes the hint row, and the hint names only the keys that act', async () => {
+  // A notice takes the hint row's place, the sheet's rows staying as they are: 7 rows.
+  const told = await stripFrame(stripView({ notice: 'stop «a»? y stops it · n keeps it' }));
+  const tab = tabAt(told.lines);
+  expect(tab).toBe(32);
+  expect(told.lines[38]).toContain('stop «a»? y stops it · n keeps it');
+  expect(told.frame).not.toContain(`${keyGlyph('escape')} close`);
+  // With the tabs' arrows withheld the tabs' token goes and the arrows are the panel's own.
+  const held = await stripFrame(stripView({ keys: [{ cap: keyGlyph('return'), label: 'open' }, { cap: '^d', label: 'stop/kill' }] }));
+  expect(held.lines[38]).toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
+  expect(held.lines[38]).not.toContain(`${keyGlyph('left')}${keyGlyph('right')} tabs`);
+  // The move token names the close on a closing panel's first row, and a one-row list
+  // names the close alone; the window look says the same token.
   const top = await stripFrame(stripView({ cursor: 0, upAtTopCloses: true }));
-  const hint = top.lines[bottom(top.lines) - 1]!;
-  expect(hint).toContain(`${keyGlyph('up')} close · ${keyGlyph('down')} pick`);
-  expect(hint).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-  // A row deeper the close is gone, and the plain move is said — as for a panel that
-  // never closes on ↑.
-  const deeper = await stripFrame(stripView({ cursor: 2, upAtTopCloses: true }));
-  expect(deeper.frame).toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-  expect(deeper.frame).not.toContain(`${keyGlyph('up')} close`);
-  // One row: the close is named alone, with no pick to offer beside it.
+  expect(top.lines[38]).toContain(`${keyGlyph('up')} close · ${keyGlyph('down')} pick`);
+  expect(top.frame).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
   const single = await stripFrame(stripView({ rows: [{ id: 'sub:a', text: 'a › writing' }], cursor: 0, upAtTopCloses: true }));
-  const oneHint = single.lines[bottom(single.lines) - 1]!;
-  expect(oneHint).toContain(`${keyGlyph('up')} close`);
+  expect(single.lines[38]).toContain(`${keyGlyph('up')} close`);
   expect(single.frame).not.toContain(`${keyGlyph('down')} pick`);
-  expect(single.frame).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-  // The window look says the same token: the two cannot disagree.
   const asWindow = await stripFrame(stripView({ cursor: 0, look: 'window', upAtTopCloses: true }));
   expect(asWindow.frame).toContain(`${keyGlyph('up')} close · ${keyGlyph('down')} pick`);
   expect(asWindow.frame).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-});
-
-test('a strip with no rows names only the keys that act', async () => {
-  // An empty tab: the picker withholds the rows' keys, so the hint says the way out and
-  // the way across, and nothing that would act on no row. Zero rows name no pick token,
-  // not even the close a panel that closes on ↑ offers.
-  const { lines } = await stripFrame(stripView({
+  // A panel with no rows names only the keys that act (zero rows keep no pick token).
+  const empty = await stripFrame(stripView({
     rows: [],
-    keys: [
-      { cap: keyGlyph('left'), label: 'tabs' },
-      { cap: keyGlyph('right'), label: 'tabs' },
-    ],
+    keys: [{ cap: keyGlyph('left'), label: 'tabs' }, { cap: keyGlyph('right'), label: 'tabs' }],
     upAtTopCloses: true,
   }));
-  const bottom = lines.findIndex((l) => l.includes('╰'));
-  const hint = lines[bottom - 1]!;
-  expect(hint).toContain([`${keyGlyph('escape')} close`, `${keyGlyph('left')}${keyGlyph('right')} tabs`].join(' · '));
-  expect(hint).not.toContain(`${keyGlyph('return')} open`);
-  expect(hint).not.toContain('stop/kill');
-  expect(hint).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-  expect(hint).not.toContain(`${keyGlyph('up')} close`);
+  const emptyHint = empty.lines[tabAt(empty.lines) + 3]!;
+  expect(emptyHint).toContain([`${keyGlyph('escape')} close`, `${keyGlyph('left')}${keyGlyph('right')} tabs`].join(' · '));
+  expect(emptyHint).not.toContain(`${keyGlyph('return')} open`);
+  expect(emptyHint).not.toContain('stop/kill');
+  expect(emptyHint).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
+  expect(emptyHint).not.toContain(`${keyGlyph('up')} close`);
 });
 
-test('a short chat box drops the tab row before squeezing the list below two rows', async () => {
-  // A 9-row area gives a 5-row chat box (rows 2-6) and the strip is all of it. With the
-  // frame and the hint taking three rows, a tab row would leave ONE list row, so it is
-  // dropped and the list keeps its two. The tabs still exist, so the arrows still walk
-  // them and the hint still says so.
-  const { lines } = await stripFrame(stripView(), 100, 9);
-  const top = lines.findIndex((l) => l.includes('╭'));
-  const bottom = lines.findIndex((l) => l.includes('╰'));
-  expect(top).toBe(2);
-  expect(bottom).toBe(6);
-  expect(lines.join('\n')).not.toContain('Subagents (2)');
-  expect(bottom - 1 - (top + 1)).toBe(2);
-  expect(lines[bottom - 1]).toContain(`${keyGlyph('escape')} close`);
-  expect(lines[bottom - 1]).toContain(`${keyGlyph('left')}${keyGlyph('right')} tabs`);
-  expect(lines[bottom - 1]).not.toContain(`${keyGlyph('left')} tabs`);
-});
-
-test('the bottom look is composed over the chat, not drawn in its place', async () => {
+test('a pending y/n keeps the field place and a window panel keeps its own frame', async () => {
   const backend = new TestBackend(100, 40);
   const handle = await render(h(renderChatModal, {
     ...baseChat,
     width: 100,
     height: 40,
     theme: stripTheme(),
-    messages: [{ role: 'user', content: 'transcript words' }],
     input: 'draft words',
     cursor: 11,
     panel: stripView(),
+    pendingConfirm: { name: 'run_command', command: 'echo hi' },
   }), backend);
-  const lines = (backend.lastFrame ?? '').split('\n');
-  // The transcript still draws above the strip...
-  const said = lines.findIndex((l) => l.includes('❯ transcript words'));
-  const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
-  const stripTop = stripTab - 1;
-  expect(said).toBeGreaterThanOrEqual(0);
-  expect(said).toBeLessThan(stripTop);
-  // ...the strip takes the same 12 rows at the chat box's bottom (box rows 28-39)...
-  expect(stripTop).toBe(28);
-  // ...the way out and the transcript share ONE frame...
-  expect(lines[stripTop + 10]).toContain(`${keyGlyph('escape')} close`);
-  // ...and the field underneath it is covered while the panel is up.
-  expect(backend.lastFrame).not.toContain('draft words');
+  const frame = backend.lastFrame ?? '';
+  expect(frame).toContain('Confirm write: run_command');
+  expect(frame).not.toContain('Subagents (2)');
+  expect(frame).not.toContain('Shells (1)');
   handle.unmount();
-});
-
-test('a tall chat anchors the strip to the chat box\'s bottom and covers the field', async () => {
-  // 100x80: the chat box fills the 80 rows; the strip is its last 12 rows (68-79). The
-  // field sits at the box's bottom, so a three-line draft is entirely under the strip —
-  // no draft row shows below the strip's top row.
-  const backend = new TestBackend(100, 80);
-  const handle = await render(h(renderChatModal, {
-    ...baseChat,
-    width: 100,
-    height: 80,
-    theme: stripTheme(),
-    messages: [{ role: 'user', content: 'tail of the transcript' }],
-    input: 'first draft line\nsecond draft line\nthird draft line',
-    cursor: 51,
-    panel: stripView(),
-  }), backend);
-  const lines = (backend.lastFrame ?? '').split('\n');
-  const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
-  const stripTop = stripTab - 1;
-  expect(stripTop).toBe(68);
-  expect(lines.findIndex((l) => l.includes('❯ tail of the transcript'))).toBeLessThan(stripTop);
-  expect(backend.lastFrame).not.toContain('first draft line');
-  expect(backend.lastFrame).not.toContain('third draft line');
-  // The strip's bottom border is the chat box's own bottom border row (79) — the box
-  // fills the area, so nothing of the chat is drawn below it.
-  expect(lines[79]).toContain('╰');
-  expect(lines.slice(80).every((l) => !l.includes('╰'))).toBe(true);
-  handle.unmount();
-});
-
-test('a docked chat draws the strip on its own bottom row', async () => {
-  // A docked pane is the chat's whole area: the strip takes its last twelve rows, the
-  // transcript stays above it, the field under it is covered, and the way out sits on
-  // the row over the pane's bottom border.
-  const backend = new TestBackend(60, 30);
-  const handle = await render(h(renderChatModal, {
-    ...baseChat,
-    width: 60,
-    height: 30,
-    docked: true,
-    focused: false,
-    theme: stripTheme(),
-    messages: [{ role: 'user', content: 'dock words' }],
-    input: 'draft words',
-    cursor: 11,
-    panel: stripView(),
-  }), backend);
-  const lines = (backend.lastFrame ?? '').split('\n');
-  const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
-  expect(stripTab - 1).toBe(18);
-  expect(lines.findIndex((l) => l.includes('❯ dock words'))).toBeLessThan(18);
-  expect(lines[28]).toContain(`${keyGlyph('escape')} close`);
-  expect(lines[29]).toContain('╰');
-  expect(backend.lastFrame).not.toContain('draft words');
-  handle.unmount();
+  const win = new TestBackend(100, 40);
+  const handle2 = await render(h(renderCommandPanel, { width: 100, height: 40, theme: undefined, panel: stripView({ look: 'window' }) }), win);
+  const winFrame = win.lastFrame ?? '';
+  expect(winFrame).toContain('Flow Assist · Work');
+  expect(winFrame).toContain('a › writing');
+  handle2.unmount();
 });
 
 // ─── Cuts count cells per grapheme cluster ────────────────────────────────────
