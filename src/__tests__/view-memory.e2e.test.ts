@@ -1,8 +1,8 @@
-// A session the chat leaves while it works stays loaded here and is taken back as the
-// same conversation: its unfolded blocks and its notes mode come back with it. One put
-// away, one read from its file and a cleared one open as any saved session does —
-// folded, on the config's notes mode (chat-spec.md (The chat draws a `Conversation`'s
-// snapshot)).
+// A session the chat switches to keeps its place: its unfolded blocks, its notes mode,
+// the line it was reading and the caret in its draft come back by the session's own id,
+// whether the brain took it back live or read it from its file. A session this chat has
+// never seen and a cleared one open as any saved session does — folded, on the config's
+// notes mode, at its end (chat-spec.md (The chat draws a `Conversation`'s snapshot)).
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,6 +10,7 @@ import path from 'node:path';
 import { adopt, allFolded, isOpen } from '../assistant/folds.ts';
 import { recalledFolds, rememberView } from '../assistant/view-memory.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
+import { sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -109,18 +110,19 @@ for (const how of ['the picker', '/resume'] as const) {
   });
 }
 
-test('a session put away while it was left opens folded, on the config\'s notes mode', async () => {
+test('a session put away while it was left comes back with its folds and notes mode, though it is read from its file', async () => {
   const { ui, aSub } = await leftWhileHeld(dirOf());
-  // Its turn ends while it is away: nothing of its own is left, so it is put away.
+  // Its turn ends while it is away: nothing of its own is left, so it is put away and
+  // the next open reads it from its file — the view comes back by the session's own id.
   aSub.release();
   await settleUntil(() => frameOf(ui).includes('finished — its answer is unread'));
   await pick(ui, 'session A question');
   expect(frameOf(ui)).toContain('A final answer.');
-  expect(frameOf(ui)).toMatch(FOLDED);
-  expect(frameOf(ui)).not.toMatch(OPEN);
+  expect(frameOf(ui)).toMatch(OPEN);
+  expect(frameOf(ui)).not.toMatch(FOLDED);
   await ask(ui, '/notes');
   await settle(4);
-  expect(frameOf(ui)).toContain('notes: step');
+  expect(frameOf(ui)).toContain('notes: open');
   ui.app.unmount();
 });
 
@@ -257,6 +259,67 @@ test('a session left at its end comes back at its end, and follows what arrives 
   ui.app.unmount();
 });
 
+// A: the same conversation as `leftInPlace`, with a last step that ends its turn: released
+// while A is away it leaves nothing of A's own running, so A is written and put away —
+// the open that follows reads it from its file.
+async function leftInPlacePutAway() {
+  const model = new ScriptedModel();
+  const aSub = model.when((req) => firstUser(req).includes('session A question'));
+  aSub.script(
+    [{ tool: 'datetime', args: {} }],
+    [{ text: 'A first.' }],
+    [{ text: REMARKS }],
+    [{ hold: true }, { text: 'Closing words.' }],
+  );
+  model.script([{ text: 'B answer.' }]);
+  const ui = await bootApp(model, 220, 24, undefined, { sessions: { dir: dirOf() }, ...dock }, { toastMs: 10_000 });
+  await ui.press('F');
+  await ask(ui, 'session A question');
+  await settleUntil(() => frameOf(ui).includes('A first.'));
+  await settle(6);
+  await ask(ui, 'session A remarks');
+  await settleUntil(() => frameOf(ui).includes('Remark number 1.'));
+  await settle(6);
+  await ask(ui, 'session A again');
+  await settleUntil(() => aSub.held);
+  // The opened block sits above the place: it has to be on screen to be clicked.
+  for (let i = 0; i < 40 && rowOf(ui, '+ 1 tool') < 0; i++) await ui.press('pageup');
+  await click(ui, '+ 1 tool');
+  expect(frameOf(ui)).toMatch(OPEN);
+  for (let i = 0; i < 2; i++) await ui.press('pagedown');
+  await settle(6);
+  const before = topRemark(ui);
+  const line = rowOf(ui, `Remark number ${before}.`);
+  await ask(ui, '/new');
+  await settle(4);
+  await ask(ui, 'session B question');
+  await settleUntil(() => frameOf(ui).includes('B answer.'));
+  await settle(4);
+  // A's held step ends its turn while it is away: it is written and put away (parked).
+  aSub.release();
+  await settleUntil(() => frameOf(ui).includes('finished — its answer is unread'));
+  await settle(6);
+  return { ui, before, line };
+}
+
+test('a session left scrolled up and then put away comes back at its line through /resume, though it was read from its file', async () => {
+  const { ui, before, line } = await leftInPlacePutAway();
+  expect(before).toBeLessThan(30);
+  await ask(ui, '/resume 2');
+  await settleUntil(() => frameOf(ui).includes('Resumed «session A question»'));
+  await settle(8);
+  // The very row, not only the remark: the place was counted over this session's own
+  // rows once they were drawn.
+  expect(topRemark(ui)).toBe(before);
+  expect(rowOf(ui, `Remark number ${before}.`)).toBe(line);
+  expect(frameOf(ui)).not.toContain('Remark number 30.');
+  // The block the person opened above the place is open still: paged up to, it draws its
+  // body's rows under the fold line.
+  for (let i = 0; i < 40 && rowOf(ui, '1 tool') < 0; i++) await ui.press('pageup');
+  expect(frameOf(ui)).toMatch(OPEN);
+  ui.app.unmount();
+});
+
 // A: three asks, the second answered with the remarks; left at its end by `/new`. B: three
 // asks as well, the third answered with the remarks, then paged up — the list is the same
 // one for both, and the count of asks does not tell the switch apart. `away` lets A's held
@@ -332,6 +395,40 @@ for (const away of [false, true]) {
     ui.app.unmount();
   }, 20_000);
 }
+
+test('a switch after a long session left scrolled up opens the next session at its end, not at the old offset', async () => {
+  const dir = dirOf();
+  // The session the switch reaches was saved in an earlier run: this chat has never seen
+  // it, so it holds no view of its own and opens at its start — its end.
+  const first = new ScriptedModel();
+  first.script([{ text: REMARKS }]);
+  const one = await bootApp(first, 220, 24, undefined, { sessions: { dir }, ...dock }, { toastMs: 10_000 });
+  await one.press('F');
+  await ask(one, 'session S question');
+  await settleUntil(() => frameOf(one).includes('Remark number 1.'));
+  await settleUntil(() => sessionFiles(dir).length === 1, { ms: 2000 }, 'the session file lands');
+  one.app.unmount();
+
+  const model = new ScriptedModel();
+  model.script([{ text: REMARKS }]);
+  const ui = await bootApp(model, 220, 24, undefined, { sessions: { dir }, ...dock }, { toastMs: 10_000 });
+  await settle(6);
+  await ui.press('F');
+  await ask(ui, 'session A question');
+  await settleUntil(() => frameOf(ui).includes('Remark number 1.'));
+  await settle(6);
+  // The long session left is paged up, far from its end.
+  for (let i = 0; i < 2; i++) await ui.press('pageup');
+  await settle(4);
+  expect(frameOf(ui)).not.toContain('Remark number 30.');
+  // Not through the picker: closing it mounts the list anew. A is newer, so S is second.
+  await ask(ui, '/resume 2');
+  await settleUntil(() => frameOf(ui).includes('Resumed «session S question»'));
+  await settle(8);
+  expect(frameOf(ui)).toContain('Remark number 30.');
+  expect(frameOf(ui)).not.toContain('Remark number 1.');
+  ui.app.unmount();
+});
 
 test('/resume of the session already on screen folds what was opened, though the session was left and taken back before', async () => {
   const { ui, aSub } = await leftWhileHeld(dirOf());

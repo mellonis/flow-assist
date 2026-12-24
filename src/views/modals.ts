@@ -2839,9 +2839,15 @@ export function renderChatModal({
   model,
   hover = false,
   onPickRow,
+  sessionKey,
 }: {
   // The backend reports hover: what a click acts on is underlined under the pointer.
   hover?: boolean;
+  // The session whose conversation is drawn. The list is mounted anew for it — its own
+  // offset, follow flag and measured height, never the session left's — and the session
+  // id itself is the key, so a render inside one session never mounts it again. Absent:
+  // a view that names no session draws one list for its life.
+  sessionKey?: string;
   // A click on a row of the session picker or a command panel: the cursor goes there,
   // as ↑/↓ would take it — the index among the rows the list shows.
   onPickRow?: (index: number) => void;
@@ -3132,8 +3138,10 @@ export function renderChatModal({
     where ? h(Text, { key: 'where', dim: true, wrap: 'truncate', selectable: false }, where) : null,
     // Under the pager the conversation is not drawn and hears no key: PgUp/PgDn and the
     // wheel are the pager's, and the conversation stays where it was left. With `/diff`
-    // drawn they are the panel's body's.
-    h(ChatMessages, { messages, rowOpts: { wrap: chatHalf, folds, viewLines, notes, detailsKey, forkKey, renderers: viewRenderers, now, palette: m, onViewFail }, palette: m, errorColor: theme?.base?.danger, onViewport, scrollTo, keysActive: focused && !pager && !watch && !diffShown, wheel, toEnd, hidden: !!pager || !!watch, streaming, hover }),
+    // drawn they are the panel's body's. The key is the session's own: another session
+    // comes on screen as a list of its own (a fresh mount starts at its end and follows),
+    // and nothing of the session left's scroll or measured height reaches it.
+    h(ChatMessages, { key: `chat:${sessionKey ?? ''}`, messages, rowOpts: { wrap: chatHalf, folds, viewLines, notes, detailsKey, forkKey, renderers: viewRenderers, now, palette: m, onViewFail }, palette: m, errorColor: theme?.base?.danger, onViewport, scrollTo, keysActive: focused && !pager && !watch && !diffShown, wheel, toEnd, hidden: !!pager || !!watch, streaming, hover }),
     // The pager, in the conversation's place: the block's rows at the conversation's
     // width, with a scroll of their own.
     pager

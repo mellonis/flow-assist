@@ -1079,17 +1079,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // What is open and what is folded (src/assistant/folds.ts): one global
           // state, plus the blocks a click has made an exception of. `details` (^o)
           // is the master switch; a click opens the block under it alone. The
-          // conversation's and never saved: `/clear` and a session read
-          // from its file come back to everything folded, a session taken back while it is
-          // still loaded here keeps them.
+          // conversation's and never saved: `/clear` and a session this chat has never
+          // seen come back to everything folded, a session switched back to keeps them.
           const [folds, setFoldsState] = ui.useState<FoldState>(allFolded());
           const foldsRef = ui.useRef(folds);
           const setFolds = (s: FoldState) => { foldsRef.current = s; setFoldsState(s); };
-          // The view of each conversation the chat has left (`leave`), read back when the
-          // same id is taken back (`applySessionView`). Bounded by `KEEP_VIEWS`'s own
-          // ceiling in the order the sessions were left: a screen the person no longer
-          // returns to has no memory to keep.
+          // The view of each conversation the chat has left (`leave`), read back for the
+          // session's own id (`applySessionView`) — whether the brain took it back live
+          // or read it from its file. Bounded by `KEEP_VIEWS`'s own ceiling in the order
+          // the sessions were left: a screen the person no longer returns to has no
+          // memory to keep.
           const viewMemory = ui.useRef<Map<string, ViewMemory>>(new Map());
+          // The place a session was left at, held until that session's own rows are drawn:
+          // a session read from its file answers its rows after the switch, so its anchor
+          // is counted over them and never over the conversation being left. Resolved by
+          // the render that draws them, and cleared by every switch.
+          const pendingPlace = ui.useRef<{ of: string; place: { at: number; within: number } } | null>(null);
           // What the conversation last said about where it is on the screen — the
           // view reports it, and a click is turned into a row with it.
           const viewportRef = ui.useRef<Viewport | null>(null);
@@ -1773,25 +1778,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // As the pager's close: the session's end is on screen.
             markSeenRef.current();
           };
-          // The notes mode and the folds of a conversation the chat shows: its remembered
-          // ones when it left them (`leave`), else a conversation's start — the config's
-          // notes mode and everything folded. The pager is closed either way.
-          const restoreView = (of?: string, rows?: ChatMsg[]) => {
+          // The notes mode, the folds and the place of a conversation the chat shows: its
+          // remembered ones when it left them (`leave`), else a conversation's start —
+          // the config's notes mode, everything folded and the end. The pager is closed
+          // either way. `of` is the SESSION's own id, for a session the brain took back
+          // live and one read from its file alike.
+          const restoreView = (of?: string) => {
+            pendingPlace.current = null;
             const m = of ? viewMemory.current.get(of) : undefined;
-            if (m) {
+            if (of !== undefined && m) {
               setNotes(m.notes);
-              const folds = recalledFolds(m);
-              setFolds(folds);
-              // After the folds: the row counts what is laid out with them, over the
-              // conversation being taken back — the rows drawn here may still be the
-              // one being left's until the next render, so its own rows are asked for.
-              // A take-back lands them in one commit whose follow-to-the-end runs after
-              // this ask, so the ask is made once the list has drawn them.
-              if (m.place) {
-                const at = anchorRow(rows ?? drawn(), rowOpts(folds), m.place);
-                if (rows) setTimeout(() => askScroll(at), 0); else askScroll(at);
-              }
-              else toEndRef.current?.(); // left at its end: the list keeps no offset of the one left
+              setFolds(recalledFolds(m));
+              // The place is handed to the list, never counted here: the rows drawn now
+              // are still the conversation being left's, and a row of them says nothing
+              // about where this session's rows lie. The render that draws this session's
+              // rows resolves it (below).
+              if (m.place) pendingPlace.current = { of, place: m.place };
+              else toEndRef.current?.(); // left at its end: the list opens at its end
             } else {
               setNotes(configNotes()); // its own answer to how the steps are drawn
               setFolds(allFolded()); // and the exceptions pointed into a conversation that is gone
@@ -1799,6 +1802,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             setPager(null);
           };
+          // The remembered place, applied once the session it belongs to has drawn its own
+          // rows: the anchor is resolved over the rows this render draws (`drawn`), laid out
+          // with the folds the render just restored, and taken once — the list's own scroll
+          // goes on from there.
+          ui.useEffect(() => {
+            const want = pendingPlace.current;
+            if (!want || want.of !== convId()) return;
+            // A draw that has not answered this session's rows yet (a file-read session's
+            // snapshot comes after the switch) is no place to count a row over.
+            if (!drawn().some((m) => m.role !== 'system')) return;
+            pendingPlace.current = null;
+            askScroll(anchorRow(drawn(), rowOpts(foldsRef.current), want.place));
+          }, [messages, folds]);
           // The `/diff` panel's own place, per session (`src/assistant/view-memory.ts`):
           // the cursor, the folds and the review marks belong to the conversation on
           // screen and reach no other — remembered when a session is left and applied
@@ -1824,14 +1840,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const restoreDiffView = (of: string) => { applyDiffView(viewMemory.current.get(of)?.diff ?? emptyDiffView()); };
           const resetDiffView = () => { applyDiffView(emptyDiffView()); };
           // The chat's half of opening a saved session.
-          // `of` is the conversation taken back, when it is one the chat left: its
-          // remembered folds and notes mode replace those two resets.
-          // `diffOf` is the session's own id — every open of another session carries it,
-          // take-back or restore, so the diff panel's place follows the session through
-          // either; a chat that stays on its session leaves `diffOf` out.
-          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[], diffOf?: string) => {
-            restoreView(of, rows);
-            if (diffOf !== undefined) restoreDiffView(diffOf);
+          // `of` is the session's own id: every switch to another session names it —
+          // taken back live or read from its file — so its remembered view (folds, notes
+          // mode, place, caret, and the diff panel's own place) comes back with it. No
+          // `of` is a session's start: a fresh conversation, or `/resume` of the session
+          // already on screen.
+          const applySessionView = (s: { draft?: string }, of?: string) => {
+            restoreView(of);
+            if (of !== undefined) restoreDiffView(of);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
@@ -2518,17 +2534,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   host.notify();
                   return;
                 }
-                // The draft is the brain's: a live session saved it when it was left, and
-                // a parked one carries it in `openSession`'s answer.
                 const left = convRef.current;
                 if (left) leave(left.id);
                 adopt(id);
-                // A session the brain still held live is taken back as it was left: its
-                // folds, notes mode, place and caret, and the draft the brain kept (a
-                // failed turn's queue comes back ahead of it while it is away). The diff
-                // panel's place is the session's own whether it was held live or read
-                // back from its file.
-                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined, id);
+                // The session comes back as it was left — its folds, notes mode, place in
+                // the list, caret and the diff panel's place — by its own id, whether the
+                // brain still held it live or read it from its file. The draft is the
+                // brain's: a live session saved it when it was left, and a parked one
+                // carries it in `openSession`'s answer (a failed turn's queue comes back
+                // ahead of it while it is away).
+                applySessionView({ draft: fate.draft ?? '' }, id);
                 // The `/resume <n>` that led here is ↑'s, in the session it resumed.
                 if (remember) void client.pushPrompt(id, remember);
                 (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
@@ -2710,9 +2725,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return true;
           };
           // The chat leaves `prev` for another: its clock, listings and panels go, and its
-          // folds and notes mode are remembered for when the same session comes back. The
-          // key is the SESSION's own id — what the picker and `/resume` name it by — not
-          // the handle's, which is pinned to a process key before a session has one.
+          // folds, notes mode, place, caret and diff panel's place are remembered for when
+          // the same session comes back. The key is the SESSION's own id — what the picker
+          // and `/resume` name it by — not the handle's, which is pinned to a process key
+          // before a session has one; read from the target, so it is the id of the session
+          // on screen now.
           const leave = (prev: string) => {
             endWatch();
             // The clock, the `/memory` listing, an open `/context` and the diff panel are the
@@ -2725,7 +2742,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // before the panel goes with the conversation it showed.
             const diffWas = diffViewState();
             closeDiff();
-            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret(), diffWas));
+            // A place still waiting for the rows it was to be counted over goes with the
+            // session it belonged to: they never arrived.
+            pendingPlace.current = null;
+            viewMemory.current.set(convRef.current?.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret(), diffWas));
             while (viewMemory.current.size > KEEP_VIEWS) viewMemory.current.delete(viewMemory.current.keys().next().value!);
             void client.setDraft(prev, fieldDraft());
             // A session left at rest is parked — written and its lock released. One with a
@@ -2743,6 +2763,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const next = new ChatTarget(client, id);
             convRef.current = next;
             switchSeq.current++;
+            // The session left's geometry is not the session come on's: the list mounted
+            // for it reports its own before any key reads one.
+            viewportRef.current = null;
             void next.show();
             setScreenEpoch((n) => n + 1);
             // One taken back while it works shows its clock again, from its segment.
@@ -5508,6 +5531,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // the two channels a click needs: where the conversation is on the screen,
             // and which row to put at the top once a fold has changed the rows.
             folds,
+            // The session on screen, as the list's own key: another session mounts a list
+            // of its own (its offset, follow flag and measured height are its own). The
+            // handle's id is the session's own id once it has one — a session opened from
+            // its file or taken back is adopted under that id — and its process key
+            // before; either way it is the same for the session's whole life.
+            sessionKey: convId(),
             detailsKey: firstGlyph(host.keys.details),
             // The aside block's fork action, drawn as the cap of what it is bound to — a
             // hint names no key of its own (host.keyCap).

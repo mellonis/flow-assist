@@ -356,6 +356,8 @@ test('a pager open when the settings y/n is asked is still open under it', async
   await ui.press('y');
   await settleUntil(() => sub.held);
   await ui.press('down');
+  // The shell has ended, so the strip folds its row until `a` shows every row.
+  await ui.press('a');
   await ui.press('return');
   const hint = 'the wheel scroll · Esc close';
   await settleUntil(() => frameOf(ui).includes(hint));
