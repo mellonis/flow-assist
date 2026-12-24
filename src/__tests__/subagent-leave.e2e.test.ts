@@ -66,8 +66,11 @@ test('a session left with an idle subagent is put away with it: the picker reads
   await settleUntil(() => frameOf(ui).includes('keep-one-go finished: reply after the return'));
   expect(frameOf(ui)).toContain('keep-one-go finished: reply after the return');
   // Its later answer waits unread in the subagent: the strip's row says answered (`●`
-  // counts OTHER sessions, and this one is on screen).
+  // counts OTHER sessions, and this one is on screen) — an answered row is folded until
+  // `a` shows every row.
   await openStrip(ui);
+  await settleUntil(() => stripRows(ui).some((r) => r.includes('keep-one-go')) === false);
+  await ui.press('a');
   await settleUntil(() => stripRows(ui).some((r) => r.includes('keep-one-go') && r.includes('answered')));
   await closeStrip(ui);
   ui.app.unmount();

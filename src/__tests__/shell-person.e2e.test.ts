@@ -8,7 +8,7 @@ import path from 'node:path';
 import { hostStateDir } from '../config/load.ts';
 import { lockPath } from '../assistant/sessions.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared } from './helpers/scripted';
-import { stripRows, stripUp } from './helpers/work-panel';
+import { stripRows, stripText, stripUp } from './helpers/work-panel';
 import { isSessionFile } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -159,11 +159,15 @@ test('a job that ends on its own tells the person, and the strip keeps its row w
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('sh-1 exited 5 after'));
   expect(frameOf(ui)).toContain('sh-1 exited 5 after');
-  // The strip lists the ended job with the words it ended in; its output is a keypress away.
+  // The strip keeps the ended job's row folded and counts it beside its tab; `a` shows the
+  // row with the words it ended in, and its output is a keypress away.
   await ui.press('down');
   await settleUntil(() => stripUp(ui));
-  expect(frameOf(ui)).toContain('sh-1 · echo bye; sleep 0.3; exit 5');
-  expect(frameOf(ui)).toContain('exited 5 — this chat');
+  await settleUntil(() => stripText(ui).includes('Shells (0 +1)'));
+  expect(stripText(ui)).not.toContain('sh-1 · echo bye; sleep 0.3; exit 5');
+  await ui.press('a');
+  await settleUntil(() => stripText(ui).includes('sh-1 · echo bye; sleep 0.3; exit 5'));
+  expect(stripText(ui)).toContain('exited 5 — this chat');
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('│ bye'));
   expect(frameOf(ui)).toContain('│ bye');

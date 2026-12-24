@@ -8,9 +8,10 @@ type UI = Awaited<ReturnType<typeof bootApp>>;
 const frameOf = (ui: UI) => ui.backend.lastFrame ?? '';
 const rowsOf = (ui: UI) => frameOf(ui).split('\n');
 
-// The sheet's tab row (`Subagents (n)  Shells (m)`) is what tells it is up: the strip
-// is drawn inside the chat's own frame and carries no title of its own.
-const TAB = /(?:Subagents|Shells) \(\d+\)/;
+// The sheet's tab row (`Subagents (n)  Shells (m)`, each `(n +N)` while quiet rows are
+// folded) is what tells it is up: the strip is drawn inside the chat's own frame and
+// carries no title of its own.
+const TAB = /(?:Subagents|Shells) \(\d+(?: \+\d+)?\)/;
 export const stripUp = (ui: UI) => TAB.test(frameOf(ui));
 
 // The chat frame's columns on its title row: a docked chat beside a plugin's side shares

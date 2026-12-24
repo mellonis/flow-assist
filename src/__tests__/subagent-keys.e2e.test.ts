@@ -12,7 +12,7 @@ import { askClock } from '../assistant/child-ask-guard.ts';
 import { acceptedConfigPath, guardConfigFiles, hostStateDir, loadConfig, resetSessionConfig, unguardConfigFiles } from '../config/load.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
 import { askUp } from './helpers/ask-block';
-import { closeStrip, openStrip, stripRow, stripRows, stripUp } from './helpers/work-panel';
+import { closeStrip, openStrip, stripRow, stripRows, stripText, stripUp } from './helpers/work-panel';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -81,8 +81,12 @@ test('the session\'s own y/n over the work strip on an idle subagent is armed, t
   await ui.press('y');
   await settleUntil(() => fs.existsSync(path.join(root, 'own.txt')));
   await settleUntil(() => frameOf(ui).includes('parent done'));
-  // The y went to the own y/n only: the idle subagent is still listed and was sent nothing.
+  // The y went to the own y/n only: the idle subagent is still the strip's row — a
+  // sleeping one, folded and counted beside the tab — and was sent nothing.
   expect(stripUp(ui)).toBe(true);
+  expect(stripRows(ui).some((r) => r.includes('idle-own-go'))).toBe(false);
+  await ui.press('a');
+  await settleUntil(() => stripRows(ui).some((r) => r.includes('idle-own-go')));
   // The strip's own lines: the chat says `◆ idle-own-go finished:` above it, whose label
   // alone holds the word `idle` — the row must say the state after the label.
   const ownRow = stripRows(ui).find((r) => r.includes('idle-own-go')) ?? '';
@@ -108,7 +112,13 @@ test('the settings-file y/n answers by y with an idle subagent listed; the subag
   await ui.press('y');
   await settleUntil(() => frameOf(ui).includes('Configured.'));
   expect(frameOf(ui)).toContain('Applied config.local.json');
-  expect(await stripRow(ui, 'idle-cfg-go')).toMatch(/idle-cfg-go\s+sleeping\b/);
+  // The sleeping row is the strip's, folded until `a` shows every row.
+  expect(await stripRow(ui, 'idle-cfg-go')).toBe('');
+  await openStrip(ui);
+  await ui.press('a');
+  await settleUntil(() => stripRows(ui).some((r) => r.includes('idle-cfg-go')));
+  expect(stripRows(ui).find((r) => r.includes('idle-cfg-go')) ?? '').toMatch(/idle-cfg-go\s+sleeping\b/);
+  await closeStrip(ui);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });
@@ -132,8 +142,12 @@ test('the session\'s own question over the work strip on an idle subagent is arm
   pause();
   await ui.press('escape');
   await settleUntil(() => !askUp(frameOf(ui)));
-  // The strip was never closed: it is back, its row still idle.
+  // The strip was never closed: it is back, its row still idle — folded asleep until `a`
+  // shows every row.
   expect(stripUp(ui)).toBe(true);
+  expect(stripRows(ui).some((r) => r.includes('idle-qst-go'))).toBe(false);
+  await ui.press('a');
+  await settleUntil(() => stripRows(ui).some((r) => r.includes('idle-qst-go')));
   const qstRow = stripRows(ui).find((r) => r.includes('idle-qst-go')) ?? '';
   expect(qstRow).toMatch(/idle-qst-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
@@ -156,9 +170,12 @@ test('a y/n of a later turn is offered like a first turn\'s: labelled, armed by 
   pause();
   await ui.press('y');
   await settleUntil(() => fs.existsSync(path.join(root, 'later.txt')));
-  // The told turn's answer is unread: the strip's row says answered. The hint's `●` counts
-  // OTHER sessions, and this session is on screen — it never counts itself.
+  // The told turn's answer is unread: the strip's row says answered, folded until `a`
+  // shows every row. The hint's `●` counts OTHER sessions, and this session is on screen
+  // — it never counts itself.
   await openStrip(ui);
+  await settleUntil(() => stripText(ui).includes('Subagents (0 +1)'));
+  await ui.press('a');
   await settleUntil(() => stripRows(ui).some((r) => r.includes('later-one-go') && r.includes('answered')));
   await closeStrip(ui);
   expect(a!.requests).toHaveLength(3);
@@ -172,8 +189,11 @@ test('an n declines a later turn\'s write', async () => {
   await settleUntil(() => frameOf(ui).includes(BLOCK));
   pause();
   await ui.press('n');
-  // As above: the row says answered once the declined turn has ended.
+  // As above: the row says answered once the declined turn has ended — the strip's,
+  // folded until `a`.
   await openStrip(ui);
+  await settleUntil(() => stripText(ui).includes('Subagents (0 +1)'));
+  await ui.press('a');
   await settleUntil(() => stripRows(ui).some((r) => r.includes('later-no-go') && r.includes('answered')));
   await closeStrip(ui);
   expect(fs.existsSync(path.join(root, 'no.txt'))).toBe(false);
@@ -188,9 +208,14 @@ test('a tell to a stopped node reaches it: the stop paused it, and the message w
   await settleUntil(() => stripUp(ui));
   await ui.backend.press({ name: 'd', ctrl: true });
   await ui.press('y');
-  // The stop pauses the subagent where it stands: its row stays in the strip.
+  // The stop pauses the subagent where it stands: its row stays the strip's — asleep,
+  // folded and counted beside the tab — and `a` shows it.
   await settle(6);
-  expect(stripRows(ui).some((r) => r.includes('rows-one-go'))).toBe(true);
+  await settleUntil(() => stripText(ui).includes('Subagents (0 +1)'));
+  expect(stripRows(ui).some((r) => r.includes('rows-one-go'))).toBe(false);
+  await ui.press('a');
+  await settleUntil(() => stripRows(ui).some((r) => r.includes('rows-one-go')));
+  expect(stripRows(ui).find((r) => r.includes('rows-one-go')) ?? '').toMatch(/rows-one-go\s+sleeping\b/);
   // It is asleep, not ended: a tell reaches it and wakes it.
   await ui.press('escape');
   await settleUntil(() => !stripUp(ui));
@@ -209,8 +234,12 @@ test('the watch on an idle node is read-only: typing goes nowhere, nothing is se
   await startIdle(ui, 'WATCH-ONE', 'watch-one-go');
   const before = model.requests.length;
   await ui.press('down');
+  await settleUntil(() => stripUp(ui));
+  // The resting child is folded: `a` shows its row, which ⏎ then watches.
+  await ui.press('a');
+  await settleUntil(() => stripRows(ui).some((r) => r.includes('watch-one-go')));
   await ui.press('return');
-  await settleUntil(() => frameOf(ui).includes('first words'));
+  await settleUntil(() => frameOf(ui).includes('Flow Assist (scripted) · watch-one-go'));
   await ui.type('hello there');
   await ui.press('return');
   await settle(6);

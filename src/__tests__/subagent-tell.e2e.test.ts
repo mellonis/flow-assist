@@ -63,9 +63,12 @@ test('a message to an idle subagent runs a turn of it: the answer is another row
   await settleUntil(() => chatText(ui).includes('◦ 1 children resting'));
   // The task is the original one in both requests; the message is a turn of the person's.
   expect(firstUser(child!.requests[1]!)).toBe('TALK-ONE go');
-  // ⏎ on its row in the strip opens the watch: the answer is read there.
+  // Its sleeping row is folded in the strip until `a` shows every row, and ⏎ on it opens
+  // the watch: the answer is read there.
   await ui.press('down');
+  await ui.press('a');
   await ui.press('return');
+  await settleUntil(() => frameOf(ui).includes('Flow Assist (scripted) · talk-one-go'));
   await settleUntil(() => chatText(ui).includes('the second reply'));
   expect(chatText(ui)).toContain('and once more?');
   await ui.press('escape');

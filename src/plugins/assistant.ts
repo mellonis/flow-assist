@@ -70,7 +70,7 @@ import { decodeBangLine, encodeBangLine, keptInHistory, type HistoryCommand } fr
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
 import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPanelKey, panelKeys, panelRows, panelStart, panelTakesKey, panelTop, type PanelKeyDef, type PanelRow, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
-import { workRows, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
+import { quietWorkRow, workRows, workTabLabel, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
 import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
 import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, SessionRow, WriteOutcome } from '../server/protocol.js';
@@ -3045,7 +3045,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `asking` is that predicate — `offeredWithin`, which takes a y/n below and an
           // ask routed to the person, and NOT a question routed to a model (a child of a
           // subagent asks its parent's chain, not the person).
-          const workRowsOf = (asked: ChatTarget): { rows: WorkRow[]; waiting: number } => {
+          // `activeOnly` leaves out the quiet rows — a subagent asleep or answered, a shell
+          // that has ended — the rows the strip folds while it shows work only. Without it
+          // every row is the session's work, which is what the `↓` door and the hint's badge
+          // count: a session of quiet rows still has a strip to open.
+          const workRowsOf = (asked: ChatTarget, activeOnly = false): { rows: WorkRow[]; waiting: number } => {
             // The subagents: the live tree as rows, with the label path each node sits on
             // (the depth-first walk rebuilds it from the stack) and its state words. One
             // that waits on the person — its own y/n or a question put to it — is flagged,
@@ -3085,7 +3089,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               state: job.state,
               owner: job.owner ?? 'this chat',
             }));
-            return { rows: workRows(subs, jobs, Date.now()), waiting: subs.filter((s) => s.asking).length };
+            return { rows: workRows(subs, jobs, Date.now(), { activeOnly }), waiting: subs.filter((s) => s.asking).length };
           };
           const openWork = () => {
             const asked = target();
@@ -3095,6 +3099,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             type WorkTab = 'subagents' | 'shells';
             const first = workRowsOf(asked).rows;
             let tab: WorkTab = first.some((r) => r.group === 'subagents') || !first.length ? 'subagents' : 'shells';
+            // The strip shows work, not the quiet rows: a subagent asleep or answered and a
+            // shell that has ended are folded away and counted beside the tabs. `a` shows
+            // every row and folds them back; the strip opens on work again each time.
+            let activeOnly = true;
             // The stop question up, naming the row it stands for: a background shell to
             // kill, or a subagent to stop with what it started. `label`/`below` are the
             // tree's own words, kept for a row that ends while its question is up.
@@ -3118,24 +3126,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // still answered — and finds nothing to stop.
             const rows = (): PanelRow[] => {
               const p = pending;
-              const out: PanelRow[] = workRowsOf(asked).rows.filter((r) => r.group === tab).map((r) => (p && rowId(p) === r.id
+              const out: PanelRow[] = workRowsOf(asked, activeOnly).rows.filter((r) => r.group === tab).map((r) => (p && rowId(p) === r.id
                 ? { id: r.id, text: question(p), tone: 'warn' as const }
                 : { id: r.id, text: r.text, ...(r.detail !== undefined ? { detail: r.detail } : {}), ...(r.tone ? { tone: r.tone } : {}) }));
+              // A question stands for its row whatever the strip folds: the row it names
+              // has gone quiet since it was asked, and `y` is still answered.
               if (p && !out.some((r) => r.id === rowId(p))) out.push({ id: rowId(p), text: question(p), tone: 'warn' });
               // An empty tab has no rows at all: the strip draws the panel's dim `none`
               // message in their place, and every key (the tabs' included) still runs, on
               // no row.
               return out;
             };
-            // The tab strip: each tab with what it holds now, the open one current.
+            // The tab strip: each tab with what it holds now — the rows it shows, and the
+            // quiet ones it folds beside them — the open one current.
             const tabs = () => {
               const all = workRowsOf(asked).rows;
-              const count = (g: WorkTab) => all.filter((r) => r.group === g).length;
-              return [
-                { label: `Subagents (${count('subagents')})`, current: tab === 'subagents' },
-                { label: `Shells (${count('shells')})`, current: tab === 'shells' },
-              ];
+              const label = (name: string, g: WorkTab) => {
+                const rowsOf = all.filter((r) => r.group === g);
+                const hidden = activeOnly ? rowsOf.filter(quietWorkRow).length : 0;
+                return { label: workTabLabel(name, rowsOf.length - hidden, hidden), current: tab === g };
+              };
+              return [label('Subagents', 'subagents'), label('Shells', 'shells')];
             };
+            // Whether the strip folds any row now: the key that shows them exists only while
+            // it would show something, and the hint names it.
+            const foldsRows = () => workRowsOf(asked).rows.some(quietWorkRow);
             // Enter opens what is under the cursor — an empty tab has no row to open. The
             // strip stays up under the watch or the job view; a row already on screen does
             // nothing, and a subagent that waits on the person needs no watch: closing the
@@ -3189,6 +3204,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               key, label: 'tabs', reset: true,
               run: () => { tab = tab === 'subagents' ? 'shells' : 'subagents'; return undefined; },
             }));
+            // `a` shows every row and folds the quiet ones back. The key exists only while
+            // there is a row to fold (the keys getter), and its word says what pressing it
+            // shows: `a all` while anything is hidden, `a work` while every row is up.
+            const allKey: PanelKeyDef = {
+              key: 'a',
+              get label() { return activeOnly ? 'all' : 'work'; },
+              run: () => { activeOnly = !activeOnly; host.notify(); return undefined; },
+            };
             // The question's keys. A `y` answers the question on screen — it names its row
             // — wherever the cursor is; `n` or the `ctrl+d` that asked drops it, and that
             // chord stays the panel's through the whole exchange. A row gone since leaves
@@ -3241,11 +3264,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               tabs,
               get keys() {
                 if (pending !== null) return answerKeys;
+                // `a` only while it would show something: a key on screen acts.
+                const showAll = foldsRows() ? [allKey] : [];
                 // A tab with no row has nothing to open and nothing to stop, so the two
                 // keys are withheld and the hint names only what acts. The question's
                 // row counts as the tab's own: it is drawn there, and its answer is
                 // the keys above.
-                return rows().length ? [openKey, stopKey, ...tabKeys] : [...tabKeys];
+                return rows().length ? [openKey, stopKey, ...tabKeys, ...showAll] : [...tabKeys, ...showAll];
               },
             });
             host.notify();

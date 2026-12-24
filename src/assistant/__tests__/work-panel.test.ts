@@ -1,5 +1,47 @@
 import { expect, test } from 'bun:test';
-import { workRows, type WorkJob, type WorkSub } from '../work-panel';
+import { quietWorkRow, workRows, workTabLabel, type WorkJob, type WorkSub } from '../work-panel';
+
+test('a quiet row is a sleeping or answered subagent, a shell that ended — never one that asks', () => {
+  const subs: WorkSub[] = [
+    { key: 'run', path: ['main', 'run'], state: 'running', asking: false },
+    { key: 'sleep', path: ['main', 'sleep'], state: 'sleeping', asking: false },
+    { key: 'answered', path: ['main', 'answered'], state: 'answered', asking: false },
+    { key: 'asks', path: ['main', 'asks'], state: 'sleeping', asking: true },
+    { key: 'wait', path: ['main', 'wait'], state: 'waiting for you', asking: false },
+    { key: 'queue', path: ['main', 'queue'], state: 'queued', asking: false },
+    { key: 'delay', path: ['main', 'delay'], state: 'delayed', asking: false },
+    { key: 'asking', path: ['main', 'asking'], state: 'asking', asking: false },
+  ];
+  const jobs: WorkJob[] = [
+    { id: 'sh-run', command: 'npm run dev', state: 'running', owner: 'main' },
+    { id: 'sh-exit', command: 'bun test', state: 'exited 0', owner: 'main' },
+    { id: 'sh-kill', command: 'sleep 9', state: 'killed (person)', owner: 'main' },
+    { id: 'sh-end', command: 'make', state: 'ended 0', owner: 'main' },
+    { id: 'sh-stop', command: 'tail', state: 'stopping', owner: 'main' },
+  ];
+  // The rows as they are, and the ones the strip hides while it shows work only.
+  const all = workRows(subs, jobs);
+  expect(all.filter(quietWorkRow).map((r) => r.id)).toEqual([
+    'sub:sleep', 'sub:answered', 'shell:sh-exit', 'shell:sh-kill', 'shell:sh-end',
+  ]);
+  // A row that waits on the person is never quiet, whatever its state word.
+  expect(quietWorkRow(all.find((r) => r.id === 'sub:asks')!)).toBe(false);
+  // `activeOnly` keeps exactly the rows the strip shows: the rest of the states stay.
+  expect(workRows(subs, jobs, undefined, { activeOnly: true }).map((r) => r.id)).toEqual([
+    'sub:run', 'sub:asks', 'sub:wait', 'sub:queue', 'sub:delay', 'sub:asking', 'shell:sh-run', 'shell:sh-stop',
+  ]);
+  // The count a tab says: the shown rows, and the quiet ones beside them.
+  const rows = workRows(subs, jobs);
+  const quietIn = (g: 'subagents' | 'shells') => rows.filter((r) => r.group === g && quietWorkRow(r)).length;
+  expect(quietIn('subagents')).toBe(2);
+  expect(quietIn('shells')).toBe(3);
+});
+
+test('a tab label counts the shown rows and says +N for the hidden ones', () => {
+  expect(workTabLabel('Subagents', 2, 0)).toBe('Subagents (2)');
+  expect(workTabLabel('Subagents', 2, 1)).toBe('Subagents (2 +1)');
+  expect(workTabLabel('Shells', 0, 3)).toBe('Shells (0 +3)');
+});
 
 test('rows group subagents and shells', () => {
   const subs: WorkSub[] = [

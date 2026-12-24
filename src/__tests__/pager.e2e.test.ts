@@ -71,9 +71,12 @@ async function startedJob(ui: Ui) {
   // docked panel's cut row — no comparison can see it and there is nothing to wait for.
   await settleUntil(() => ui.backend.lastFrame.split('\n').some((r) => r.includes(' in ~') && (r.includes('· last ') || r.includes('…'))), { ms: 3_000 });
 }
-// The one entry the pager keeps: the shell row in the work strip, `⏎` on it.
+// The one entry the pager keeps: the shell row in the work strip, `⏎` on it. The job has
+// ended by then, and an ended row is folded until `a` shows every row (a live row is
+// already there, and `a` acts only while a row is folded).
 async function openJobPager(ui: Ui) {
   await ui.press('down');
+  await ui.press('a');
   await ui.press('return');
   await settleUntil(() => pagerUp(ui));
 }

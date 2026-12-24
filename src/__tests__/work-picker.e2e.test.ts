@@ -47,8 +47,11 @@ const results = (req: { messages: { role: string; content?: unknown }[] } | unde
 const labelOf = (mark: string) => `${mark.toLowerCase()}-go`;
 const QUIET_TASK = 'gamma one';
 const TREE_TASK = 'delta';
-interface Kid { mark: string; kind: 'run' | 'ask' | 'outer' | 'quiet' | 'tree' }
-const requestOf = (kid: Kid, root: string) => (kid.kind === 'ask'
+interface Kid { mark: string; kind: 'run' | 'ask' | 'outer' | 'quiet' | 'tree' | 'sleep' }
+// `sleep`: a child whose one turn answers and ends, so it rests — the row the strip folds.
+const requestOf = (kid: Kid, root: string) => (kid.kind === 'sleep'
+  ? { text: `${kid.mark} settled` }
+  : kid.kind === 'ask'
   ? { tool: 'ask_parent', args: { question: `Q-${kid.mark}?` } }
   : kid.kind === 'outer'
     ? { tool: 'subagent', args: { task: 'beta one' } }
@@ -57,10 +60,12 @@ const requestOf = (kid: Kid, root: string) => (kid.kind === 'ask'
       : kid.kind === 'tree'
         ? { tool: 'subagent', args: { task: TREE_TASK } }
         : { tool: 'run_command', args: { command: `touch ${path.join(root, `${kid.mark}.txt`)}` } });
-const scriptOf = (kid: Kid, root: string): Turn[] => [
-  [{ hold: true as const }, requestOf(kid, root)],
-  kid.kind === 'tree' ? [{ hold: true as const }] : [{ text: `${kid.mark} settled` }],
-];
+const scriptOf = (kid: Kid, root: string): Turn[] => kid.kind === 'sleep'
+  ? [[{ hold: true as const }, { text: `${kid.mark} settled` }]]
+  : [
+    [{ hold: true as const }, requestOf(kid, root)],
+    kid.kind === 'tree' ? [{ hold: true as const }] : [{ text: `${kid.mark} settled` }],
+  ];
 // The task `outer`'s subagent tool starts: matched by the task text in its prompt. Its
 // first step asks the person to approve a command.
 const TASK_TURN = (root: string): Turn[] => [[{ hold: true as const }, { tool: 'run_command', args: { command: `touch ${path.join(root, 'beta.txt')}` } }], [{ text: 'BETA settled' }]];
@@ -626,7 +631,12 @@ test('with the watch\'s stop question and the strip\'s stop question both pendin
   expect(frameOf(rig.ui)).not.toContain('stop alk-go?');
   expect(frameOf(rig.ui)).not.toContain('◆ hyn-go stopped');
   expect(rig.children[0]!.held).toBe(true);
-  // The row it named is paused where it stands — alk-go sleeps, hyn-go works on.
+  // The row it named is paused where it stands — alk-go sleeps, hyn-go works on. A
+  // sleeping row is folded and counted beside the tab; `a` shows it with its state word.
+  await settleUntil(() => stripText(rig.ui).includes('Subagents (1 +1)'));
+  expect(stripText(rig.ui)).not.toContain('alk-go');
+  expect(stripText(rig.ui)).toContain('hyn-go');
+  await rig.ui.press('a');
   await settleUntil(() => stripText(rig.ui).includes('alk-go') && stripText(rig.ui).includes('sleeping'));
   expect(stripText(rig.ui)).toContain('alk-go');
   expect(stripText(rig.ui)).toContain('hyn-go');
@@ -698,11 +708,11 @@ test('ctrl+d kills a shell after its own y/n', async () => {
   await settleUntil(() => frameOf(rig.ui).includes('kill sh-1'));
   await rig.ui.press('down');
   await rig.ui.press('y');
-  await settleUntil(() => rowsOf(rig.ui).some((r) => r.includes('sh-1 · sleep 60') && r.includes('killed (person)')));
-  const row1 = rowsOf(rig.ui).find((r) => r.includes('sh-1 · sleep 60')) ?? '';
-  const row2 = rowsOf(rig.ui).find((r) => r.includes('sh-2 · sleep 60')) ?? '';
-  expect(row1).toContain('killed (person)');
-  expect(row2).toContain('running');
+  // The kill ends sh-1, and the person's own kill is read at once: the row leaves the
+  // tree and the strip, the tab counts what is left and sh-2 works on.
+  await settleUntil(() => stripText(rig.ui).includes('Shells (1)') && !stripText(rig.ui).includes('sh-1'));
+  expect(stripText(rig.ui)).toContain('sh-2 · sleep 60');
+  expect(stripText(rig.ui)).toContain('running — this chat');
   // Ctrl+D was the panel's, not the exit arm's: nothing armed, nothing exited.
   expect(frameOf(rig.ui)).not.toContain('^d again');
   expect(rig.ui.exits()).toBe(0);
@@ -727,7 +737,10 @@ test('a shell that ended under the question is not killed twice', async () => {
   await settle();
   expect(frameOf(rig.ui)).toContain('it has ended — nothing to kill');
   expect(frameOf(rig.ui)).not.toContain('kill sh-1?');
-  expect(stripText(rig.ui)).toContain('sh-1 · sleep 2');
+  // The ended row is folded and counted beside the tab; `a` shows the state it ended in.
+  expect(stripText(rig.ui)).toContain('Shells (0 +1)');
+  await rig.ui.press('a');
+  await settleUntil(() => stripText(rig.ui).includes('sh-1 · sleep 2'));
   expect(stripText(rig.ui)).toContain('exited 0');
   expect(rig.ui.exits()).toBe(0);
   rig.ui.app.unmount();
@@ -757,18 +770,22 @@ test('ctrl+d stops a subagent after its question, and y names it', async () => {
   expect(frameOf(rig.ui)).toContain('hyn-go');
   expect(frameOf(rig.ui)).not.toContain('^d again');
   // ctrl+d, then `y`: the node is paused with what it started; its row goes on being a
-  // live one — the panel stays up and follows the work.
+  // live one — asleep, which the strip folds and counts beside the tab while the panel
+  // stays up and follows the work.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go'));
   await rig.ui.press('y');
   await settle(6);
   expect(frameOf(rig.ui)).toContain('◆ hyn-go stopped:');
+  await settleUntil(() => stripText(rig.ui).includes('Subagents (0 +1)'));
+  expect(stripText(rig.ui)).toContain('Shells (0)');
+  expect(stripText(rig.ui)).not.toContain('hyn-go');
+  // `a` shows the row the pause left: `sleeping` — the pause is sleep, never an ended word.
+  await rig.ui.press('a');
+  await settleUntil(() => stripText(rig.ui).includes('hyn-go'));
   expect(stripText(rig.ui)).toContain('Subagents (1)');
-  expect(stripText(rig.ui)).toContain('hyn-go');
-  // The row after the stop reads `sleeping` — the pause is sleep, never an ended word.
   expect(stripText(rig.ui)).toContain('sleeping');
   expect(stripText(rig.ui)).not.toContain('stopped');
-  expect(stripText(rig.ui)).not.toContain('none');
   expect(rig.ui.exits()).toBe(0);
   rig.ui.app.unmount();
 }, 20_000);
@@ -795,10 +812,14 @@ test('the strip\'s stop names what the node started, and y pauses the whole subt
   await rig.ui.press('y');
   await settleUntil(() => frameOf(rig.ui).includes('◆ tree-go stopped:'));
   expect(frameOf(rig.ui)).toContain('◆ tree-go stopped:');
+  await settleUntil(() => stripText(rig.ui).includes('Subagents (0 +2)'));
+  expect(stripText(rig.ui)).not.toContain('tree-go');
+  // Both rows sleep where they stood: `a` shows them, the task under its parent's path.
+  await rig.ui.press('a');
+  await settleUntil(() => stripText(rig.ui).includes('tree-go › delta'));
   expect(stripText(rig.ui)).toContain('Subagents (2)');
   expect(stripText(rig.ui)).toContain('tree-go');
-  expect(stripText(rig.ui)).toContain('tree-go › delta');
-  expect(stripText(rig.ui)).not.toContain('none');
+  expect(stripText(rig.ui)).toContain('sleeping');
   expect(journalOf(rig.sessions)).toMatch(/"task":"delta"[^\n]*"outcome":"stopped"[^\n]*"by":"person"/);
   rig.ui.app.unmount();
 }, 20_000);
@@ -816,19 +837,23 @@ test('a task that sleeps under its question is not stopped twice', async () => {
   const task = rig.children[2]!;
   await settleUntil(() => task.held);
   await settleUntil(() => frameOf(rig.ui).includes('gamma one'));
-  await rig.ui.press('down');
-  await settle();
+  // Its answer ends the parent's turn and `quiet-go` sleeps: the strip folds that row and
+  // counts it beside the tab, and its task is the tab's first row, where the cursor stands.
+  await settleUntil(() => stripText(rig.ui).includes('Subagents (2 +1)'));
   expect(marked(rig.ui, 'quiet-go › gamma one')).toBe(true);
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
   expect(frameOf(rig.ui)).toContain('stop gamma one? y yes · n no');
-  // The task answers and sleeps while its question is up: the tab counts what is live,
-  // the sleeping task among them, and the question stands for the row it names.
+  // The task answers and sleeps while its question is up: the tab counts the rows it
+  // shows and the two it folds, and the question stands for the row it names.
   task.release();
   await settle(6);
-  expect(stripText(rig.ui)).toContain('Subagents (3)');
+  await settleUntil(() => stripText(rig.ui).includes('Subagents (1 +2)'));
   expect(stripText(rig.ui)).toContain('stop gamma one? y yes · n no');
   expect(stripText(rig.ui)).not.toContain('gamma one ·');
+  // The question's row stands where the row it names was folded from — the tab's second
+  // row — and the cursor followed its row there.
+  expect(marked(rig.ui, 'stop gamma one?')).toBe(true);
   // The counts are live work and the question stands beside what is left. While the
   // question stands the tabs' arrows are not offered — the hint says the question's keys
   // and the rows' move, never `←→ tabs`, which would do nothing.
@@ -836,9 +861,9 @@ test('a task that sleeps under its question is not stopped twice', async () => {
   expect(stripText(rig.ui)).toContain(`${keyGlyph('ctrl+d')} cancel`);
   expect(stripText(rig.ui)).not.toContain('tabs');
   // `y` answers the row the question NAMES: the sleeping task is paused where it is, and
-  // the live subagent the cursor moved to is not the one touched. (The `has ended — nothing
-  // to stop` refusal is the close lifecycle's, for a row of a node that ended.)
-  await rig.ui.press('down');
+  // the live subagent the cursor moves to is not the one touched. (The `has ended —
+  // nothing to stop` refusal is the close lifecycle's, for a row of a node that ended.)
+  await rig.ui.press('up');
   await settle();
   expect(marked(rig.ui, 'hyn-go')).toBe(true);
   await rig.ui.press('y');
@@ -898,3 +923,69 @@ test('a sub whose grandchild waits on you is marked too, and Enter lands on that
   expect(stripUp(rig.ui)).toBe(false);
   rig.ui.app.unmount();
 }, 20_000);
+
+// ── the strip shows work, not the quiet rows
+test('the strip hides the sleeping child and the ended shell, counts them aside, and `a` shows every row', async () => {
+  const rig = await boot([{ mark: 'SLP', kind: 'sleep' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  await released(rig, 0);
+  await settle(10);
+  // A shell that has ended is a quiet row as well: the strip holds two rows and shows none.
+  await shell(rig.ui, 'sleep 1 &', 'sh-1');
+  await settleUntil(() => frameOf(rig.ui).includes('sh-1 exited 0'), 900);
+  // ↓ is still the door on a session of quiet rows: the tab counts say what is hidden.
+  await rig.ui.press('down');
+  await settleUntil(() => panelUp(rig.ui));
+  expect(stripText(rig.ui)).toContain('Subagents (0 +1)');
+  expect(stripText(rig.ui)).toContain('Shells (0 +1)');
+  expect(stripText(rig.ui)).not.toContain('slp-go');
+  expect(stripText(rig.ui)).toContain('none');
+  // The hint names the key that shows them.
+  expect(hintOf(rig.ui)).toContain('a all');
+  // `a` shows every row: the sleeping child, its state word, and no `+N` left on the tabs.
+  await rig.ui.press('a');
+  await settleUntil(() => stripText(rig.ui).includes('slp-go'));
+  expect(stripText(rig.ui)).toContain('Subagents (1)');
+  expect(stripText(rig.ui)).toContain('Shells (1)');
+  expect(stripText(rig.ui)).toMatch(/slp-go\s+(sleeping|answered)/);
+  expect(hintOf(rig.ui)).toContain('a work');
+  // → the Shells tab: the shell that ended is the row the strip had folded.
+  await rig.ui.press('right');
+  await settle();
+  expect(stripText(rig.ui)).toContain('sh-1 · sleep 1');
+  expect(stripText(rig.ui)).toContain('exited 0');
+  // `a` again folds them back: the tabs count the shown rows again and say the hidden.
+  await rig.ui.press('a');
+  await settle();
+  expect(stripText(rig.ui)).toContain('Subagents (0 +1)');
+  expect(stripText(rig.ui)).toContain('Shells (0 +1)');
+  expect(stripText(rig.ui)).toContain('none');
+  expect(stripText(rig.ui)).not.toContain('sh-1 · sleep 1');
+  expect(hintOf(rig.ui)).toContain('a all');
+  rig.ui.app.unmount();
+}, 30_000);
+
+test('a row that waits on the person is shown while the quiet rows are hidden', async () => {
+  const rig = await boot([{ mark: 'ASK', kind: 'ask' }, { mark: 'SLP', kind: 'sleep' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  await spawn(rig, 1);
+  // The sleeping child is a row the strip folds; the other one works on.
+  await released(rig, 1);
+  await settle(10);
+  await ask(rig.ui, '/work');
+  await settleUntil(() => panelUp(rig.ui));
+  await settleUntil(() => stripText(rig.ui).includes('Subagents (1 +1)'));
+  expect(stripText(rig.ui)).toContain('ask-go');
+  expect(stripText(rig.ui)).not.toContain('slp-go');
+  // Its question parks while the strip is up: the row that waits on the person stays on
+  // screen, beside the count of the row that does not.
+  await released(rig, 0);
+  await settleUntil(() => stripText(rig.ui).includes('? waiting for you'));
+  expect(stripText(rig.ui)).toContain('ask-go');
+  expect(stripText(rig.ui)).toContain('? waiting for you');
+  expect(stripText(rig.ui)).not.toContain('slp-go');
+  expect(stripText(rig.ui)).toContain('Subagents (1 +1)');
+  rig.ui.app.unmount();
+}, 30_000);
