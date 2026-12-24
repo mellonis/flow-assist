@@ -557,6 +557,38 @@ test('a click on a watched fold line folds the watch\'s rows; a drag and a click
   ui.app.unmount();
 });
 
+test('a click on the watched trail\'s cap opens it while the room is open', async () => {
+  // Fourteen calls of two tools, drawn in `/notes open`: the trail keeps its last twelve
+  // and caps the earliest behind its own line (`TRAIL_ROWS`).
+  const many = Array.from({ length: 14 }, (_, i) => ({ tool: i % 2 ? 'todo' : 'datetime', args: {} }));
+  const { children: [a], ui } = await boot([{ mark: 'WATJ', script: [[{ hold: true as const }, ...many], [{ hold: true as const }, { text: 'WATJ done' }]] }], { cols: 110, rows: 60 });
+  await ask(ui, '/notes open');
+  await settle(6);
+  await ask(ui, '/subagent WATJ do it');
+  await settleUntil(() => a!.held);
+  await started(ui, 'watj-do-it');
+  a!.release();
+  await settleUntil(() => a!.held, { ms: 15_000 });
+  await watchFromStrip(ui);
+  await settleUntil(() => frameOf(ui).includes('14 tools:'));
+  expect(watching(ui)).toBe(true);
+  // The key opens the room: the trail is open, its cap on the earlier calls stays
+  // folded — a cap follows neither the room nor a level, only a click.
+  ui.backend.press({ name: 'o', ctrl: true });
+  await settle(8);
+  expect(frameOf(ui)).toContain('… 2 earlier calls');
+  const capAt = rowsOf(ui).findIndex((r) => r.includes('earlier calls'));
+  expect(capAt).toBeGreaterThan(0);
+  ui.backend.mouse('down', 12, capAt);
+  ui.backend.mouse('up', 12, capAt);
+  await settle(8);
+  expect(frameOf(ui)).not.toContain('earlier calls');
+  expect(frameOf(ui)).toContain('▸ datetime → ok');
+  expect(watching(ui)).toBe(true);
+  a!.release();
+  ui.app.unmount();
+}, 30_000);
+
 const COLLAPSE = { name: '\\', ctrl: true };
 test('a collapsed chat keeps the watch; one whose task answers meanwhile keeps its watch too', async () => {
   const { children: [a], ui } = await oneHeldTask('WATG', { cols: 160, rows: 40, mode: 'panel' });

@@ -2101,6 +2101,90 @@ function useShallowStable<T extends object>(value: T): T {
   if (a !== b && (ka.length !== Object.keys(b).length || ka.some((k) => a[k] !== b[k]))) kept.current = value;
   return kept.current;
 }
+// Where a bottom-anchored list sits on the terminal and how far it is scrolled — the
+// protocol both lists speak to their owner, the conversation's and a watched child's
+// alike: `onViewport` reports the rect and the scroll so a click can be turned into the
+// row under it, and `scrollTo` names a row to put at the top once the rows have changed
+// (the nonce makes a repeat ask again). The box counts its offset from the bottom. The
+// callbacks are the same functions for the list's life and read the latest render's
+// refs, so a render that changes none of these never re-renders the list.
+function useListGeometry(box: { current: ScrollBoxHandle | null }, onViewport?: (v: Viewport) => void, scrollTo?: { row: number; n: number; pin?: boolean } | null, rules?: {
+  // Whether a pinned row is painted over the list's top row as it stands.
+  pinned?: () => boolean;
+  // What the list's own state reads from a fresh measure, before any ask is carried
+  // out (the conversation's `view`, which the pin is decided from).
+  observe?: (x: ScrollMetrics) => void;
+  // The list's own rule for the measure once no ask is waiting — the conversation's
+  // first line of a long answer. True means the rule took the measure with a scroll of
+  // its own, so no viewport is told.
+  measure?: (x: ScrollMetrics) => boolean | void;
+  // What the list reports when its rect on the terminal changed (the conversation's
+  // view is the source of the scroll it names).
+  layout?: (tell: (scrollTop: number, atEnd: boolean) => void) => void;
+}) {
+  // The ask that has not been carried out yet, and the last one that was: a ref, so
+  // asking again costs no render and a repaint never repeats an old ask.
+  const wanted = useRef<{ row: number; n: number; pin?: boolean } | null>(null);
+  const done = useRef(-1);
+  if (scrollTo && scrollTo.n !== done.current) wanted.current = scrollTo;
+  // Where the list sits on the terminal and how far it is scrolled, in the coordinates
+  // a mouse key is reported in.
+  const rect = useRef<{ top: number; height: number; left: number; width: number } | null>(null);
+  const metrics = useRef<ScrollMetrics | null>(null);
+  const tell = (scrollTop: number, atEnd: boolean) => {
+    const r = rect.current;
+    if (r) onViewport?.({ ...r, scrollTop, pinned: rules?.pinned?.() ?? false, atEnd });
+  };
+  // The ask turned into an offset the box understands (it counts from the bottom): a
+  // block opened to its top (`pin`) lands its own first row under the pin, a restored
+  // screen position wants the literal row.
+  const carry = (x: ScrollMetrics, want: { row: number; n: number; pin?: boolean }) => {
+    done.current = want.n;
+    const lead = x.viewportHeight >= MIN_ROWS_TO_PIN ? 1 : 0;
+    box.current?.scrollTo(Math.max(0, x.maxScrollTop - (want.row - (want.pin ? lead : 0))));
+  };
+  const latest = useRef({
+    see: (_x: ScrollMetrics) => {},
+    layout: (_r: { top: number; height: number; left: number; width: number }) => {},
+  });
+  latest.current = {
+    see: (x) => {
+      metrics.current = x;
+      rules?.observe?.(x);
+      // The metrics are fresh HERE — the box has just measured the rows a fold added or
+      // took away — so this is where an ask is turned into an offset the box
+      // understands without guessing at the new height.
+      const want = wanted.current;
+      if (want) { wanted.current = null; carry(x, want); return; }
+      if (rules?.measure?.(x)) return;
+      tell(x.scrollTop, x.scrollTop >= x.maxScrollTop);
+    },
+    layout: (r) => {
+      const had = rect.current;
+      if (had && had.top === r.top && had.height === r.height && had.left === r.left && had.width === r.width) return;
+      rect.current = { top: r.top, height: r.height, left: r.left, width: r.width };
+      if (rules?.layout) { rules.layout(tell); return; }
+      const x = metrics.current;
+      if (x) tell(x.scrollTop, x.scrollTop >= x.maxScrollTop);
+    },
+  };
+  const onScroll = useCallback((_o: number, x: ScrollMetrics) => latest.current.see(x), []);
+  const onMetrics = useCallback((x: ScrollMetrics) => latest.current.see(x), []);
+  const onLayout = useCallback((r: { top: number; height: number; left: number; width: number }) => latest.current.layout(r), []);
+  // An ask whose rows did not change the list's geometry (a conversation taken back at
+  // a place, its rows already counted): no measure follows the render, so the ask is
+  // carried here from the last one. A measure that does come consumes it in `see`.
+  useEffect(() => {
+    const want = wanted.current;
+    const x = metrics.current;
+    if (!want || !x) return;
+    wanted.current = null;
+    carry(x, want);
+  }, [scrollTo]);
+  const jumpToEnd = useCallback(() => { box.current?.scrollToEnd(); }, []);
+  return { onScroll, onMetrics, onLayout, jumpToEnd, tell, metrics };
+}
+
 function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, scrollTo, keysActive = true, wheel, toEnd, hidden = false, streaming = false, hover = false }: {
   messages: ChatMsg[];
   // The backend reports hover: a fold line is underlined under the pointer.
@@ -2139,25 +2223,41 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   const { wrap, viewLines, notes } = rowOpts;
   const box = useRef<ScrollBoxHandle>(null);
   const [view, setView] = useState<{ top: number; height: number; atEnd: boolean } | null>(null);
-  // The ask that has not been carried out yet, and the last one that was: a ref, so
-  // asking again costs no render and a repaint never repeats an old ask.
-  const wanted = useRef<{ row: number; n: number; pin?: boolean } | null>(null);
-  const done = useRef(-1);
-  if (scrollTo && scrollTo.n !== done.current) wanted.current = scrollTo;
-  const rect = useRef<{ top: number; height: number; left: number; width: number } | null>(null);
-  const pinnedRef = useRef(false);
-  const tell = (scrollTop: number, atEnd: boolean) => {
-    const r = rect.current;
-    if (r) onViewport?.({ ...r, scrollTop, pinned: pinnedRef.current, atEnd });
-  };
-  const metrics = useRef<ScrollMetrics | null>(null);
   // Whether the list was resting at the end with the answer's first row in view when
   // it last measured; false until it has measured once.
   const following = useRef(false);
   const answerRow = useRef(-1);
   // The message whose turn this list saw being written.
   const turn = useRef<ChatMsg | null>(null);
-  const jumpToEnd = useCallback(() => { box.current?.scrollToEnd(); }, []);
+  const pinnedRef = useRef(false);
+  const { metrics, jumpToEnd, tell, onScroll, onMetrics, onLayout } = useListGeometry(box, onViewport, scrollTo, {
+    pinned: () => pinnedRef.current,
+    observe: (x) => {
+      const end = x.scrollTop >= x.maxScrollTop;
+      setView((v) => (v && v.top === x.scrollTop && v.height === x.viewportHeight && v.atEnd === end ? v : { top: x.scrollTop, height: x.viewportHeight, atEnd: end }));
+    },
+    // A long answer is read from its first line: the list follows it only while that
+    // line stays in view (under the pinned question). The moment the rows arriving at
+    // the end would carry it past the top, the list stops with it as the top row, and
+    // the rest grows below. Only that crossing stops it — the list was following, the
+    // line was in view — so a person who scrolled away is left where they are, one
+    // who comes back to the end past that line is followed from there, and a list
+    // mounted anew only looks first. A row a pin would cover sits one row down
+    // (`lead`), the same row the ask above leaves for it.
+    measure: (x) => {
+      const lead = x.viewportHeight >= MIN_ROWS_TO_PIN ? 1 : 0;
+      const atEnd = x.scrollTop >= x.maxScrollTop;
+      const answer = answerRow.current;
+      if (following.current && atEnd && answer >= 0 && answer < x.scrollTop + lead) {
+        following.current = false;
+        box.current?.scrollTo(Math.max(0, x.maxScrollTop - (answer - lead)));
+        return true;
+      }
+      following.current = atEnd && (answer < 0 || answer >= x.scrollTop + lead);
+      return false;
+    },
+    layout: (report) => report(view?.top ?? 0, view === null),
+  });
   if (toEnd) toEnd.current = jumpToEnd;
   if (wheel) {
     wheel.current = (up: boolean, count = 1) => {
@@ -2170,60 +2270,11 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
       box.current?.scrollTo(x.maxScrollTop - top);
     };
   }
-  const see = (x: ScrollMetrics) => {
-    metrics.current = x;
-    const end = x.scrollTop >= x.maxScrollTop;
-    setView((v) => (v && v.top === x.scrollTop && v.height === x.viewportHeight && v.atEnd === end ? v : { top: x.scrollTop, height: x.viewportHeight, atEnd: end }));
-    // The metrics are fresh HERE — the box has just measured the rows a fold added or
-    // took away — so this is where an ask can be turned into an offset the box
-    // understands (it counts from the bottom) without guessing at the new height.
-    // The row the pinned question would cover once the list is tall enough to pin —
-    // shared with the answer-anchor below.
-    const lead = x.viewportHeight >= MIN_ROWS_TO_PIN ? 1 : 0;
-    const want = wanted.current;
-    if (want) {
-      wanted.current = null;
-      done.current = want.n;
-      // A block opened to its top (`want.pin`) must land its own first row under the
-      // pin, not behind it. Restoring a screen position (a fold closing) wants the
-      // literal row instead — that row IS where the eye already was, pin or no pin.
-      box.current?.scrollTo(Math.max(0, x.maxScrollTop - (want.row - (want.pin ? lead : 0))));
-      return;
-    }
-    // A long answer is read from its first line: the list follows it only while that
-    // line stays in view (under the pinned question). The moment the rows arriving at
-    // the end would carry it past the top, the list stops with it as the top row, and
-    // the rest grows below. Only that crossing stops it — the list was following, the
-    // line was in view — so a person who scrolled away is left where they are, one
-    // who comes back to the end past that line is followed from there, and a list
-    // mounted anew only looks first.
-    const atEnd = x.scrollTop >= x.maxScrollTop;
-    const answer = answerRow.current;
-    if (following.current && atEnd && answer >= 0 && answer < x.scrollTop + lead) {
-      following.current = false;
-      box.current?.scrollTo(Math.max(0, x.maxScrollTop - (answer - lead)));
-      return;
-    }
-    following.current = atEnd && (answer < 0 || answer >= x.scrollTop + lead);
-    tell(x.scrollTop, atEnd);
-  };
   // A message the person sends brings the view back to the bottom, wherever they had
   // scrolled to: they want to see the answer to what they just asked. Rows appearing
   // ABOVE the view — a block opening — is not that, and must never trip it.
   const asked = messages.reduce((n, x) => n + (x.role === 'user' || x.role === 'shell' ? 1 : 0), 0);
   useEffect(() => { box.current?.scrollToEnd(); }, [asked]);
-  // An ask whose rows did not change the list's geometry (a conversation taken back at
-  // a place, its rows already counted): no measure follows the render, so the ask is
-  // carried here from the last one. A measure that does come consumes it in `see`.
-  useEffect(() => {
-    const want = wanted.current;
-    const x = metrics.current;
-    if (!want || !x) return;
-    wanted.current = null;
-    done.current = want.n;
-    const lead = x.viewportHeight >= MIN_ROWS_TO_PIN ? 1 : 0;
-    box.current?.scrollTo(Math.max(0, x.maxScrollTop - (want.row - (want.pin ? lead : 0))));
-  }, [scrollTo]);
 
   // What the rows are built from, kept the same object across a render that changed
   // none of it — a keystroke in the field below re-renders this list, and a fresh
@@ -2336,24 +2387,8 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // The list's overlays as ONE child that stays the same object while neither changes,
   // so a keystroke still leaves the list's props as they were.
   const overlays = useMemo(() => (sticky || jump ? h(Fragment, null, sticky, jump) : null), [sticky, jump]);
-  // The list's callbacks are the same functions for the list's life and call the
-  // latest render's code: with its props unchanged the list is not rendered again at
-  // all (`ChatList`).
-  const latest = useRef({ see, layout: (_r: { top: number; height: number; left: number; width: number }) => {} });
-  latest.current = {
-    see,
-    // Where the conversation sits on the terminal, in the coordinates a mouse key is
-    // reported in — so a click can be turned into the row under it.
-    layout: (r) => {
-      const had = rect.current;
-      if (had && had.top === r.top && had.height === r.height && had.left === r.left && had.width === r.width) return;
-      rect.current = { top: r.top, height: r.height, left: r.left, width: r.width };
-      tell(view?.top ?? 0, view === null);
-    },
-  };
-  const onScroll = useCallback((_o: number, x: ScrollMetrics) => latest.current.see(x), []);
-  const onMetrics = useCallback((x: ScrollMetrics) => latest.current.see(x), []);
-  const onLayout = useCallback((r: { top: number; height: number; left: number; width: number }) => latest.current.layout(r), []);
+  // The list's callbacks and renderer are the same objects for the list's life: with
+  // its props unchanged the list is not rendered again at all (`ChatList`).
   const scroll = {
     ref: box, anchor: 'bottom' as const, isActive: keysActive, ...(hidden ? { display: 'none' as const } : {}), flexGrow: 1, flexShrink: 1, flexDirection: 'column' as const,
     onScroll, onMetrics, onLayout,
@@ -2396,66 +2431,7 @@ function WatchList({ view, palette: m, errorColor, wrap, detailsKey, hover, isAc
   now: number;
 }) {
   const box = useRef<ScrollBoxHandle>(null);
-  // The ask that has not been carried out yet and the last one that was: a ref, so
-  // asking again costs no render and a repaint never repeats an old ask.
-  const wanted = useRef<{ row: number; n: number } | null>(null);
-  const done = useRef(-1);
-  const { scrollTo, onViewport } = view;
-  if (scrollTo && scrollTo.n !== done.current) wanted.current = scrollTo;
-  // Where the list sits on the terminal and how far it is scrolled, in the coordinates
-  // a mouse key is reported in — so a click can be turned into the row under it.
-  const rect = useRef<{ top: number; height: number; left: number; width: number } | null>(null);
-  const metrics = useRef<ScrollMetrics | null>(null);
-  const report = useRef(onViewport);
-  report.current = onViewport;
-  const tell = (x: ScrollMetrics) => {
-    const r = rect.current;
-    if (r) report.current?.({ ...r, scrollTop: x.scrollTop, pinned: false, atEnd: x.scrollTop >= x.maxScrollTop });
-  };
-  // The list's callbacks are the same functions for the list's life and read the latest
-  // render's refs: with its props unchanged the list is not rendered again.
-  const latest = useRef({
-    see: (_x: ScrollMetrics) => {},
-    layout: (_r: { top: number; height: number; left: number; width: number }) => {},
-  });
-  latest.current = {
-    see: (x) => {
-      metrics.current = x;
-      // The metrics are fresh here — the box has just measured the rows a fold added or
-      // took away — so an ask is turned into an offset the box understands (it counts
-      // from the bottom) without guessing at the new height.
-      const want = wanted.current;
-      if (want) {
-        wanted.current = null;
-        done.current = want.n;
-        box.current?.scrollTo(Math.max(0, x.maxScrollTop - want.row));
-        return;
-      }
-      tell(x);
-    },
-    layout: (r) => {
-      const had = rect.current;
-      if (had && had.top === r.top && had.height === r.height && had.left === r.left && had.width === r.width) return;
-      rect.current = { top: r.top, height: r.height, left: r.left, width: r.width };
-      const x = metrics.current;
-      if (x) tell(x);
-    },
-  };
-  const onScroll = useCallback((_o: number, x: ScrollMetrics) => latest.current.see(x), []);
-  const onMetrics = useCallback((x: ScrollMetrics) => latest.current.see(x), []);
-  const onLayout = useCallback((r: { top: number; height: number; left: number; width: number }) => latest.current.layout(r), []);
-  // An ask whose rows did not change the list's geometry (the rows already counted): no
-  // measure follows the render, so the ask is carried here from the last one. A measure
-  // that does come consumes it in `see`.
-  useEffect(() => {
-    const want = wanted.current;
-    const x = metrics.current;
-    if (!want || !x) return;
-    wanted.current = null;
-    done.current = want.n;
-    box.current?.scrollTo(Math.max(0, x.maxScrollTop - want.row));
-  }, [scrollTo]);
-  const jumpToEnd = useCallback(() => { box.current?.scrollToEnd(); }, []);
+  const { onScroll, onMetrics, onLayout, jumpToEnd } = useListGeometry(box, view.onViewport, view.scrollTo);
   if (view.toEnd) view.toEnd.current = jumpToEnd;
   // One renderer while nothing it draws with changes, as in the conversation's list.
   const paletteKey = Object.values(m).join(',');

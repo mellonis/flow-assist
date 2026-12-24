@@ -124,6 +124,17 @@ export function isRecordId(id: string): boolean {
   return id.startsWith('group:') && id.split(':').length >= 5;
 }
 
+// What a click on a fold line does to its block, in whichever list draws it — the
+// conversation's or a watched child's. A block that reads the room flips with `isOpen`
+// (a record included, which is a fold like any other); the trail's cap follows neither
+// the room nor a level and is drawn open only by a click (`isClicked`), so a click on
+// it opens it where it stands. `opening` is whether the click opens the block — the
+// first-row-at-top ask is made on that alone.
+export function clickFold(state: FoldState, id: string): { next: FoldState; opening: boolean } {
+  const opening = id.endsWith(':calls') ? !isClicked(state, id) : !isOpen(state, id);
+  return { next: toggleFold(state, id), opening };
+}
+
 // The fold state a block is laid out with to be read WHOLE — how the pager draws it:
 // the block open, and for a trail its cap on earlier calls lifted too. The answer is
 // always a state of its own (never the caller's untouched), so what a read-only

@@ -45,7 +45,7 @@ import { agentsPanelRows, hiddenResting, stopQuestion } from '../assistant/agent
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
-import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
+import { allFolded, clickFold, openInFull, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
 import { bindingGlyph, canonicalBinding, firstGlyph, isKey, isMouseButton, isMouseKey, keyGlyph } from '../playback/keys.js';
 import { hoverEnabled } from '../config/mouse.js';
@@ -1344,8 +1344,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const hit = rows[v.scrollTop + (down.y - v.top)] ?? null;
               const id = hit?.fold;
               if (id == null) return false;
-              const opening = !isOpen(watchFoldsRef.current, id);
-              const next = toggleFold(watchFoldsRef.current, id);
+              const { next, opening } = clickFold(watchFoldsRef.current, id);
               setWatchFolds(next);
               if (opening) {
                 const at = firstFoldRow(chatRows(watchRows as Parameters<typeof chatRows>[0], { ...rowOpts(next), forkKey: '' }), id);
@@ -1369,14 +1368,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               applyFolds(next, groupOpen(next, g) ? id : null);
               return true;
             }
-            // Which way this click goes: for a block that reads the room — a record
-            // included, which is a fold like any other — away from it; for the trail's
-            // cap, which follows none of this, simply on. Every block opens where it
-            // is — a body taller than the chat runs down under the scroll — and the
-            // eye lands its first row under the pinned question (`applyFolds`).
-            const opensByClick = id.endsWith(':calls');
-            const opening = opensByClick ? !isClicked(foldsRef.current, id) : !isOpen(foldsRef.current, id);
-            applyFolds(toggleFold(foldsRef.current, id), opening ? id : null);
+            // Every block opens where it is — a body taller than the chat runs down
+            // under the scroll — and the eye lands its first row under the pinned
+            // question (`applyFolds`).
+            const click = clickFold(foldsRef.current, id);
+            applyFolds(click.next, click.opening ? id : null);
             return true;
           };
 
