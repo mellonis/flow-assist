@@ -48,6 +48,9 @@ export type PanelSpec = {
   // sheet inside the chat's own frame, in the field strip's place, that leaves the screen
   // above it alone.
   look?: 'window' | 'bottom';
+  // A sentence the panel asks the person, drawn as ONE row at the head of a `bottom`-look
+  // sheet. Plain text: the title names the panel in the state, this says what is asked.
+  question?: string;
   // The strip's tabs, read at every draw like `rows`; drawn in the `bottom` look when there
   // are any. What a tab IS and which rows it serves is the plugin's: the machine only draws
   // the labels and marks the current one.

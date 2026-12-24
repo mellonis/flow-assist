@@ -2686,6 +2686,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               };
               openPanel({
                 title: 'Background shells are running — stop them, or keep them running?',
+                // The sheet carries no title of its own: the sentence the person decides
+                // on is its question row.
+                question: 'Background shells are running — stop them, or keep them running?',
                 // A sheet inside the chat's frame: the session the person is about to leave
                 // stays on screen above the question, so being asked never reads as an
                 // emptied chat.
@@ -5493,7 +5496,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 title: top.title, rows: rows.map((r) => ({ ...r })), cursor: panelCursor(panel, rows),
                 notice: rowsError ? `⚠ ${rowsError}` : panel.notice, empty: top.empty ?? '',
                 keys: panelKeys(panel).map((k) => ({ cap: keyGlyph(k.key), label: k.label })), nested: panel.stack.length > 1,
-                look: top.look ?? 'window', tabs,
+                look: top.look ?? 'window', question: top.question, tabs,
                 // ↑ closes on the first row when the panel says so — the same rule
                 // `panelKey` reads, so the hint can never offer a close the key refuses.
                 upAtTopCloses: top.upAtTopCloses,

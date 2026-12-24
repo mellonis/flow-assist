@@ -2168,6 +2168,55 @@ test('a pending y/n keeps the field place and a window panel keeps its own frame
   handle2.unmount();
 });
 
+test('a bottom sheet\'s question row heads the sheet and counts in its height', async () => {
+  // The question the panel asks the person: ONE bold row at the head of the sheet, above
+  // the tabs, cut to the sheet's inner width.
+  const asked = stripView({ question: 'Stop them, or keep them running?', tabs: [], rows: stripView().rows.slice(0, 2) });
+  const { lines, grid, frame } = await stripFrame(asked);
+  // No tabs: question + two rows + hint = four rows over the chat's bottom border (38).
+  expect(lines.slice(0, 35).every((l) => !l.includes('Stop them'))).toBe(true);
+  expect(lines[35]).toContain('Stop them, or keep them running?');
+  expect(grid.get(lines[35]!.indexOf('Stop them'), 35).style.bold).toBe(true);
+  expect(lines[36]).toContain('a › writing');
+  expect(lines[37]).toContain('b › waiting');
+  expect(lines[38]).toContain(`${keyGlyph('escape')} close`);
+  expect(frame).not.toContain('Subagents (2)');
+  // With tabs: the question, the tab row, the rule, the list and the hint — 1 + 1 + 1 + 4
+  // + 1 = 8 rows, the question on row 31.
+  const withTabs = await stripFrame(stripView({ question: 'Stop them, or keep them running?' }));
+  expect(withTabs.lines[31]).toContain('Stop them, or keep them running?');
+  expect(withTabs.lines[32]).toContain('Subagents (2)');
+  expect(withTabs.lines[33]).toContain('─');
+  expect(withTabs.lines.slice(34, 38)).toHaveLength(4);
+  expect(withTabs.lines[38]).toContain(`${keyGlyph('escape')} close`);
+  // A long question stays on ONE row, cut with an ellipsis to the sheet's inner width.
+  const long = 'Background shells are running — stop them, or keep them running? '.repeat(3).trim();
+  const cut = await stripFrame(stripView({ question: long, tabs: [], rows: stripView().rows.slice(0, 1) }));
+  const qAt = cut.lines.findIndex((l) => l.includes('Background shells'));
+  expect(qAt).toBe(36);
+  expect(cut.lines[qAt]).toContain('…');
+  expect(cut.lines.filter((l) => l.includes('Background shells'))).toHaveLength(1);
+  expect(stringWidth(cut.lines[qAt]!.trim())).toBeLessThanOrEqual(100);
+  // The question is chrome: no cell of it is copyable.
+  const cell = grid.get(lines[35]!.indexOf('Stop them'), 35);
+  expect(cell).toBeDefined();
+});
+
+test('a short chat box drops the tabs and their rule before the question row', async () => {
+  // An 8-row box leaves four rows for the sheet: question + tabs + rule + hint would
+  // leave the list nothing, so the tabs and rule go; the question stays with the hint,
+  // and the list keeps two rows (question row 3, list 4-5, hint 6, border 7).
+  const rows = Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, text: `listrow ${i}` }));
+  const squeezed = await stripFrame(stripView({ question: 'Stop them, or keep them running?', rows }), 100, 8);
+  expect(squeezed.lines[3]).toContain('Stop them, or keep them running?');
+  expect(squeezed.lines.join('\n')).not.toContain('Subagents (2)');
+  expect(squeezed.lines.slice(1, 7).join('\n')).not.toContain('─');
+  expect(squeezed.lines[4]).toContain('listrow 0');
+  expect(squeezed.lines[5]).toContain('listrow 1');
+  expect(squeezed.lines[6]).toContain(`${keyGlyph('escape')} close`);
+  expect(squeezed.lines[7]).toContain('╰');
+});
+
 // ─── Cuts count cells per grapheme cluster ────────────────────────────────────
 
 // A ZWJ sequence is one cluster, two cells — what the grid draws. Summed per code
