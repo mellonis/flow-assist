@@ -2605,20 +2605,18 @@ export function chatBoxHeight(height: number, fullscreen: boolean): number {
 // The box's border (2), its top padding (1) and the gap above the sheet (1) are the
 // chat's own; what is left of the box, up to STRIP_ROWS, is the sheet's. A short list
 // draws a short sheet. The list shrinks first; the tabs and the rule under them go
-// together before the list could fall under two rows; the question row (the sentence the
-// panel asks) stays together with the hint row — both are what the person needs to
-// decide — unless the box has not even one row for the hint.
+// together before the list could fall under two rows; the hint row stays unless the box
+// has not even one row for it.
 export const STRIP_ROWS = 12;
-export function stripSheetRows(boxH: number, tabs: number, rows: number, question = false): { question: boolean; tabs: boolean; rule: boolean; listRows: number; hint: boolean; height: number } {
+export function stripSheetRows(boxH: number, tabs: number, rows: number): { tabs: boolean; rule: boolean; listRows: number; hint: boolean; height: number } {
   const avail = Math.min(STRIP_ROWS, Math.max(0, boxH - 4));
   const want = Math.max(1, rows);
   const hint = avail >= 1 ? 1 : 0;
-  const asked = question && avail >= 2 ? 1 : 0;
-  const keepTabs = tabs > 0 && avail - hint - asked - 2 >= Math.min(2, want);
-  const chrome = (keepTabs ? 2 : 0) + asked + hint;
-  const cap = STRIP_ROWS - asked - (keepTabs ? 3 : 2);
+  const keepTabs = tabs > 0 && avail - hint - 2 >= Math.min(2, want);
+  const chrome = (keepTabs ? 2 : 0) + hint;
+  const cap = STRIP_ROWS - (keepTabs ? 3 : 2);
   const listRows = Math.min(want, cap, Math.max(0, avail - chrome));
-  return { question: asked === 1, tabs: keepTabs, rule: keepTabs, listRows, hint: hint === 1, height: chrome + listRows };
+  return { tabs: keepTabs, rule: keepTabs, listRows, hint: hint === 1, height: chrome + listRows };
 }
 
 // What `renderChatModal` reads to measure its column; the chat's key handler passes the
@@ -2733,7 +2731,7 @@ export function chatRoom(p: ChatRoomInput) {
   // A bottom-look panel takes the field strip's place with its own sheet, measured the
   // same way it draws: its own rows, not the field's.
   const stripSheet = panel?.look === 'bottom' && !pendingQuestion && !pendingConfirm
-    ? stripSheetRows(boxH, panel.tabs?.length ?? 0, panel.rows.length, !!panel.question)
+    ? stripSheetRows(boxH, panel.tabs?.length ?? 0, panel.rows.length)
     : null;
   const fieldStrip = stripSheet ? stripSheet.height : stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
   // The error banner wraps: its rows are the rows the frame draws for it (the same
@@ -3664,9 +3662,6 @@ export type CommandPanelView = {
   // Where it is drawn: the window in the conversation's place (the default), or a sheet
   // inside the chat's frame, in the field strip's place.
   look?: 'window' | 'bottom';
-  // A sentence the panel asks the person, drawn as ONE bold row at the head of the sheet
-  // (above the tabs), cut to its width. Plain text, no glyph.
-  question?: string;
   // The sheet's tabs, drawn at its head when there are any.
   tabs?: Array<{ label: string; current: boolean }>;
   // ↑ on the first row is the way out (`PanelSpec.upAtTopCloses`): the hint names the
@@ -3728,7 +3723,7 @@ function renderCommandStrip({ panel, error = null, m, inner, boxH, hover, onPick
   onPickRow?: (index: number) => void;
 }) {
   const tabs = panel.tabs ?? [];
-  const sheet = stripSheetRows(boxH, tabs.length, panel.rows.length, !!panel.question);
+  const sheet = stripSheetRows(boxH, tabs.length, panel.rows.length);
   if (sheet.height <= 0) return null;
   const message = error ? `⚠ ${error}` : panel.notice;
   const lines = commandPanelLines(panel, m, inner, hover, onPickRow);
@@ -3743,8 +3738,6 @@ function renderCommandStrip({ panel, error = null, m, inner, boxH, hover, onPick
     overflow: 'hidden',
     ...(m.fieldBg ? { backgroundColor: m.fieldBg } : {}),
   },
-    // The panel's question, at the head: what the person is deciding, in words.
-    sheet.question && panel.question ? h(Text, { key: 'strip-question', bold: true, wrap: 'truncate', selectable: false }, panel.question) : null,
     sheet.tabs ? tabRow(tabs, inner, 'strip') : null,
     sheet.rule ? h(Text, { key: 'strip-rule', dim: true, wrap: 'truncate', selectable: false }, '─'.repeat(inner)) : null,
     // Keys are the panel's (`isActive: false`): the offset follows the cursor. A sheet

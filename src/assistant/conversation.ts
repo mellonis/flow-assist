@@ -964,7 +964,8 @@ export class Conversation {
     this.landedEnds.clear();
     if (changed) this.treeChanged(this);
   }
-  // The person ends a job of this conversation (the tree's `y`, the leave question).
+  // The person ends a job of this conversation (the work strip's `ctrl+d` answered `y`,
+  // `/status`'s `x` answered `y`).
   killJob(job: ShellJob, by: JobKilledBy = 'person'): boolean {
     if (this.jobs.get(job.id) !== job || !job.kill(by)) return false;
     this.endWriters.get(job)?.(by);

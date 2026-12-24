@@ -1,10 +1,11 @@
 // The background shells in the real app: `!cmd &`, the work strip and `/status` that list
-// them, the pager their output opens in, the kill key, the footer's count, and the question
-// when a session with shells running is left.
+// them, the pager their output opens in, the kill key, the footer's count, and a session
+// left with shells running — it leaves at once and its shells keep running there.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { askClock } from '../assistant/child-ask-guard.ts';
 import { hostStateDir } from '../config/load.ts';
 import { lockPath } from '../assistant/sessions.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared } from './helpers/scripted';
@@ -28,8 +29,6 @@ async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('
 // A job's start is the toast: no row stands under the field. Its state is read in the work
 // strip (what it runs, whose it is) and in `/status` (the time, the line count).
 const started = (ui: UI, id: string) => settleUntil(() => frameOf(ui).includes(`${id} started in the background`));
-// The leave question is a bottom sheet with no tabs and no title of its own: its keys name it.
-const leavePanel = (ui: UI) => frameOf(ui).includes('s stop') && frameOf(ui).includes('k keep running');
 
 // The app is unmounted, not exited, so the jobs it still holds are ended here: the host's state
 // file lists the groups this process started.
@@ -45,14 +44,14 @@ afterEach(() => {
 // the rows were written against: the region the `/agents` and picker rows are read
 // from, and the chat box — whose rows are cut inside a word at exactly this width.
 const DOCK = { plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 49 } } } };
-async function boot(extraShell: Record<string, unknown> = {}, opts: { brainClient?: (local: import('../server/protocol').BrainClient) => import('../server/protocol').BrainClient } = {}) {
+async function boot(extraShell: Record<string, unknown> = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
   const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-s-'));
   const model = new ScriptedModel();
   model.script([{ text: 'A answer.' }], [{ text: 'B answer.' }]);
   const key = model.when((req) => firstUser(req).includes('ROWKEY'));
   key.script([{ text: 'ready' }]);
-  const ui = await bootApp(model, 236, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root], ...extraShell }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...DOCK }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
+  const ui = await bootApp(model, 236, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root], ...extraShell }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');
   return { ui, root, model, sessions };
 }
@@ -221,7 +220,18 @@ async function pickerFrame(ui: UI): Promise<string> {
   return f;
 }
 
-test('/new with a shell running asks stop / keep running: Esc stays, k leaves it running (the picker reads the session working), s kills it', async () => {
+// Opens the picker and picks the row whose title `title` names.
+async function pickSession(ui: UI, title: string): Promise<void> {
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle(3);
+  const rows = frameOf(ui).split('\n').filter((r) => / msgs? │/.test(r));
+  const at = rows.findIndex((r) => r.includes(title));
+  for (let i = 0; i < at; i++) { await ui.press('down'); await settle(1); }
+  await ui.press('return');
+  await settle(3);
+}
+
+test('/new with a shell running leaves at once and silently: the shell keeps running in the session left', async () => {
   const { ui } = await boot();
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -229,22 +239,7 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   await ui.type('sleep 60 &');
   await ui.press('return');
   await started(ui, 'sh-1');
-  // Esc cancels the leave: the same session, the job running.
-  await ask(ui, '/new');
-  await settleUntil(() => leavePanel(ui));
-  expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
-  expect(frameOf(ui)).toContain('s stop');
-  expect(frameOf(ui)).toContain('k keep running');
-  // The question is a sheet inside the chat's frame, not a takeover of the screen: its
-  // own row says what is asked, and what the session said stays on screen above it, so
-  // being asked never reads as an emptied chat.
-  expect(frameOf(ui)).toContain('Background shells are running — stop them, or keep them running?');
-  expect(frameOf(ui)).toContain('A answer.');
-  await ui.press('escape');
-  await settle(3);
-  expect(leavePanel(ui)).toBe(false);
-  expect(frameOf(ui)).toContain('A answer.');
-  // The job survived the cancel: the strip still lists it, running, in this chat.
+  // The strip lists the job, running in this chat, right up to the switch.
   await ui.press('down');
   await settleUntil(() => stripUp(ui));
   const work = stripRows(ui).join('\n');
@@ -252,35 +247,30 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   expect(work).toContain('running — this chat');
   await ui.press('escape');
   await settleUntil(() => !stripUp(ui));
-  // Keep running: a new session; the first stays headless, working in the picker.
+  // Leaving asks nothing: no sheet, no stop / keep keys, no sentence about shells.
   await ask(ui, '/new');
-  await settleUntil(() => leavePanel(ui));
-  await ui.press('k');
   await settleUntil(() => !frameOf(ui).includes('A answer.'));
   expect(frameOf(ui)).not.toContain('A answer.');
+  expect(frameOf(ui)).not.toContain('s stop');
+  expect(frameOf(ui)).not.toContain('k keep running');
+  expect(frameOf(ui)).not.toContain('Background shells are running');
+  // The job runs on in the session left, which stays live and headless: the picker reads
+  // it `working` and the new session's hint counts the work it carries on.
   expect(frameOf(ui)).toContain('1 in backgro');
   const list = await pickerFrame(ui);
   const rowA = list.split('\n').find((r) => r.includes('session A question')) ?? '';
   expect(rowA).toContain('working');
-  // Back in A, leave again and stop: the job is killed and A is put away as usual.
-  ui.backend.press({ name: 's', ctrl: true });
-  await settle(3);
-  const rows = frameOf(ui).split('\n').filter((r) => / msgs? │/.test(r));
-  const at = rows.findIndex((r) => r.includes('session A question'));
-  for (let i = 0; i < at; i++) { await ui.press('down'); await settle(1); }
-  await ui.press('return');
+  // Back in A the job is still running and nothing killed it on the way out.
+  await pickSession(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
-  await ask(ui, '/new');
-  await settleUntil(() => leavePanel(ui));
-  await ui.press('s');
-  await settleUntil(() => !frameOf(ui).includes('A answer.'));
-  await settleUntil(() => !frameOf(ui).includes('in backgro'));
-  expect(frameOf(ui)).not.toContain('in backgro');
-  expect(frameOf(ui)).toContain('sh-1 killed (person) after');
+  await ask(ui, '/status');
+  await settleUntil(() => frameOf(ui).includes('Agents') && frameOf(ui).includes('○ sh-1 ·'));
+  expect(rowWith(ui, '○ sh-1 · sleep 60')).toContain('running');
+  expect(frameOf(ui)).not.toContain('killed (person)');
   ui.app.unmount();
-});
+}, 30_000);
 
-test('switching to another session from the picker asks the same question; Esc stays, k switches and leaves the shell running', async () => {
+test('switching to another session from the picker leaves at once and silently, the shell running in the session left', async () => {
   const { ui } = await boot();
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -292,26 +282,17 @@ test('switching to another session from the picker asks the same question; Esc s
   await ui.type('sleep 60 &');
   await ui.press('return');
   await started(ui, 'sh-1');
-  const pickA = async () => {
-    ui.backend.press({ name: 's', ctrl: true });
-    await settle(3);
-    const rows = frameOf(ui).split('\n').filter((r) => / msgs? │/.test(r));
-    const at = rows.findIndex((r) => r.includes('session A question'));
-    for (let i = 0; i < at; i++) { await ui.press('down'); await settle(1); }
-    await ui.press('return');
-    await settle(3);
-  };
-  await pickA();
-  await settleUntil(() => leavePanel(ui));
-  expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
-  await ui.press('escape');
-  await settle(3);
-  expect(frameOf(ui)).toContain('B answer.');
-  await pickA();
-  await settleUntil(() => leavePanel(ui));
-  await ui.press('k');
+  // The switch is taken at once: nothing stands between the picker and the session.
+  await pickSession(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
   expect(frameOf(ui)).toContain('A answer.');
+  expect(frameOf(ui)).not.toContain('s stop');
+  expect(frameOf(ui)).not.toContain('k keep running');
+  // B stays live with its job: `working` in the picker, and the hint counts the work the
+  // chat left behind.
+  const list = await pickerFrame(ui);
+  const rowB = list.split('\n').find((r) => r.includes('session B question')) ?? '';
+  expect(rowB).toContain('working');
   expect(frameOf(ui)).toContain('in backgro');
   ui.app.unmount();
 }, 20_000);
@@ -376,7 +357,7 @@ test('`!cmd &` while a turn runs starts the job and leaves the turn alone', asyn
   ui.app.unmount();
 }, 20_000);
 
-test('/resume n with a shell running asks the same question, and k switches', async () => {
+test('/resume n with a shell running switches at once and silently', async () => {
   const { ui } = await boot();
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -389,34 +370,51 @@ test('/resume n with a shell running asks the same question, and k switches', as
   await ui.press('return');
   await started(ui, 'sh-1');
   await ask(ui, '/resume 2');
-  await settleUntil(() => leavePanel(ui));
-  expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
-  await ui.press('k');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
   expect(frameOf(ui)).toContain('A answer.');
+  expect(frameOf(ui)).not.toContain('s stop');
+  expect(frameOf(ui)).not.toContain('k keep running');
+  expect(frameOf(ui)).not.toContain('Background shells are running');
   ui.app.unmount();
 }, 20_000);
 
-test('the leave panel survives its jobs ending while it is open: k and s still leave', async () => {
-  const { ui } = await boot();
-  await ask(ui, 'session A question');
-  await settleUntil(() => frameOf(ui).includes('A answer.'));
-  await ui.type('!');
-  await ui.type('sleep 1 &');
-  await ui.press('return');
-  await started(ui, 'sh-1');
-  await ask(ui, '/new');
-  await settleUntil(() => leavePanel(ui));
-  await settleUntil(() => frameOf(ui).includes('sh-1 exited 0 after'), 4000);
-  expect(leavePanel(ui)).toBe(true);
-  await ui.press('s');
-  await settleUntil(() => !frameOf(ui).includes('A answer.'));
-  expect(leavePanel(ui)).toBe(false);
-  expect(frameOf(ui)).not.toContain('A answer.');
-  ui.app.unmount();
-}, 20_000);
+test('leaving while a question waits and a shell runs says nothing about the shells', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }, { tool: 'ask_user', args: { questions: [{ question: 'Rebase or merge?', header: 'Strategy', options: [{ label: 'rebase' }, { label: 'merge' }] }] } }],
+    [{ text: 'Done.' }],
+  );
+  // The typing grace is frozen, so a question that parks under the person's sentence waits
+  // there while the field keeps the keys: the `/new` typed into it is the person's command.
+  const realNow = askClock.now;
+  askClock.now = () => 10_000;
+  try {
+    const ui = await bootApp(model, 236, 34, undefined, { shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...DOCK }, { toastMs: 10_000 });
+    await ui.press('F');
+    await ui.type('!');
+    await ui.type('sleep 60 &');
+    await ui.press('return');
+    await started(ui, 'sh-1');
+    await ask(ui, 'session A question');
+    await settleUntil(() => model.held);
+    await ui.type('/new');
+    model.release();
+    await settleUntil(() => frameOf(ui).includes('? a question is waiting'));
+    expect(frameOf(ui)).toContain('? a question is waiting');
+    await ui.press('return');
+    await settleUntil(() => !frameOf(ui).includes('? a question is waiting'));
+    // The leave is taken with no word about the shells, and the job runs on in the session
+    // left: the hint counts the work the chat left behind.
+    expect(frameOf(ui)).not.toContain('answer the question that waits first');
+    expect(frameOf(ui)).not.toContain('s stop');
+    expect(frameOf(ui)).not.toContain('k keep running');
+    expect(frameOf(ui)).toContain('in backgro');
+    ui.app.unmount();
+  } finally { askClock.now = realNow; }
+}, 30_000);
 
-test('a switch refused after the question (the session is open in another process) brings the picker back with its notice', async () => {
+test('a switch the brain refuses (the session is open in another process) brings the picker back with its notice', async () => {
   const { ui, sessions } = await boot();
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -430,23 +428,21 @@ test('a switch refused after the question (the session is open in another proces
   await started(ui, 'sh-1');
   ui.backend.press({ name: 's', ctrl: true });
   await settle(3);
+  // Another process takes session A before the row is picked.
+  const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const aFile = walk(sessions).find((f) => { if (!isSessionFile(f)) return false; const t = fs.readFileSync(f, 'utf8'); return t.includes('session A question') && !t.includes('session B question'); })!;
+  fs.writeFileSync(lockPath(path.dirname(aFile), path.basename(aFile, '.json')), JSON.stringify({ pid: process.ppid, host: os.hostname(), token: 'another-process', at: new Date().toISOString() }));
   const rows = frameOf(ui).split('\n').filter((r) => / msgs? │/.test(r));
   const at = rows.findIndex((r) => r.includes('session A question'));
   for (let i = 0; i < at; i++) { await ui.press('down'); await settle(1); }
   await ui.press('return');
-  await settleUntil(() => leavePanel(ui));
-  // Meanwhile another process takes session A.
-  const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-  const aFile = walk(sessions).find((f) => { if (!isSessionFile(f)) return false; const t = fs.readFileSync(f, 'utf8'); return t.includes('session A question') && !t.includes('session B question'); })!;
-  fs.writeFileSync(lockPath(path.dirname(aFile), path.basename(aFile, '.json')), JSON.stringify({ pid: process.ppid, host: os.hostname(), token: 'another-process', at: new Date().toISOString() }));
-  await ui.press('k');
   await settleUntil(() => frameOf(ui).includes('is open in another flow-assist process'));
   expect(frameOf(ui)).toContain('is open in another flow-assist process');
   expect(frameOf(ui)).toContain('Sessions');
   ui.app.unmount();
 }, 20_000);
 
-test('/resume n refused after the question leaves the chat as it was: no picker opens', async () => {
+test('/resume n the brain refuses leaves the chat as it was: no picker opens', async () => {
   const { ui, sessions } = await boot();
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -458,12 +454,11 @@ test('/resume n refused after the question leaves the chat as it was: no picker 
   await ui.type('sleep 60 &');
   await ui.press('return');
   await started(ui, 'sh-1');
-  await ask(ui, '/resume 2');
-  await settleUntil(() => leavePanel(ui));
+  // Another process takes session A before `/resume` names it.
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const aFile = walk(sessions).find((f) => { if (!isSessionFile(f)) return false; const t = fs.readFileSync(f, 'utf8'); return t.includes('session A question') && !t.includes('session B question'); })!;
   fs.writeFileSync(lockPath(path.dirname(aFile), path.basename(aFile, '.json')), JSON.stringify({ pid: process.ppid, host: os.hostname(), token: 'another-process', at: new Date().toISOString() }));
-  await ui.press('k');
+  await ask(ui, '/resume 2');
   await settleUntil(() => frameOf(ui).includes('is open in another flow-assist process'));
   expect(frameOf(ui)).toContain('is open in another flow-assist process');
   expect(frameOf(ui)).toContain('B answer.');
@@ -514,7 +509,7 @@ test('/status keeps the shells that ended: one the person killed and one already
   ui.app.unmount();
 }, 30_000);
 
-test('leaving a session whose only running shell belongs to a subagent asks, and listing it names the shell', async () => {
+test('leaving a session whose only running shell belongs to a subagent leaves at once, the shell running there', async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
   const model = new ScriptedModel();
   const child = model.when((req) => /SUBSH/.test(String(req.messages.findLast((m: { role: string }) => m.role === 'user')?.content ?? '')));
@@ -532,10 +527,16 @@ test('leaving a session whose only running shell belongs to a subagent asks, and
   // ends — and that is when the child can finish its turn, so its answer is the drawn
   // proof the job is there to be left behind (its start toast belongs to the child's view).
   await settleUntil(() => frameOf(ui).includes('subsh-go finished'));
+  // Leaving takes the switch at once: the child's shell runs on in the session left,
+  // which stays live and headless, its row in the picker read `working`.
   await ask(ui, '/new');
-  await settleUntil(() => leavePanel(ui));
-  expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
-  await ui.press('escape');
+  await settleUntil(() => !frameOf(ui).includes('A answer.'));
+  expect(frameOf(ui)).not.toContain('s stop');
+  expect(frameOf(ui)).not.toContain('k keep running');
+  expect(frameOf(ui)).toContain('in backgro');
+  const list = await pickerFrame(ui);
+  const rowA = list.split('\n').find((r) => r.includes('session A question')) ?? '';
+  expect(rowA).toContain('working');
   ui.app.unmount();
 }, 30_000);
 
@@ -548,8 +549,6 @@ test("the picker's delete refusal of a session kept open for a running shell say
   await ui.press('return');
   await started(ui, 'sh-1');
   await ask(ui, '/new');
-  await settleUntil(() => leavePanel(ui));
-  await ui.press('k');
   await settleUntil(() => !frameOf(ui).includes('A answer.'));
   ui.backend.press({ name: 's', ctrl: true });
   await settle(3);
@@ -593,37 +592,3 @@ test('the end of a shell the model started while its turn runs is read at its ne
   expect(frameOf(ui)).not.toContain('should not be asked');
   ui.app.unmount();
 }, 30_000);
-
-test('a cold jobs cache does not let a session with running shells leave unasked', async () => {
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => { open = resolve; });
-  let reads = 0;
-  const gated = (local: import('../server/protocol').BrainClient): import('../server/protocol').BrainClient => new Proxy(local, {
-    get(target, prop) {
-      if (prop === 'jobs') return async (id: string) => { reads += 1; await gate; return target.jobs(id); };
-      const value = Reflect.get(target, prop);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-  const { ui } = await boot({}, { brainClient: gated });
-  await ask(ui, 'session A question');
-  await settleUntil(() => frameOf(ui).includes('A answer.'));
-  await ui.type('!');
-  await ui.type('sleep 60 &');
-  await ui.press('return');
-  await started(ui, 'sh-1');
-  // Every jobs read is still behind the gate: the cache the leave used to decide from is
-  // cold. `/new` must wait for the answer, not read "no shells" and leave.
-  await ask(ui, '/new');
-  await settle(20);
-  expect(reads).toBeGreaterThan(0);
-  expect(leavePanel(ui)).toBe(false);
-  expect(frameOf(ui)).toContain('A answer.');
-  open();
-  await settleUntil(() => leavePanel(ui));
-  expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
-  // Keeping them leaves; the session's shells stay.
-  await ui.press('k');
-  await settleUntil(() => !frameOf(ui).includes('A answer.'));
-  ui.app.unmount();
-});

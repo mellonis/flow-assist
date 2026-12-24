@@ -204,13 +204,11 @@
   a watched child is on screen, its own keys acting on it first, and Esc or ↑ on its first
   row closes the strip and the view under it (Esc on the strip's own stop question closes
   the strip and keeps the view).
-  `askLeave` (`/new`, a picker switch, `/resume n`) lists the shells (`shownJobs()`, subagents' too;
-  a probe still within its settle is none, and the session stays loaded for its running turn) in a
-  sheet inside the chat's frame, its question row reading `Background shells are running —
-  stop them, or keep them running?` above the running shells' rows: `s` stops them
-  and leaves, `k` leaves the session headless with its jobs, Esc stays, and a pending y/n or
-  question blocks the leave; a refused switch from the picker brings the picker back with its
-  notice. The hint row's `N in background` counts the work strip's rows — this chat's
+  Leaving a session (`/new`, a picker switch, `/resume n`, `/fork`) never asks and never
+  kills: the switch is taken at once, and the shells run on in the session left. A left
+  session with running jobs — its own or a subagent's — stays live and headless, shown
+  `working` in the picker, and is parked once its work is done; a refused switch from the
+  picker brings the picker back with its notice. The hint row's `N in background` counts the work strip's rows — this chat's
   subagents and its shells, running and folded alike — and reads the
   registry's count over every conversation (background tasks, `leftRunning()`,
   `shellCount()`) only when this chat has no work of its own.

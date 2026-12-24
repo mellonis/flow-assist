@@ -594,8 +594,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const imageBriefs = (): readonly ImageBrief[] => convRef.current?.imageBriefs ?? [];
           const imageIds = (): ReadonlySet<number> => new Set(imageNumbers());
           // The work picker's ONE shell list, read from the brain (`client.jobs`): the
-          // panel, the leave question and both stop routes read this cache, so they agree
-          // on the intended set the tree draws — the kept jobs that run and the ends
+          // panel and both stop routes read this cache, so they agree on the intended set
+          // the tree draws — the kept jobs that run and the ends
           // nobody has opened (a probe never joins it; a read end leaves it). It is asked
           // again whenever the tree moves (the effect below; the tree is where a job's
           // start and end land) and after every job verb.
@@ -2510,55 +2510,44 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               host.notify();
               return true;
             }
-            return askLeave(convId(), () => {
-              const seq = ++switchSeq.current;
-              void client.openSession(id).then((fate) => {
-                if (switchSeq.current !== seq) return;
-                if ('refused' in fate) {
-                  const held = /is open in another flow-assist process/.test(fate.refused);
-                  if (held) {
-                    // A session another process holds is said as a note, naming the lock
-                    // a person can go and clear — and a `/resume` line is done.
-                    void target().note(`Session "${title || id}" is open in another flow-assist process. (lock: ${lockPath(dir, id)})`);
-                    if (/^\s*\//.test(inputRef.current)) setField('');
-                  } else setError(redactSecrets(fate.refused));
-                  if (fromPicker) {
-                    void refreshPickerRows().then((rows) => {
-                      // The row's own title names the session — a brain refusal names its
-                      // id. A held one is the picker's own sentence, as a refused switch
-                      // after the leave question says it.
-                      const notice = held ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : redactSecrets(fate.refused);
-                      setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, notice));
-                    }, pickerReadFailed);
-                  }
-                  host.notify();
-                  return;
+            const seq = ++switchSeq.current;
+            void client.openSession(id).then((fate) => {
+              if (switchSeq.current !== seq) return;
+              if ('refused' in fate) {
+                const held = /is open in another flow-assist process/.test(fate.refused);
+                if (held) {
+                  // A session another process holds is said as a note, naming the lock
+                  // a person can go and clear — and a `/resume` line is done.
+                  void target().note(`Session "${title || id}" is open in another flow-assist process. (lock: ${lockPath(dir, id)})`);
+                  if (/^\s*\//.test(inputRef.current)) setField('');
+                } else setError(redactSecrets(fate.refused));
+                if (fromPicker) {
+                  void refreshPickerRows().then((rows) => {
+                    // The row's own title names the session — a brain refusal names its
+                    // id. A held one is the picker's own sentence.
+                    const notice = held ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : redactSecrets(fate.refused);
+                    setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, notice));
+                  }, pickerReadFailed);
                 }
-                const left = convRef.current;
-                if (left) leave(left.id);
-                adopt(id);
-                // The session comes back as it was left — its folds, notes mode, place in
-                // the list, caret and the diff panel's place — by its own id, whether the
-                // brain still held it live or read it from its file. The draft is the
-                // brain's: a live session saved it when it was left, and a parked one
-                // carries it in `openSession`'s answer (a failed turn's queue comes back
-                // ahead of it while it is away).
-                applySessionView({ draft: fate.draft ?? '' }, id);
-                // The `/resume <n>` that led here is ↑'s, in the session it resumed.
-                if (remember) void client.pushPrompt(id, remember);
-                (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
                 host.notify();
-              }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
-              return true;
-            }, () => {
-              // The question took the picker's place; the switch was refused after it (the
-              // session is open in another process): the picker comes back with the notice.
-              if (!fromPicker) return;
-              void refreshPickerRows().then((rows) => {
-                const now = rows.find((r) => r.id === id);
-                setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, now?.lock === 'held' ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : ''));
-              }, pickerReadFailed);
-            });
+                return;
+              }
+              const left = convRef.current;
+              if (left) leave(left.id);
+              adopt(id);
+              // The session comes back as it was left — its folds, notes mode, place in
+              // the list, caret and the diff panel's place — by its own id, whether the
+              // brain still held it live or read it from its file. The draft is the
+              // brain's: a live session saved it when it was left, and a parked one
+              // carries it in `openSession`'s answer (a failed turn's queue comes back
+              // ahead of it while it is away).
+              applySessionView({ draft: fate.draft ?? '' }, id);
+              // The `/resume <n>` that led here is ↑'s, in the session it resumed.
+              if (remember) void client.pushPrompt(id, remember);
+              (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
+              host.notify();
+            }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+            return true;
           };
           // The picker: the list is read here, after a rename or a delete, and when the
           // brain's list changes (above) — never per keystroke; the filter runs over what was
@@ -2663,66 +2652,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const draftCaret = (): ViewMemory['caret'] => {
             const text = fieldDraft();
             return text ? { text, at: cursorRef.current } : null;
-          };
-          // Leaving a session (`/new`, a switch) that has background shells running asks once,
-          // listing them: stop them (TERM, then KILL) and leave as usual, or keep them running
-          // — the session then stays loaded and headless with its jobs, shown as working in the
-          // picker — and Esc stays where it is. Without any it just goes. `go` is the leave;
-          // the answer runs it. true while the question is up too: the switch is taken over by
-          // it (a picker closes), not refused.
-          const askLeave = (prev: string, go: () => boolean, refused?: () => void): boolean => {
-            // The list is the brain's (`jobs`), not a local conversation's: the same
-            // set the work picker draws. The answer is awaited before the leave is decided
-            // — a cold cache, as on a fresh attach, must not let a session with running
-            // shells go unasked ("askLeave lists the shells before a session is left").
-            // The read is the leaving conversation's own target: if the screen is gone
-            // before it lands, the question is nobody's and the drop rule takes it out.
-            const at = prev;
-            void target().jobs().then((rows) => {
-              if (rows === null) return;
-              // The rows the question and both keys speak about: the list read for THIS ask.
-              const running = rows.filter((r) => r.running);
-              if (!running.length) {
-                if (!go()) refused?.();
-                host.notify();
-                return;
-              }
-              if (snap.pendingConfirm || snap.pendingQuestion) {
-                setError('background shells are running — answer the question that waits first, then leave');
-                host.notify();
-                return;
-              }
-              const done = (stop: boolean) => {
-                if (stop) for (const j of running) void client.killJob(at, j.id);
-                dropPanel();
-                fetchJobs(at);
-                if (!go()) refused?.();
-                host.notify();
-              };
-              openPanel({
-                title: 'Background shells are running — stop them, or keep them running?',
-                // The sheet carries no title of its own: the sentence the person decides
-                // on is its question row.
-                question: 'Background shells are running — stop them, or keep them running?',
-                // A sheet inside the chat's frame: the session the person is about to leave
-                // stays on screen above the question, so being asked never reads as an
-                // emptied chat.
-                look: 'bottom',
-                follow: true,
-                rows: () => running.map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
-                keys: [
-                  { key: 's', label: 'stop', run: () => { done(true); return undefined; } },
-                  { key: 'k', label: 'keep running', run: () => { done(false); return undefined; } },
-                ],
-              });
-              host.notify();
-            }, (e) => {
-              // The brain did not answer: the shells are unknown, so the session is not
-              // left under them. The refusal is the chat's own error line.
-              setError(redactSecrets(`the shells are unknown — the session stays: ${(e as Error).message}`));
-              host.notify();
-            });
-            return true;
           };
           // The chat leaves `prev` for another: its clock, listings and panels go, and its
           // folds, notes mode, place, caret and diff panel's place are remembered for when
@@ -2841,14 +2770,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `/new`: a fresh session, the one being left written and kept as it is — not
           // closed (what `/clear` does), on the picker's list for `/resume`. A turn or a
           // `!command` still running goes on in the session left.
-          const startNew = (): boolean => askLeave(convId(), () => {
+          const startNew = (): boolean => {
             const prev = convRef.current;
             if (!prev) return false;
             persist(prev.id);
             renew(prev, 'new');
             (host.services as Record<string, any>).showMessage?.('New session — /sessions lists the others');
             return true;
-          });
+          };
           // A fork's switch, one flow for `/fork` and the aside's fork key: the chat
           // leaves the session for the branch the brain made and adopts it, then the view
           // resets.
@@ -2863,18 +2792,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // exchange `id` names and the switch above adopts the id it answers with. A
           // fork that refuses says why, in the brain's own words.
           const forkAside = (id: string): void => {
-            askLeave(convId(), () => {
-              const at = convId();
-              persist(at);
-              // The aside's id is what the brain forks at; a gone or unfinished aside is
-              // refused in the brain's own words, drawn as the chat's error line.
-              void target().fork('btw', id).then((fate) => {
-                if (fate === null) return;
-                if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
-                forkTo(at, fate.id);
-              }, (e) => { setError(redactSecrets((e as Error).message)); });
-              return true;
-            });
+            const at = convId();
+            persist(at);
+            // The aside's id is what the brain forks at; a gone or unfinished aside is
+            // refused in the brain's own words, drawn as the chat's error line.
+            void target().fork('btw', id).then((fate) => {
+              if (fate === null) return;
+              if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+              forkTo(at, fate.id);
+            }, (e) => { setError(redactSecrets((e as Error).message)); });
           };
 
           // A plugin's panel takes the conversation's place, as the picker does: the chat
@@ -3721,8 +3647,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 return;
               }
               case 'new':
-                // The question about background shells stands in the field's place.
-                if (jobRows(convId()).some((r) => r.running)) setField('');
                 startNew();
                 return;
               case 'fork': {
@@ -3732,21 +3656,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // — a running turn keeps going there (`leave`'s retire), the branch
                 // starts from what is complete, its history's open turn closed the way
                 // a stop closes it. Mid-turn is allowed.
-                if (jobRows(convId()).some((r) => r.running)) setField(''); // the shells' question stands in the field's place
-                askLeave(convId(), () => {
-                  const at = convId();
-                  persist(at);
-                  // The branch is the brain's copy, built from the conversation as it
-                  // stands; its answer names the id the chat adopts while it still shows
-                  // the session the fork was asked for — the drop rule keeps it from a
-                  // screen that has moved on.
-                  void target().fork('fork').then((fate) => {
-                    if (fate === null) return;
-                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
-                    forkTo(at, fate.id);
-                  }, (e) => { setError(redactSecrets((e as Error).message)); });
-                  return true;
-                });
+                const at = convId();
+                persist(at);
+                // The branch is the brain's copy, built from the conversation as it
+                // stands; its answer names the id the chat adopts while it still shows
+                // the session the fork was asked for — the drop rule keeps it from a
+                // screen that has moved on.
+                void target().fork('fork').then((fate) => {
+                  if (fate === null) return;
+                  if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  forkTo(at, fate.id);
+                }, (e) => { setError(redactSecrets((e as Error).message)); });
                 return;
               }
               case 'context':
@@ -5605,7 +5525,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 title: top.title, rows: rows.map((r) => ({ ...r })), cursor: panelCursor(panel, rows),
                 notice: rowsError ? `⚠ ${rowsError}` : panel.notice, empty: top.empty ?? '',
                 keys: panelKeys(panel).map((k) => ({ cap: keyGlyph(k.key), label: k.label })), nested: panel.stack.length > 1,
-                look: top.look ?? 'window', question: top.question, tabs,
+                look: top.look ?? 'window', tabs,
                 // ↑ closes on the first row when the panel says so — the same rule
                 // `panelKey` reads, so the hint can never offer a close the key refuses.
                 upAtTopCloses: top.upAtTopCloses,

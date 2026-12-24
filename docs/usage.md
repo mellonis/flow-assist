@@ -531,9 +531,7 @@ rule under them, the rows of work and a hint row, on the field's own ground — 
 not drawn while the strip holds the keys, and the conversation above it stays on screen.
 Its height follows what it holds, at most twelve rows. A chat box too short for that gives
 the strip what the box has: the list shrinks first, and the tab row and the rule under it
-go together before the list could fall below two rows. When the panel asks a question — the
-leave question with background shells running, `Background shells are running — stop them,
-or keep them running?` — it is the sheet's first row, above the tabs.
+go together before the list could fall below two rows.
 
 **Subagents** and **Shells** are its two tabs, each with what it holds now —
 `Subagents (2)`, `Shells (1)`, and beside the shown count the folded ones (`Subagents (2
@@ -1507,15 +1505,13 @@ shown and the ended ones folded behind `a` (`Shells (1 +1)`), and `/status` list
 them too, the unread ended ones still as live nodes until their output is opened. The hint
 row's background count includes the shells, running and ended alike.
 
-**Leaving.** `/new`, a switch from the picker and `/resume` with shells running in the
-session ask first, in a sheet inside the chat's frame under the session being left: its
-question row reads `Background shells are running — stop them, or keep them running?` above
-the running shells' rows, and `s` stops them, `k` keeps them running in the session you
-leave (it stays open here, `working` in the picker), Esc stays. The question lists the shells of subagents too. A
-command the assistant started with `background: true` is a shell only after its 2-second settle:
-leaving before that asks nothing, and the session stays open because its turn is still running.
-`/clear` stops them without asking, and so does
-closing the subagent that started them. Quitting kills every shell at once (SIGKILL). A shell
+**Leaving.** `/new`, a switch from the picker, `/resume` and `/fork` leave the session at
+once and in silence, whatever shells it has running. Its shells keep running in the session
+you leave: a session with a shell still running stays live and headless, `working` in the
+picker, and is put away once that work is done. Nothing is killed on leaving; a shell ends
+by its own exit, by the work picker's stop key, by `/status`'s `x`, by `/clear`, or with
+the subagent that started it. A command the assistant started with `background: true` is a
+shell once its 2-second settle has passed. Quitting kills every shell at once (SIGKILL). A shell
 never survives a restart; if flow-assist itself is killed, its shells keep running, and the next
 start lists the ones still alive with their pids in a note, without stopping them.
 

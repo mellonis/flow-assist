@@ -17,8 +17,8 @@
 // conversation they read. Where each one is (src/plugins/assistant.ts): a picker row's
 // `rename`/`remove`/`moveToProject` (a.id), a pushed `openScreen` request answered for
 // its own conversation (`screenOpened(ev.id)`), the job list read for a row of the work
-// picker and the kills it confirms (`jobs`/`killJob` under `asked.key`, and the shells
-// `askLeave` stops — `killJob(at)`), and one keyed completion a run owns: the `!!`
+// picker and the kills it confirms (`jobs`/`killJob` under `asked.key` — the strip's
+// and `/status`'s stop keys), and one keyed completion a run owns: the `!!`
 // terminal's (`runShellCommand`), its pair above paced by the terminal so no one verb
 // carries the run.
 import type {

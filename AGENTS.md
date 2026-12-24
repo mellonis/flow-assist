@@ -498,8 +498,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   pipe; `shell.maxBackground` (4) bounds the running jobs; `shell_output`,
   `shell_kill`, `shell_list` read from `job.told`; a job's end goes to its
   owner as an inbox item, and the wake rules decide whether it starts a
-  follow-up. `!cmd &` is the person's own job. `askLeave` lists the shells
-  before a session is left. Journal events `job-start`/`job-out`/`job-end`.
+  follow-up. `!cmd &` is the person's own job. Leaving a session never asks and
+  never kills: its shells keep running in it. Journal events `job-start`/`job-out`/`job-end`.
 - **`cd` moves the shell's directory for the model**, held to `shell.roots`
   by real path; bare `/cd` goes back to the default, `/cd -` goes back.
   Whenever the shell's directory is SET, the chat reads `AGENTS.md` (exactly
