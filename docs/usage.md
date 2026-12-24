@@ -52,9 +52,11 @@ action: the picker's keys are unchanged. Tab shows
 the current project's sessions only, and Tab again brings every session back. The
 session you are in carries its own ground wherever its row sits. Type to filter by the title
 or by any word of the conversation; ⏎ opens one (the session you are in is saved first;
-a `here` one is taken back as you left it: its draft with the caret, unfolded blocks,
-notes mode and place in the list; one already put away opens as any saved session does,
-folded and at the end), Ctrl+N starts a new one,
+it comes back as you left it: its draft with the caret, its folds and notes mode, its place
+in the list and the `/diff` panel's view, by the session's own id whether the chat still
+holds it here or reads it from its file; a session this chat has never seen, and one
+started fresh by `/clear` or `/new`, opens folded, on the config's notes mode, at its end,
+and one left at its end opens at its end and follows what arrives), Ctrl+N starts a new one,
 Ctrl+R renames, Ctrl+P moves it into the current project (its file and journal with it),
 Ctrl+X deletes after a y/n.
 A session open in another process can be neither opened, renamed, moved nor deleted
@@ -79,7 +81,10 @@ open.
 the session's background tasks, and marks the old session closed — `/resume` still opens
 it. `/resume` lists the current
 project's saved sessions (the top level's when there is no project) and `/resume <n>`
-opens one; the others are in `/sessions`, which opens on every session.
+opens one; the others are in `/sessions`, which opens on every session. A session
+opened either way comes back as it was left — folds, notes mode, place in the list, caret
+and diff view, by its own id, held live here or read from its file — and one left at its
+end opens at its end and follows what arrives (see The session picker).
 
 `/fork` branches the conversation from here: what is said and sent so far is copied
 into a session of its own — `… (fork)` in its title, `Forked from "…"` as its newest
@@ -420,29 +425,34 @@ session like a first message would; the line you typed is its first message.
 The hint row is the last row of the field's strip, at the frame's bottom edge — one empty
 row stands between it and the line you type in — and it carries the count of background
 work and the way in to it. `↓ N in background` says that `↓`
-opens the work strip and counts the rows it opens: this chat's live subagents and tasks, and
-its background shells, running and the last ended ones. With nothing of this chat's, the
-badge is the registry's count — background tasks and the turns of sessions you left,
-background shells of the whole process — and carries no `↓`, since there is nothing here to
-open. A `· K waiting` follows it while K rows of the strip wait on you — a y/n or a question
-parked in a subagent of this chat, or in one below it (`? waiting for you`) — and the whole
-badge, the count included, turns the warn colour then.
+opens the work strip and counts the rows the strip holds: this chat's subagents and tasks,
+and its background shells, the folded resting and ended ones included. With nothing of
+this chat's, the badge is the registry's count — background tasks and the turns of sessions
+you left, background shells of the whole process — and carries no `↓`, since there is
+nothing here to open. A `· K waiting` follows it while K rows of the strip wait on you — a
+y/n or a question parked in a subagent of this chat, or in one below it (`? waiting for
+you`) — and the whole badge, the count included, turns the warn colour then.
 
 `↓` on an empty line opens the strip — `J` and `/work` too (see The work picker below). The
 field and its hint row keep their rows whatever the chat's height: the plan above them gives
 way first, down to one line, then not drawn at all, and a question or a y/n takes the field's
 place, its hint row staying at the frame's edge under it, past the empty row, with `↓`
-opening nothing while one waits. `↑` on the
-strip's first row closes it, as Esc does, while a deeper `↑` only moves the cursor; the
-strip's hint says which — `↑ close · ↓ pick` on the first row of a list of more than one,
-`↑↓ pick` below it, and neither on a list of one row, which has no move to pick from and no
-close to offer. `⏎` on a subagent's row watches it (see Watching a subagent or task), and on
-a shell's opens its kept output in the pager; `ctrl+d` stops a subagent with everything it
-started — the work pauses and sleeps with what it had said — or kills a shell, after the
-question that names its row. Esc closes the strip from
-any row, and a watch opened from the strip comes back to the field, not to the strip: the
-strip is one-shot, and `↓` opens it again. With a stop question up, a closing `↑` drops the
-question with the strip, exactly as Esc does.
+opening nothing while one waits. The strip is a sheet inside the chat's own frame, in the
+field strip's place — the field is not drawn while the strip holds the keys — so the
+conversation above it stays on screen (see The work picker below for its rows and height).
+`↑` on the strip's first row closes it, as Esc does, whatever the list holds — one row
+included; a deeper `↑` only moves the cursor. The strip's hint says which: `↑ close · ↓
+pick` on the first row, `↑↓ pick` below it, and `↑ close` alone on a list of one row (no
+move to pick from). `⏎` on a subagent's row watches it and leaves the strip up (see Watching
+a subagent or task), and on a shell's opens its kept output in the pager; `ctrl+d` stops a
+subagent with everything it started — the work pauses and sleeps with what it had said — or
+kills a shell, after the question that names its row. The strip stays while a child or a
+job is watched: its own keys act on the strip (↑/↓ move its cursor, `⏎` opens the row under
+it, ←/→ switch its tabs, `ctrl+d` asks to stop the row) and the keys it does not name — the
+details key, End, `x`, a child's `y`/`n`, the stop question's `y`/`n` — reach the watch.
+`Esc`, and `↑` on the strip's first row, end the watch and close the strip; with no watch
+they only close it. With a stop question up, a closing `↑` drops the question with the
+strip, exactly as Esc does.
 
 **`/status`** opens the whole tree where the conversation is: the live nodes in tree order
 with `<state> · <time spent>`, and the model added when a node runs one that is not the
@@ -466,22 +476,31 @@ node while others start and end. `/subagent` still prints the numbered list that
 conversation takes the list's place, folded the way the chat folds its own. The frame title
 names the path (`ƒ Flow Assist (big-model) · fix-tests › read-logs`); the line, the plan and
 the queue are not drawn. The hint row says what the node is doing (`⚙ <latest step>`,
-`⏸ waiting for a y/n`, `○ queued`), and on the right `x stop · Esc back`.
+`⏸ waiting for a y/n`, `○ queued`), and on the right `x stop · Esc back`. While the node
+lives the watch redraws on its own every 600 ms, so its spent seconds and its state line
+move without a key; a working node's state line shimmers as the chat's status line does
+and ends with `…` (one already there is kept), while an ended node's `ended: …`, a request
+standing in its place and the stop question stay plain.
 
 PgUp/PgDn and the wheel scroll the rows, which follow their end while they rest there; End
-jumps to it, and the details key opens or folds everything in them. Esc steps back to your
-conversation, where you left it — in the field, whatever opened the watch — and does not
-stop the node; a request waiting anywhere in the tree is shown at once, its block taking the
-field's place. `x` asks `stop <name> and 2 below it? y yes · n
+jumps to it, and the details key opens or folds everything in them. A click on a row that
+carries a fold folds the watched rows in the watch's own folds, as it does in your
+conversation: a block opens where it is, its first row at the top of the watch's list, and
+a drag still copies and never folds; a fold line is underlined under the pointer. Esc steps
+back to your conversation, where you left it — in the field, whatever opened the watch —
+and does not stop the node; a request waiting anywhere in the tree is shown at once, its
+block taking the field's place. `x` asks `stop <name> and 2 below it? y yes · n
 no` in the hint row and `y` stops the node and what it started — the work pauses and sleeps
 with what it had said; `n` or Esc drops the
 question. The sessions key opens the picker. Ctrl+C never stops your conversation's turn from here: it
 arms the exit, and a second one exits. Every other key, ⇧⇥ included, is swallowed: nothing is
 typed, sent or queued, which holds for a resting subagent too; write to it with `/subagent
-tell`. A node that ends stays on screen as it was, the hint row reading `ended:
-done` (or `failed`, `stopped`, `closed`, `limit`, `empty`) as its end record says, until Esc.
-A node you stop does not end: it sleeps with what it had said, and its partial comes to your
-conversation as a `◆ <label> stopped:` message as always.
+tell`. The one exception is the work strip, which stays up while a child or a job is
+watched: its own keys act on the strip first and the rest reach the watch, as above (see
+The hint row and the work strip). A node that ends stays on screen as it was, the hint row
+reading `ended: done` (or `failed`, `stopped`, `closed`, `limit`, `empty`) as its end
+record says, until Esc. A node you stop does not end: it sleeps with what it had said, and
+its partial comes to your conversation as a `◆ <label> stopped:` message as always.
 
 **A y/n of the watched node, or of one it started, is answered there.** It is drawn at the
 bottom as the same block (`⚠ fix-tests › read-logs · Confirm write: run_command`, `y yes · n
@@ -507,13 +526,18 @@ chat; `config set keys.work <key>` moves the capital. Inside the chat, `↓` on 
 is the third door — no history entry shown and bang level 0 — and it opens the panel when
 the session has work; with none the key does nothing.
 
-The panel is a strip pinned to the chat's bottom: a fixed twelve rows — its frame, the tab
-row, eight rows of work and one for the keys — so the conversation above it stays on
-screen while it is up. A terminal too short for that gives the strip what the chat box has:
-the list shrinks first, and the tab row goes before the list could fall below two rows.
+The strip is a sheet inside the chat's own frame, in the field strip's place: the tabs, a dim
+rule under them, the rows of work and a hint row, on the field's own ground — the field is
+not drawn while the strip holds the keys, and the conversation above it stays on screen.
+Its height follows what it holds, at most twelve rows. A chat box too short for that gives
+the strip what the box has: the list shrinks first, and the tab row and the rule under it
+go together before the list could fall below two rows. When the panel asks a question — the
+leave question with background shells running, `Background shells are running — stop them,
+or keep them running?` — it is the sheet's first row, above the tabs.
 
 **Subagents** and **Shells** are its two tabs, each with what it holds now —
-`Subagents (2)`, `Shells (1)` — and the open one is inverse. `←` and `→` switch (either
+`Subagents (2)`, `Shells (1)`, and beside the shown count the folded ones (`Subagents (2
++1)`) — and the open one is inverse. `←` and `→` switch (either
 steps to the other tab), and the cursor lands on the new tab's first row. The panel opens
 on Subagents, or on Shells when the session has no subagent and does have shells; a tab
 with nothing in it says `none`, `←`/`→` still switch out of it, and the keys it names are
@@ -526,15 +550,24 @@ shell's row is its id and command
 (`sh-3 · bun run dev`) with its state and who owns it (`running — fix-tests`, or the
 chat's own as `this chat`); a shell you killed sinks below the running ones and reads
 `killed (person) — this chat`. The rows are read again at every draw, so a state is what
-is true now.
+is true now. The strip shows work, not the quiet rows: a subagent that is `sleeping` or
+`answered` and a shell that has ended are folded away and counted beside their tab, and
+never a row that waits on you (`? waiting for you`, a y/n). `a` shows every row and folds
+the quiet ones back — the hint reads `a all` while anything is hidden and `a work` while
+every row is up — and the key is offered only while there is a row to fold and not while
+the strip's stop question stands; the strip opens on work again each time.
 
-↑ and ↓ move among the rows, and ↑ on the first row closes the strip — the door `↓` opened,
-shut by the key that led in (the hint reads `↑ close · ↓ pick` there; a list of one row has
-neither a close nor a move to name). ⏎ opens what is under the cursor: a subagent's
-conversation as the watch draws it, or a shell's kept output in the pager, growing while the
-job prints. The watch's Esc comes back to the chat, never to the picker (the picker is
-one-shot, `J` opens it again), and lands in the field. ⏎ on a subagent that waits on you
-just closes the picker: its request block takes the keyboard at once.
+↑ and ↓ move among the rows, and ↑ on the first row closes the strip, whatever the list
+holds — the door `↓` opened, shut by the key that led in; one row closes too. The hint
+reads `↑ close · ↓ pick` on the first row of a list with rows to move between, `↑↓ pick`
+below it, and `↑ close` alone on a list of one row. ⏎ opens what is under the cursor: a
+subagent's conversation as the watch draws it, or a shell's kept output in the pager,
+growing while the job prints. The strip stays up under the watch or the pager — its own
+keys act on it first (↑/↓ its cursor, `⏎` its row, ←/→ its tabs, `ctrl+d` its stop) and the
+keys it does not name reach the watch — and Esc, or ↑ on its first row, closes it and
+whatever stands under it; with nothing under it they only close the strip. ⏎ on the row
+already watched (or the shell already open in the pager) does nothing. ⏎ on a subagent
+that waits on you just closes the strip: its request block takes the keyboard at once.
 
 `ctrl+d` stops a subagent or kills a shell, after the question that names its row —
 `stop review and 2 below it? y yes · n no`, `kill sh-3? y yes · n no` — the same words and
@@ -542,11 +575,12 @@ the same stop `/status` asks with `x`: a subagent and everything it started paus
 with what they had said. `y` answers the row the question names, wherever the cursor has moved to since,
 and nothing else; `n` leaves it as it was. While the question stands the keys are `y`, `n`
 and `^d cancel` — the tabs' arrows are not offered then — and `↑`/`↓` still move, `↑` on the
-first row of a list of more than one closing the strip and dropping the question, as Esc
-does. The question stays on screen even when its work ends while it is up, and a `y` then stops
-nothing and says so. The counts beside the tabs are live work: `Subagents (0)` can sit
-beside a question still standing for a row that has ended. `ctrl+d` again drops the
-pending question and stops nothing, and Esc closes the picker, question and all.
+first row closing the strip and dropping the question, as Esc does. The question stays on
+screen even when its work ends while it is up, and a `y` then stops nothing and says so.
+The counts beside the tabs are live work: `Subagents (0)` can sit beside a question still
+standing for a row that has ended. `ctrl+d` again drops the pending question and stops
+nothing. Esc closes the strip with its question — the watch beneath it stays — and `↑` on
+the first row closes the strip and everything under it.
 
 ## Agent files
 
@@ -882,8 +916,8 @@ fails, saying which and what to run, and nothing starts. The bodies together, fr
 ## Clicks and folds
 
 **Click what you want to read.** Everything the chat folds — a turn's tool calls and thoughts,
-a background shell's output, a command's capped output — opens where you click it: on its fold line to
-open it, anywhere inside it to close it again. A block opens at its first row, so a
+a background shell's output, a command's capped output, a watched child's rows — opens where
+you click it: on its fold line to open it, anywhere inside it to close it again. A block opens at its first row, so a
 long one starts where it starts; a drag is still a selection and never folds anything.
 A fold line is underlined while the pointer is over it, and so is a row of the session
 picker or of a command's panel, where a click puts the cursor (⏎ still
@@ -1468,14 +1502,16 @@ stay in `/status` with their state, time and line count, and ⏎ opens their out
 pager. The row of a shell the assistant started leaves `/status`'s live rows once a request
 to the assistant has carried its end (a held-back wake keeps it until your next message does); the
 row of one you started with `!cmd &` stays until you open it, and one you killed leaves at
-once. The strip's **Shells** tab lists every shell the session still holds, ended ones
-included, and `/status` lists each of them too, the unread ended ones still as live nodes
-until their output is opened. The hint row's background count includes the shells, running
-and ended alike.
+once. The strip's **Shells** tab holds every shell the session still holds, the running ones
+shown and the ended ones folded behind `a` (`Shells (1 +1)`), and `/status` lists each of
+them too, the unread ended ones still as live nodes until their output is opened. The hint
+row's background count includes the shells, running and ended alike.
 
 **Leaving.** `/new`, a switch from the picker and `/resume` with shells running in the
-session ask first: `s` stops them, `k` keeps them running in the session you leave (it stays
-open here, `working` in the picker), Esc stays. The question lists the shells of subagents too. A
+session ask first, in a sheet inside the chat's frame under the session being left: its
+question row reads `Background shells are running — stop them, or keep them running?` above
+the running shells' rows, and `s` stops them, `k` keeps them running in the session you
+leave (it stays open here, `working` in the picker), Esc stays. The question lists the shells of subagents too. A
 command the assistant started with `background: true` is a shell only after its 2-second settle:
 leaving before that asks nothing, and the session stays open because its turn is still running.
 `/clear` stops them without asking, and so does

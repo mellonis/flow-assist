@@ -117,8 +117,8 @@
 - **The agent tree (agent tree)** is a conversation's live subagents, tasks and background
   shells, listed by `/status` and by the work strip. No rows of it are drawn under the field:
   the hint row there carries the count and the door — `↓ N in background` while this chat has
-  work (N the strip's rows, the same walk the `↓` key reads), with `· K waiting` while K rows
-  wait on the person, the whole badge in the warn colour then — and the plan above the field,
+  work (N the strip's rows, the folded ones included, the same walk the `↓` key reads), with
+  `· K waiting` while K rows wait on the person, the whole badge in the warn colour then — and the plan above the field,
   never the field or its hint, is what gives way. The data is `Conversation.tree()`: the live
   descendants depth first in start order, each a `TreeNode` (`key` — the descendant's
   conversation key, `label`, `kind`, `depth` from 1, `status` working / waiting / asks / queued /
@@ -172,15 +172,24 @@
   that arrives over a panel is armed the same way (`questionArmedAt`): every key is
   swallowed for 600 ms from its appearing, so a ⏎ on its way there picks no option.
   **The work strip** (`openWork`, docs/usage.md (the work picker)) is the other listing, and
-  the one the hint's door opens: a bottom strip with a Subagents tab and a Shells tab, `↓` on
+  the one the hint's door opens: a sheet inside the chat's own frame, in the field strip's
+  place (`look: 'bottom'`), with a Subagents tab and a Shells tab, `↓` on
   an empty field (no history entry shown, bang level 0, no own question, work in the session),
   `J` or `/work`. Its rows come from the same walk — `workRows` over the subagents of
   `tree()` and the jobs the registry holds, running and ended alike (`endedShellJobs`) —
-  and are read at every draw. `⏎` watches a subagent or opens a shell's kept output,
-  `ctrl+d` stops a subagent or kills a shell after the question that names the row, `↑` on
-  the first row closes the strip as Esc does (`upAtTopCloses`), and deeper it only moves. A
-  watch opened from the strip is one-shot: its Esc lands in the field, and there is no row
-  to put the cursor back on.
+  and are read at every draw. The quiet rows — a subagent `sleeping` or `answered`, a shell
+  `exited` or `killed` — are folded by default and counted beside their tab (`Subagents (2
+  +1)`); `a` shows every row and folds them back (`a all` while anything is hidden, `a work`
+  while every row is up), and a row that waits on the person (`? waiting for you`, the warn
+  tone) is never folded. `⏎` watches a subagent (the strip stays up) or opens a shell's
+  kept output in the pager, `ctrl+d` stops a subagent or kills a shell after the question
+  that names the row, `↑` on the first row closes the strip as Esc does (`upAtTopCloses`,
+  whatever the list holds — one row included), and deeper it only moves. The strip stays
+  while a child or a job is watched: its own keys act on it first (↑/↓, `⏎`, `←`/`→`,
+  `ctrl+d`, Esc and ↑ at the first row) and a key it does not declare reaches the watch;
+  Esc and ↑ at the first row end the watch and close the strip, while in the session they
+  only close the strip. `⏎` on the child already watched (or the shell already in the
+  pager) does nothing.
 - **Watching a child (watching a child)** shows a live node's conversation in the list's
   place while the chat's conversation stays the session. ⏎ on a row of the work strip or on a
   live row of `/status` starts it; `Watching` (`watchRef`, mirrored in state) holds the node,
@@ -200,6 +209,12 @@
   reads `(watched ?? conv)` for the watched rows. A child's own `deps.notify` is silent
   and nothing of the session changes when a child's row does, so the watch also calls
   `node.subscribe(() => host.notify())` and drops it with the watch.
+  **The tick.** While the watched node has not ended the chat re-renders every 600 ms
+  (`host.notify`), so the watched rows' seconds and the state line move without a key;
+  the timer stops when the watch ends, when the node ends, on a session switch and on
+  unmount. A working node's state line draws through `Shimmer` (the chat's status-line
+  pulse) and its word ends with `…`, one already there kept (`watchState`); an ended
+  word, a standing request and the stop question keep their plain face.
   **The close order.** `startWatch` subscribes `closed` before anything else; its handler
   reads `getSnapshot()` again and keeps that as `final`, because the last rows may be told
   after the node's listeners are cleared. An ended watch stays (`ended: <verdict>`, `x`
@@ -215,13 +230,23 @@
   **Folds.** `watchFolds` is the watch's own fold state, everything folded at the start: fold
   ids are indexes into one list, so the session's would open the wrong rows. The details key
   flips it, End jumps to the end (`watchToEndRef`), the list follows its end while it rests
-  there.
+  there. A click on a watched row that carries a `fold` toggles it in `watchFolds`
+  (`clickFold`, the chat's rule: a block opens where it is, its first row at the top of
+  the watch's list — `watchViewportRef` and `watchScrollTo` report and carry the place as
+  the conversation's list does); a drag copies and never folds, and a hovered fold line is
+  underlined under the pointer as in the conversation.
   **Keys.** One branch, after the pager's and before the question, `/context`, own y/n,
   a subagent's y/n, panel and picker: the sessions key ends the watch and opens
-  the picker; a request of the node answers (below); Esc steps back (`endWatch(true)`, which
+  the picker; a request of the node answers (below); the work strip, when it is up under
+  the watch, takes its own keys first (`stripKey` — ↑/↓, `⏎`, `←`/`→`, `ctrl+d`, Esc and ↑
+  at its first row; while a request of the node stands it claims only its movement keys,
+  and a confirm's Esc, so `y`/`n` mean the request's), and a key the strip does not
+  declare reaches the watch branch below; Esc steps back (`endWatch(true)`, which
   lands in the field and counts the session's end seen — a request waiting anywhere in the
   tree takes the field's place at once and is armed afresh; `endWatch` keeps no cursor of the
-  chat's, there being no rows to return to) and does not stop the child; the details key and
+  chat's, there being no rows to return to) and does not stop the child; Esc or ↑ at the
+  strip's first row ends the watch and closes the strip (Esc on the strip's own stop
+  question drops that question and keeps the watch); the details key and
   End act on the watched rows; `x`,
   on a live node, asks `stop <label> and N below it?` in the hint row, `y` calls
   `stopSubtree` on the node (the pause — it sleeps with what it had said), `n` / Esc drop
@@ -230,7 +255,7 @@
   this branch's but `ctrlKey`'s: while a watch is up it never stops the session's turn, which
   is not what the person is looking at, and goes straight to arming the exit. PgUp/PgDn and
   the wheel belong to the list. The pager is closed on entering.
-  **What ends a watch:** Esc, the sessions key, the session's own y/n (the settings
+  **What ends a watch:** Esc (or ↑ at a work strip's first row), the sessions key, the session's own y/n (the settings
   file's included) or parked question, `leave`, `adopt`, `renew` and `resetView`. The own y/n and the own question
   are armed for 600 ms from the moment they end it (`endWatchForOwnAsk`), and the render ends a
   watch that a session's request stands over, never drawing that request inside it. Collapsing the chat keeps the watch.
@@ -243,8 +268,8 @@
   panel may have, one line says there is no room and no key answers. `askGuard.show` sees it
   when the chat has the keyboard, and `y` / `n` without ctrl or meta, armed, call the
   owner's `answerConfirm`; ⏎ and Esc never do. The oldest request of the tree, when it is
-  outside the watched node, is one line above the hint row,
-  `⏸ <path> waits for a y/n — Esc to answer`, and takes no key; a younger one elsewhere is
+  outside the watched node, is one line above the hint row (above the work strip when the
+  strip is up), `⏸ <path> waits for a y/n — Esc to answer`, and takes no key; a younger one elsewhere is
   not named until the older is answered. A
   node that has ended offers nothing. **One meaning for `y`:** a request in the watch drops
   a stop question that was up (in the render and at the key), and while one is up `x` is

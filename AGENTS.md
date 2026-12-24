@@ -313,13 +313,18 @@ past incident may motivate a rule; keep the rule, drop the incident.
   them — the scheme a terminal never names — unless it is one that keeps flowtty's own
   colour there, as the markdown prose keys do; a ground a plugin paints is
   `${base.<role>}`, never a literal. A modal is as tall as what it holds; what does
-  not fit scrolls (`<ScrollBox scrollbar>`). The one fixed height is a command
-  panel's bottom strip (`look: 'bottom'`): twelve rows over the chat box's
-  bottom — the frame, a tab row, eight list rows, one hint row — capped to the
-  box, the list shrinking first and the tab row going before it could fall
-  below two rows. The log stamps each entry with
-  its time and its loudness is its kind; the help answers which keys, which
-  commands, and lists only keys that act here.
+  not fit scrolls (`<ScrollBox scrollbar>`). A command panel with `look: 'bottom'`
+  is a sheet inside the chat's own frame, in the field strip's place: no `border`,
+  no `borderTitle`, no absolute overlay, the ground `chat.fieldBg` (the field is
+  not drawn while the sheet holds the keys). Its height follows what it holds — a
+  question row, the tab row, a dim rule under the tabs, the list rows, the hint row
+  — capped so the sheet is at most `STRIP_ROWS` (12) rows; a chat box shorter than
+  that gives the sheet its whole height: the list window shrinks first, then the
+  tab row and the rule go together before the list could fall under two rows, and
+  the question row goes only when the box has no room for it beside the hint. A
+  `'window'` panel (or no `look`) stands in the conversation's place. The log
+  stamps each entry with its time and its loudness is its kind; the help answers
+  which keys, which commands, and lists only keys that act here.
 - **What a drag copies is decided by two props**: `selectionScope` on every
   pane/window (a drag stays in its content rect) and `selectable: false` on
   chrome (gutters, hints, the field, the title bar, everything the bottom box

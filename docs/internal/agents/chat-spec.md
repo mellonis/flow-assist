@@ -532,14 +532,20 @@ that the window is gone.
   segment's start, for a conversation taken back while it works. `/resume` of that session while it is kept takes
   the same object back, with the draft it kept (`reclaimLive`), never a second one read
   from its file (`openFromFile`). `leave` writes what the chat showed of it — its folds (the exception
-  set copied), its notes mode, the caret in its draft and its place in the list (at its
-  end, else the row at its top as a message and an offset, `rowAnchor`) — into a map keyed
-  by the object (`src/assistant/view-memory.ts`), and the taken-back conversation's view
-  reset reads that entry instead of resetting (`applySessionView`). The place is asked
-  after the folds are set, since the row counts what is laid out with them. The caret is
-  put back only into the very draft it was in: one that grew while the session was away
-  (a stopped or failed turn's queue goes ahead of it) has the caret at its end. A session put away, one read from its file, `/clear` and `/new`
-  have no entry and open folded, on the config's notes mode, at the end; so does one left at its end (the list keeps its scroll offset across a switch, so the chat asks it to its end). The pager is
+  set copied), its notes mode, the caret in its draft, its place in the list (at its
+  end, else the row at its top as a message and an offset, `rowAnchor`) and the `/diff`
+  panel's place — into a map keyed by the SESSION's own id (`src/assistant/view-memory.ts`).
+  Every switch to another session names that id (`applySessionView`), a session the brain
+  took back live and one read from its file alike, so its view comes back with it. The
+  conversation list is mounted fresh for the session that comes on screen (`ChatMessages`
+  keyed by the session id): no offset, follow flag or measured height of the session left
+  reaches it. The place is asked after the folds are set, since the row counts what is laid
+  out with them, and applied once the session's own rows are drawn (`pendingPlace`, the
+  anchor resolved over those rows); the caret is put back only into the very draft it was
+  in: one that grew while the session was away (a stopped or failed turn's queue goes
+  ahead of it) has the caret at its end. A session left at its end opens at its end and
+  follows what arrives; a session never seen, `/clear` and `/new` open folded, on the
+  config's notes mode, at its end. The pager is
   closed on every switch. `/resume` of the session on screen keeps the object
   on screen and refreshes only the view. The chat makes every
   conversation through its registry (`ConversationRegistry`), made on its first render:
@@ -1187,23 +1193,28 @@ that the window is gone.
   preview laid on screen is put back. A key's `run(id)` may answer a line (the
   notice), a spec (opened over it, Esc goes back) or a promise of either; an answer
   that lands after its panel went is dropped.
-  A spec's `look: 'bottom'` COMPOSES over the chat: the transcript, the queue and the plan
-  keep drawing as always, and the strip is the chat box's bottom sheet — the field and the
-  tail of the transcript underneath it, covered until the strip drops. It is 12 rows capped
-  to the chat box's height (a shorter box gives the strip its whole height and the list
-  window shrinks), no padding and no gaps, the chat's width; its bottom border sits on the
-  chat box's bottom border row (the area's bottom when the chat has the terminal). Its rows are the frame,
-  the tab strip, the list window and the hint: `boxH - 4` list rows with tabs, `boxH - 3`
-  without. The tab row is dropped once it would leave fewer than two list rows. With no
-  `tabs()` (or an empty one) there is no tab row and the list window takes it — 9 rows at
-  the full 12. `'window'` (the default) keeps the
-  panel in the conversation's place. `tabs()` is read at every draw: ONE row under the top
-  border, a label per tab cut by cells, the current one inverse, and the strip names the
-  keys that walk them (`←→ tabs`, `↑↓ pick`, the way out first); without tabs a declared
-  arrow key is the panel's own and is said. A key def marked `reset` hands its
-  flag with its answer (`panelAnswer(state, answer, reset)`): once the key's `run` has
-  answered without opening a panel, the cursor lands on the first row a key can run on
-  — the row `panelStart` opens on.
+  A spec's `look: 'bottom'` draws the panel as a sheet inside the chat's own frame, in the
+  field strip's place: the transcript, the queue and the plan keep drawing above it, and
+  the field is not drawn while the sheet holds the keys. The sheet has no border, no
+  border title and no overlay of its own; its ground is the field's (`chat.fieldBg`) and
+  its width the chat's (no padding and no gaps). Its height follows its content
+  (`stripSheetRows`): at most `STRIP_ROWS` (12) rows — an optional question row (`question`,
+  the sentence the panel asks, at the head), the tab row, a dim `─` rule under the tabs,
+  the list window and the hint row. A chat box shorter than that gives the sheet its whole
+  height: the list window shrinks first, then the tab row and its rule go together before
+  the list could fall under two rows, and the question row goes only when the box has no
+  room for it beside the hint. With no `tabs()` (or an empty one) there is no tab row and no
+  rule. `'window'` (the default) keeps the panel in the conversation's place. `tabs()` is
+  read at every draw: ONE row at the sheet's head (under the question row), a label per tab
+  cut by cells, the current one inverse, and the strip names the keys that walk them
+  (`←→ tabs`, `↑↓ pick`, the way out first); without tabs a declared arrow key is the
+  panel's own and is said. `upAtTopCloses` closes the panel on ↑ from its first row
+  whatever the list holds — one row included — and the hint names the close there
+  (`↑ close`, with `↓ pick` beside it when the list has rows to move between) instead of
+  only the move. A key def marked `reset` hands its flag with its answer
+  (`panelAnswer(state, answer, reset)`): once the key's `run` has answered without opening
+  a panel, the cursor lands on the first row a key can run on — the row `panelStart` opens
+  on.
   **`services.chatNote(text)`** is a plugin's news from outside a command: the chat
   publishes `note` on `store.chat`, and the App binds the service PER PLUGIN (an own
   prop of the plugin's services view) with `[<plugin>] ` in front, so no plugin's note

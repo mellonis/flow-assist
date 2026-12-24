@@ -188,25 +188,30 @@
   The pager of a job reads the WHOLE ring buffer at each draw (`jobConsoleData`,
   `whole`, `ViewRecord.rows` raising `frameView`'s 400-row cap), not the view caps.
   **The work picker** (`/work`, the `work` key — `openWork` in `src/plugins/assistant.ts`)
-  is one bottom strip with a Subagents tab and a Shells tab (`←`/`→`, each label counting
-  its rows). The Shells tab lists every shell of the session's subtree: one row per job
-  the registry still holds (`ShellJob`, running, plus the ended records each
-  conversation keeps under `MAX_ENDED_JOBS`) with `<state> — <owner conversation's
-  label>` (`this chat` for the session's own), ended rows sinking below the running
-  ones. Its ⏎ opens the kept output in that same pager — the read that marks an ended job
-  read, so its live `/status` row gives way to the ended list — and its `ctrl+d` asks `kill sh-N?
+  is one sheet inside the chat's frame, in the field strip's place, with a Subagents tab
+  and a Shells tab (`←`/`→`, each label counting its shown rows and, while any are folded,
+  the hidden ones: `Shells (1 +1)`). The Shells tab lists every shell of the session's
+  subtree: one row per job the registry still holds (`ShellJob`, running, plus the ended
+  records each conversation keeps under `MAX_ENDED_JOBS`) with `<state> — <owner
+  conversation's label>` (`this chat` for the session's own), ended rows sinking below the
+  running ones and folded by default (`a` shows every row and folds them back). Its ⏎
+  opens the kept output in that same pager — the read that marks an ended job read, so its
+  live `/status` row gives way to the ended list — and its `ctrl+d` asks `kill sh-N?
   y yes · n no` in the row's place and `y` is `killJob(job, 'person')` through the
   registry's own path, never a shell string on a command line. The rows are read at
-  every draw, so a state follows the job. `↑` on its first row closes the strip as Esc does
-  (deeper it only moves), and a watch opened from it comes back to the field: the strip is
-  one-shot, and the `↓` door opens it again.
+  every draw, so a state follows the job. `↑` on its first row closes the strip as Esc does,
+  whatever the list holds (deeper it only moves); the strip stays while the job's output or
+  a watched child is on screen, its own keys acting on it first, and Esc or ↑ on its first
+  row closes the strip and the view under it (Esc on the strip's own stop question closes
+  the strip and keeps the view).
   `askLeave` (`/new`, a picker switch, `/resume n`) lists the shells (`shownJobs()`, subagents' too;
   a probe still within its settle is none, and the session stays loaded for its running turn) in a
-  panel: `s` stops them
+  sheet inside the chat's frame, its question row reading `Background shells are running —
+  stop them, or keep them running?` above the running shells' rows: `s` stops them
   and leaves, `k` leaves the session headless with its jobs, Esc stays, and a pending y/n or
   question blocks the leave; a refused switch from the picker brings the picker back with its
-  notice. The hint row's `N in background` counts the work strip's rows — this chat's live
-  subagents and its shells, running and the ended ones the strip lists — and reads the
+  notice. The hint row's `N in background` counts the work strip's rows — this chat's
+  subagents and its shells, running and folded alike — and reads the
   registry's count over every conversation (background tasks, `leftRunning()`,
   `shellCount()`) only when this chat has no work of its own.
   **Journal**: `job-start {id, command, cwd, by}` (stamped `at` with the spawn time),
