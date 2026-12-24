@@ -1,0 +1,95 @@
+# Plan — the work strip and the watched child (host)
+
+Spec: `docs/superpowers/specs/2026-12-24-work-strip-and-watch-design.md`.
+Branch: `next`. Whole-suite gate (`bun run typecheck && bun run test:gate`) once at
+the end; per task only the named files.
+
+## T1 — ↑ closes the strip whatever its row count
+
+Where: `src/assistant/command-panel.ts` (`panelKey`'s `up` branch drops `rows.length > 1`),
+`src/views/modals.ts` (`pickToken`: a one-row list with `upAtTopCloses` at cursor 0 still says
+`↑ close`; zero rows says no pick token).
+Tests: `src/assistant/__tests__/command-panel.test.ts` (the `single` case now closes),
+`src/views/__tests__/modals.test.ts` (strip hint on one row), `src/__tests__/work-picker.e2e.test.ts`
+(one subagent: `↑` closes the strip; two rows still walk first).
+Done: `bun test src/assistant/__tests__/command-panel.test.ts src/views/__tests__/modals.test.ts src/__tests__/work-picker.e2e.test.ts`.
+
+## T2 — the watch ticks while its node lives; working state line shimmers and ends with …
+
+Where: `src/views/modals.ts` (watch state row: while `watch.working` and no `ask`, the state
+text is drawn through `Shimmer` with `TOOL_PULSE`; `src/assistant/watch.ts` `watchState` or the
+plugin's `watchView`: a working node's state ends with `…` when it does not already end with one),
+`src/plugins/assistant.ts` (a 600 ms interval while a watch shows a node with `ended === null`,
+calling `host.notify()`; cleared in `endWatch`, when the watched node ends, on session change and
+on unmount).
+Tests: `src/views/__tests__/modals.test.ts` (the working state line is a shimmer / carries `…`;
+an ended line and a stop question keep their plain face), `src/views/__tests__/watch-state` if a
+pure helper is added, `src/__tests__/subagent-watch.e2e.test.ts` (a running view's seconds move
+while watched with no key pressed; the tick stops after Esc).
+Done: `bun test src/views/__tests__/modals.test.ts src/__tests__/subagent-watch.e2e.test.ts`.
+
+## T3 — a click folds the watched rows
+
+Where: `src/views/modals.ts` (the watch `ScrollList` reports its layout and scroll — `onLayout`
+/`onScroll`/`onMetrics` into a `watchViewportRef` the plugin owns; the row renderer gets `hover`
+as the conversation's does), `src/plugins/assistant.ts` (`mouse()`: with `watchRef.current` up, a
+click on a watched row carrying a fold toggles it in `watchFoldsRef` via `toggleFold`, opening a
+block puts its first row at the top; a drag still copies and never folds).
+Tests: `src/__tests__/subagent-watch.e2e.test.ts` (the old "a click in the watched rows folds
+nothing" flips: a click folds the watched block; a drag does not), `src/views/__tests__/modals.test.ts`
+as needed.
+Done: `bun test src/__tests__/subagent-watch.e2e.test.ts`.
+
+## T4 — the strip is a sheet inside the chat's own frame
+
+Where: `src/views/modals.ts` — `renderChatModal` draws a `look: 'bottom'` panel inside the chat
+box in the field strip's place (the field is not drawn while the strip is up): tab row, a dim
+`─` rule, the list rows, the hint row; the ground is `chat.fieldBg`; no `border`, no
+`borderTitle`, no absolute overlay. Height by content: tabs (1 when there are tabs and room) +
+rule (1) + rows (as many as the list has, capped so the whole strip is at most `STRIP_ROWS` = 12)
++ hint (1); the list shrinks first, the tab row and the rule go before the list falls under two
+rows; the chat box shorter than that gives the strip its height. `renderCommandPanel`'s strip
+look keeps only what the in-frame sheet needs (or its strip branch is folded into the chat
+render).
+Tests: `src/views/__tests__/modals.test.ts` (no second frame; the strip's rows inside the chat's
+box; a two-row list draws a short strip; a long list caps at 12; field hidden), `src/__tests__/work-picker.e2e.test.ts`
+(the frame has the chat's single frame around the strip; row selection and tabs still work),
+`src/views/__tests__/` measure tests (`pendingChatRows`/`chatRoom` if they counted the strip).
+Done: `bun test src/views/__tests__/modals.test.ts src/__tests__/work-picker.e2e.test.ts`.
+
+## T5 — the strip stays while a child is watched
+
+Where: `src/plugins/assistant.ts` — `openKey` keeps the panel after `startWatch`/`openJobView`;
+the key handler gives the strip's own keys to the panel while it is up (↑↓ cursor, `⏎` opens,
+←→ tabs, `ctrl+d`) ahead of the watch branch, the rest of the keys still reaching the watch
+(`details`, `end`, `x`, `y`/`n`, the stop question); with a watch up, `Esc` and ↑ on the first
+row end the watch and close the strip (in the session they only close the strip); `⏎` on the
+row already watched does nothing.
+Tests: `src/__tests__/work-picker.e2e.test.ts`, `src/__tests__/subagent-watch.e2e.test.ts`,
+`src/__tests__/subagent-requests-keys.e2e.test.ts` (as needed): the strip is still drawn after
+`⏎`; ↑↓ move its cursor without switching; `⏎` switches the watch; `Esc` goes back and the strip
+is gone; `ctrl+o`/`x` still work in the watch with the strip up.
+Done: `bun test src/__tests__/work-picker.e2e.test.ts src/__tests__/subagent-watch.e2e.test.ts src/__tests__/subagent-requests-keys.e2e.test.ts`.
+
+## T6 — a session switched to keeps its place
+
+Where: `src/views/modals.ts` — the conversation list is mounted per session (a `key` on
+`ChatMessages`/its `ScrollBox`, from a prop the plugin passes: the session's id), and it takes a
+remembered place (`rowAnchor` shape) applied once the rows are drawn (or the end when none);
+`src/plugins/assistant.ts` — `applySessionView`/`restoreView`: view memory applied by the
+session's id for a taken-back session and for one read from its file alike; the place of a
+file-read session is handed to the list, not computed against the rows left; `leave` keeps
+recording the place by session id.
+Tests: `src/__tests__/view-memory.e2e.test.ts` (a session left scrolled up and then parked comes
+back at its line through `/resume`, though it was read from its file; a session left at its end
+comes back at its end and follows; a switch after a long session starts at the end, not at the
+old offset), `src/__tests__/sessions.e2e.test.ts` as needed.
+Done: `bun test src/__tests__/view-memory.e2e.test.ts src/__tests__/sessions.e2e.test.ts`.
+
+## T7 — docs
+
+Where: `docs/usage.md` (The hint row and the work strip; The work picker; Watching a subagent or
+task: the strip inside the frame, height by content, ↑ close on any list, the strip staying
+while watching, Esc/↑ back, click folding, the tick), `AGENTS.md` (~line 317: the strip's height
+and place), `docs/internal/agents/ask-children-spec.md` (watch keys / strip).
+Done: `bun test src/__tests__/docs.test.ts src/__tests__/docs-agents.test.ts` (if present).
