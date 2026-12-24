@@ -1094,7 +1094,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // a session read from its file answers its rows after the switch, so its anchor
           // is counted over them and never over the conversation being left. Resolved by
           // the render that draws them, and cleared by every switch.
-          const pendingPlace = ui.useRef<{ of: string; place: { at: number; within: number } } | null>(null);
+          const pendingPlace = ui.useRef<{ of: string; place: NonNullable<ViewMemory['place']> } | null>(null);
           // What the conversation last said about where it is on the screen — the
           // view reports it, and a click is turned into a row with it.
           const viewportRef = ui.useRef<Viewport | null>(null);
@@ -1785,15 +1785,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // live and one read from its file alike.
           const restoreView = (of?: string) => {
             pendingPlace.current = null;
-            const m = of ? viewMemory.current.get(of) : undefined;
-            if (of !== undefined && m) {
-              setNotes(m.notes);
-              setFolds(recalledFolds(m));
+            const entry = of ? { id: of, m: viewMemory.current.get(of) } : undefined;
+            if (entry?.m) {
+              setNotes(entry.m.notes);
+              setFolds(recalledFolds(entry.m));
               // The place is handed to the list, never counted here: the rows drawn now
               // are still the conversation being left's, and a row of them says nothing
               // about where this session's rows lie. The render that draws this session's
               // rows resolves it (below).
-              if (m.place) pendingPlace.current = { of, place: m.place };
+              if (entry.m.place) pendingPlace.current = { of: entry.id, place: entry.m.place };
               else toEndRef.current?.(); // left at its end: the list opens at its end
             } else {
               setNotes(configNotes()); // its own answer to how the steps are drawn
@@ -2766,6 +2766,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // The session left's geometry is not the session come on's: the list mounted
             // for it reports its own before any key reads one.
             viewportRef.current = null;
+            // A scroll ask belongs to the session that made it — a fold it clicked. The
+            // list mounted for the session come on starts at its own place, never where
+            // the one left asked the eye to go.
+            setScrollTo(null);
             void next.show();
             setScreenEpoch((n) => n + 1);
             // One taken back while it works shows its clock again, from its segment.

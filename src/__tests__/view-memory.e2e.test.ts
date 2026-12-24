@@ -430,6 +430,47 @@ test('a switch after a long session left scrolled up opens the next session at i
   ui.app.unmount();
 });
 
+test('a switch after a session left at its end, with a fold ask behind it, opens the next session at its end', async () => {
+  const dir = dirOf();
+  // The session the switch reaches was saved in an earlier run: this chat has never seen
+  // it, so it holds no view of its own and opens at its start — its end.
+  const first = new ScriptedModel();
+  first.script([{ text: REMARKS }]);
+  const one = await bootApp(first, 220, 24, undefined, { sessions: { dir }, ...dock }, { toastMs: 10_000 });
+  await one.press('F');
+  await ask(one, 'session S question');
+  await settleUntil(() => frameOf(one).includes('Remark number 1.'));
+  await settleUntil(() => sessionFiles(dir).length === 1, { ms: 2000 }, 'the session file lands');
+  one.app.unmount();
+
+  const model = new ScriptedModel();
+  model.script([{ tool: 'datetime', args: {} }], [{ text: 'A first.' }], [{ text: REMARKS }]);
+  const ui = await bootApp(model, 220, 24, undefined, { sessions: { dir }, ...dock }, { toastMs: 10_000 });
+  await settle(6);
+  await ui.press('F');
+  await ask(ui, 'session A question');
+  await settleUntil(() => frameOf(ui).includes('A first.'));
+  await settle(6);
+  await ask(ui, 'session A remarks');
+  await settleUntil(() => frameOf(ui).includes('Remark number 1.'));
+  await settle(6);
+  // A block is opened by a click above the remarks — an ask to scroll to that row — and
+  // the list returns to the end, so nothing of A's place is remembered to come back to.
+  for (let i = 0; i < 40 && rowOf(ui, '+ 1 tool') < 0; i++) await ui.press('pageup');
+  await click(ui, '+ 1 tool');
+  expect(frameOf(ui)).toMatch(OPEN);
+  await ui.press('end');
+  await settle(6);
+  expect(frameOf(ui)).toContain('Remark number 30.');
+  // Not through the picker: closing it mounts the list anew. A is newer, so S is second.
+  await ask(ui, '/resume 2');
+  await settleUntil(() => frameOf(ui).includes('Resumed «session S question»'));
+  await settle(8);
+  expect(frameOf(ui)).toContain('Remark number 30.');
+  expect(frameOf(ui)).not.toContain('Remark number 1.');
+  ui.app.unmount();
+});
+
 test('/resume of the session already on screen folds what was opened, though the session was left and taken back before', async () => {
   const { ui, aSub } = await leftWhileHeld(dirOf());
   await pick(ui, 'session A question');
