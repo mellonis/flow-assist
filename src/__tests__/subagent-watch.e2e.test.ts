@@ -514,7 +514,7 @@ test('a question of the session ends the watch', async () => {
   ui.app.unmount();
 });
 
-test('a click in the watched rows folds nothing, the session\'s rows included', async () => {
+test('a click on a watched fold line folds the watch\'s rows; a drag and a click on the session\'s rows fold nothing', async () => {
   const { children: [a], ui } = await boot([{ mark: 'WATI' }], { main: [[{ tool: 'datetime', args: {} }], [{ text: 'Session answer.' }]] });
   await ask(ui, 'what day');
   await settleUntil(() => frameOf(ui).includes('Session answer.'));
@@ -523,21 +523,34 @@ test('a click in the watched rows folds nothing, the session\'s rows included', 
   await started(ui, 'wati-do-it');
   // The row the session's tool line is on, while the session is drawn.
   const toolAt = rowsOf(ui).findIndex((r) => r.includes('+ 1 tool'));
-  const x = rowsOf(ui)[toolAt]!.indexOf('+ 1 tool');
+  const toolX = rowsOf(ui)[toolAt]!.indexOf('+ 1 tool');
   a!.release();
   await settleUntil(() => a!.held);
   await watchFromStrip(ui);
+  await settleUntil(() => frameOf(ui).includes('▸ + 1 tool'));
   const stepAt = rowsOf(ui).findIndex((r) => r.includes('▸ + 1 tool'));
   expect(stepAt).toBeGreaterThan(0);
-  for (const y of [toolAt, stepAt]) {
-    ui.backend.mouse('down', x, y);
-    ui.backend.mouse('up', x, y);
-    await settle(6);
-  }
+  const stepX = rowsOf(ui)[stepAt]!.indexOf('▸ + 1 tool') + 2;
+  // A drag over the fold line is flowtty's selection and folds nothing.
+  ui.backend.mouse('down', stepX, stepAt);
+  ui.backend.mouse('drag', stepX + 12, stepAt);
+  ui.backend.mouse('up', stepX + 12, stepAt);
+  await settle(8);
   expect(frameOf(ui)).toContain('▸ + 1 tool');
+  // A click where the session's tool line is folds nothing: the watch is what is drawn.
+  ui.backend.mouse('down', toolX, toolAt);
+  ui.backend.mouse('up', toolX, toolAt);
+  await settle(8);
+  expect(watching(ui)).toBe(true);
+  // A click on the watched fold line opens the block in the watch's own rows.
+  ui.backend.mouse('down', stepX, stepAt);
+  ui.backend.mouse('up', stepX, stepAt);
+  await settle(8);
+  expect(frameOf(ui)).toContain('WATI step');
   expect(watching(ui)).toBe(true);
   await ui.press('escape');
   await settle(4);
+  expect(watching(ui)).toBe(false);
   expect(frameOf(ui)).toContain('+ 1 tool');
   expect(frameOf(ui)).not.toMatch(/⌁ datetime|→ ok/);
   a!.release();

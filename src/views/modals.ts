@@ -2083,6 +2083,9 @@ const ChatRowItem = memo(function ChatRowItem({ row, i, draw }: { row: ChatRow; 
   return draw(row, i) as ReturnType<typeof h>;
 }, (a, b) => a.i === b.i && a.draw === b.draw && sameRow(a.row, b.row));
 const chatRowKey = (_row: ChatRow, i: number) => `chat-${i}`;
+// The watched child's rows are their own list: the same key rule, apart from the
+// conversation's rows.
+const watchRowKey = (_row: ChatRow, i: number) => `watch-${i}`;
 // The conversation's list, rendered again only when a prop changed — its own scroll
 // state aside. A keystroke in the field changes none of them (`ChatMessages` keeps the
 // rows, the renderer, the callbacks and the pin the same objects), so typing never
@@ -2377,6 +2380,100 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   }, overlays));
 }
 
+// ─── The watched child's list ─────────────────────────────────────────────────
+// The watched child's rows, sitting in the conversation's place while a child is
+// watched: its own scroll, its own folds. It reports its geometry (`onViewport`) so the
+// plugin turns a click into a row of the watch, and takes a row to put at the top once
+// the rows have changed (`scrollTo`) — a block that opens lands on its first row.
+function WatchList({ view, palette: m, errorColor, wrap, detailsKey, hover, isActive, now }: {
+  view: WatchView;
+  palette: Record<string, string | undefined>;
+  errorColor?: string;
+  wrap: number;
+  detailsKey: string;
+  hover: boolean;
+  isActive: boolean;
+  now: number;
+}) {
+  const box = useRef<ScrollBoxHandle>(null);
+  // The ask that has not been carried out yet and the last one that was: a ref, so
+  // asking again costs no render and a repaint never repeats an old ask.
+  const wanted = useRef<{ row: number; n: number } | null>(null);
+  const done = useRef(-1);
+  const { scrollTo, onViewport } = view;
+  if (scrollTo && scrollTo.n !== done.current) wanted.current = scrollTo;
+  // Where the list sits on the terminal and how far it is scrolled, in the coordinates
+  // a mouse key is reported in — so a click can be turned into the row under it.
+  const rect = useRef<{ top: number; height: number; left: number; width: number } | null>(null);
+  const metrics = useRef<ScrollMetrics | null>(null);
+  const report = useRef(onViewport);
+  report.current = onViewport;
+  const tell = (x: ScrollMetrics) => {
+    const r = rect.current;
+    if (r) report.current?.({ ...r, scrollTop: x.scrollTop, pinned: false, atEnd: x.scrollTop >= x.maxScrollTop });
+  };
+  // The list's callbacks are the same functions for the list's life and read the latest
+  // render's refs: with its props unchanged the list is not rendered again.
+  const latest = useRef({
+    see: (_x: ScrollMetrics) => {},
+    layout: (_r: { top: number; height: number; left: number; width: number }) => {},
+  });
+  latest.current = {
+    see: (x) => {
+      metrics.current = x;
+      // The metrics are fresh here — the box has just measured the rows a fold added or
+      // took away — so an ask is turned into an offset the box understands (it counts
+      // from the bottom) without guessing at the new height.
+      const want = wanted.current;
+      if (want) {
+        wanted.current = null;
+        done.current = want.n;
+        box.current?.scrollTo(Math.max(0, x.maxScrollTop - want.row));
+        return;
+      }
+      tell(x);
+    },
+    layout: (r) => {
+      const had = rect.current;
+      if (had && had.top === r.top && had.height === r.height && had.left === r.left && had.width === r.width) return;
+      rect.current = { top: r.top, height: r.height, left: r.left, width: r.width };
+      const x = metrics.current;
+      if (x) tell(x);
+    },
+  };
+  const onScroll = useCallback((_o: number, x: ScrollMetrics) => latest.current.see(x), []);
+  const onMetrics = useCallback((x: ScrollMetrics) => latest.current.see(x), []);
+  const onLayout = useCallback((r: { top: number; height: number; left: number; width: number }) => latest.current.layout(r), []);
+  // An ask whose rows did not change the list's geometry (the rows already counted): no
+  // measure follows the render, so the ask is carried here from the last one. A measure
+  // that does come consumes it in `see`.
+  useEffect(() => {
+    const want = wanted.current;
+    const x = metrics.current;
+    if (!want || !x) return;
+    wanted.current = null;
+    done.current = want.n;
+    box.current?.scrollTo(Math.max(0, x.maxScrollTop - want.row));
+  }, [scrollTo]);
+  const jumpToEnd = useCallback(() => { box.current?.scrollToEnd(); }, []);
+  if (view.toEnd) view.toEnd.current = jumpToEnd;
+  // One renderer while nothing it draws with changes, as in the conversation's list.
+  const paletteKey = Object.values(m).join(',');
+  const draw = useMemo(
+    () => chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover }),
+    // The palette by its values.
+    [paletteKey, errorColor, wrap, detailsKey, hover],
+  );
+  const renderRow = useCallback((row: ChatRow, i: number) => h(ChatRowItem, { row, i, draw }), [draw]);
+  return h(ChatClock.Provider, { value: now }, h(ChatList, {
+    ref: box, anchor: 'bottom', isActive, flexGrow: 1, flexShrink: 1, flexDirection: 'column',
+    onScroll, onMetrics, onLayout,
+    items: view.rows, rowHeight: 1, scrollbar: true,
+    keyOf: watchRowKey,
+    renderItem: renderRow,
+  }));
+}
+
 // ─── The pager ────────────────────────────────────────────────────────────────
 // A background shell's kept output is read here: that output alone, with a scroll of
 // its own, drawn in the conversation's place inside
@@ -2416,6 +2513,13 @@ export interface WatchView {
   notice?: string | null;
   asked?: boolean;
   toEnd?: { current: (() => void) | null };
+  // Where the watched rows are on the screen and how far the list is scrolled, so the
+  // plugin turns a click into a row of the watch (`Viewport`). A callback, not a read
+  // of the render: the view reports its geometry, the plugin does the arithmetic.
+  onViewport?: (v: Viewport) => void;
+  // A row the watch's list puts at the top once its rows have changed — how a block
+  // that opens lands on its first row. The nonce is what makes a repeat ask again.
+  scrollTo?: { row: number; n: number } | null;
 }
 
 // A background shell's end as `jobEndText` writes it: the head (`sh-1 · <command> — exited 0
@@ -3040,14 +3144,7 @@ export function renderChatModal({
     // there, and PgUp/PgDn and the wheel are the list's own. The session's list stays
     // mounted under it, hidden.
     watch
-      ? h(ChatClock.Provider, { value: now }, h(ScrollList<ChatRow>, {
-          isActive: focused,
-          anchor: 'bottom',
-          ref: (box: ScrollBoxHandle | null) => { if (watch.toEnd) watch.toEnd.current = box ? () => box.scrollToEnd() : null; },
-          items: watch.rows, rowHeight: 1, scrollbar: true, flexGrow: 1, flexShrink: 1, flexDirection: 'column',
-          keyOf: (_row: ChatRow, i: number) => `watch-${i}`,
-          renderItem: chatRowRenderer({ palette: m, errorColor: theme?.base?.danger, wrap: chatHalf, detailsKey }),
-        }))
+      ? h(WatchList, { view: watch, palette: m, errorColor: theme?.base?.danger, wrap: chatHalf, detailsKey, hover, isActive: focused, now })
       : null,
   );
   // The row both halves stand in, or the column alone: it takes what the strip below

@@ -1105,6 +1105,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const watchFoldsRef = ui.useRef(watchFolds);
           const setWatchFolds = (s: FoldState) => { watchFoldsRef.current = s; setWatchFoldsState(s); };
           const watchToEndRef = ui.useRef<(() => void) | null>(null);
+          // Where the watch's rows are on the screen, reported by its list: a click is
+          // turned into a row of the watch with it.
+          const watchViewportRef = ui.useRef<Viewport | null>(null);
+          // A row the watch's list is put at the top of once its rows have changed, and
+          // the nonce that makes a repeat ask again.
+          const [watchScrollTo, setWatchScrollTo] = ui.useState<{ row: number; n: number } | null>(null);
+          const watchScrollSeq = ui.useRef(0);
           // The pager on screen, or null. The pager reads one thing: a background
           // shell's kept output, opened from the shell's row in the work strip or
           // `/status` (`openJobView`) — never from a chat block, which opens where it
@@ -1321,12 +1328,32 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // While the pager, the watch, the help or the fullscreen viewer stands in
             // for the conversation a click folds nothing in the rows it covers, and a
             // drag is flowtty's selection of what is drawn.
-            if (pagerShownRef.current || watchRef.current || diffFullRef.current || (host.store as { help?: { helpModal?: boolean } }).help?.helpModal) { pressRef.current = null; return false; }
+            if (pagerShownRef.current || diffFullRef.current || (host.store as { help?: { helpModal?: boolean } }).help?.helpModal) { pressRef.current = null; return false; }
             if (key.name === 'mousedrag') { pressRef.current = null; return false; }
             if (key.name === 'mousedown') { pressRef.current = { x: Number(key.x), y: Number(key.y), at: Date.now() }; return false; }
             const down = pressRef.current;
             pressRef.current = null;
             if (!down || down.x !== Number(key.x) || down.y !== Number(key.y) || Date.now() - down.at > CLICK_MS) return false;
+            // A watched child's rows fold in the watch's own state (`watchFoldsRef`), never
+            // in the session's: a click toggles the fold under it, and opening a block puts
+            // its first row at the top of the watch's list.
+            if (watchRef.current) {
+              const v = watchViewportRef.current;
+              if (!v || down.x < v.left || down.x >= v.left + v.width || down.y < v.top || down.y >= v.top + v.height) return false;
+              const rows = chatRows(watchRows as Parameters<typeof chatRows>[0], { ...rowOpts(watchFoldsRef.current), forkKey: '' });
+              const hit = rows[v.scrollTop + (down.y - v.top)] ?? null;
+              const id = hit?.fold;
+              if (id == null) return false;
+              const opening = !isOpen(watchFoldsRef.current, id);
+              const next = toggleFold(watchFoldsRef.current, id);
+              setWatchFolds(next);
+              if (opening) {
+                const at = firstFoldRow(chatRows(watchRows as Parameters<typeof chatRows>[0], { ...rowOpts(next), forkKey: '' }), id);
+                if (at >= 0) setWatchScrollTo({ row: at, n: ++watchScrollSeq.current });
+              }
+              host.notify();
+              return true;
+            }
             const row = foldRow(down.x, down.y);
             const id = row?.fold;
             if (id == null) return false;
@@ -5368,6 +5395,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             notice: watchAsk && !watchAskIsBlock ? `⏸ ${tooSmall(watchAsk)}` : elsewhere ? waitsText(offeredNow!, keyGlyph('escape')) : null,
             asked: !!watchAsk,
             toEnd: watchToEndRef,
+            // Where the watch's rows are on the screen, and which row to put at the top
+            // once its folds have changed its rows — the two channels a click needs.
+            onViewport: (v: Viewport) => { watchViewportRef.current = v; },
+            scrollTo: watchScrollTo,
           } : null;
           // The chat's own work, read ONCE for the door's count and for who waits on the
           // person — the hint's badge and the strip's rows come from the same walk.
