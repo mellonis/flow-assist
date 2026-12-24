@@ -27,10 +27,14 @@ done and the checklist for the next one.
    The macOS arm64 binary that runs on this machine needs
    `codesign -s - -f dist/flow-assist-darwin-arm64` — an unsigned copied binary is
    killed by the kernel on first exec (Killed: 9).
-6. **Plugins.** `bun run plugin:publish <name>` uploads a plugin to the GitLab
-   package registry (needs `GITLAB_WRITE_TOKEN`); the release assets carry the same
-   tarballs: for each of `gitlab`, `mcp`, `ops`, `repo`, pack with `scripts/publish.ts`'s
-   `packPlugin` (or publish and take the built tarball).
+6. **Plugins.** The published plugins live in the static registry — the sibling
+   `flow-assist-registry` checkout, served at `https://plugins.flow-assist.mellonis.ru/`
+   (`public/` is its web root). Pack the four bundled plugins with `scripts/publish.ts`'s
+   `packPlugin` (`gitlab`, `mcp`, `ops`, `repo` — the release assets carry the same
+   tarballs), then add each to the registry:
+   `cd ../flow-assist-plugins && bun publish.ts --archive <tarball> --out ../flow-assist-registry/public`
+   (it copies the tarball and its manifest and rewrites `index.json`), commit and push
+   `flow-assist-registry`.
 7. **GitHub release**: `gh release create v0.2.1 -R mellonis/flow-assist
    --target master --title "flow-assist 0.2.1" --notes-file <notes>` with the four
    binaries, the plugin tarballs and the CHANGELOG section attached
