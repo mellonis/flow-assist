@@ -3,6 +3,47 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## 0.2.3 — 2026-12-24
+
+- **The bottom strip is a sheet inside the chat's frame.** The work strip (the picker's
+  tabs, the subagents' rows, the watch's controls) sits in the field strip's place
+  inside the chat's own box — no border, no title, the field's ground — at most 12
+  rows, its list shrinking first, the tabs and their rule going together, the hint row
+  kept, the field not drawn while the sheet holds the keys. `↑` closes it whatever its
+  row count; a list with no rows keeps no `↑ pick` token. A watch standing above the
+  sheet takes its own rows off the box the sheet is measured in, so the sheet is never
+  clipped on a short docked panel.
+- **The work strip folds resting and ended rows: `a` shows every row.** A row whose
+  child is resting or ended folds away behind the tab label (`Subagents (2 +1)`); `a`
+  toggles between the active rows and all of them; a pending stop question is never
+  folded, and `a` is not offered while one stands.
+- **The watch ticks while a child is live.** The watched child's state row shimmers
+  while it works and ends with `…`; the tick runs at 600 ms only while a watched
+  child is live and stops on Esc or when the watch ends. A click on a watched row
+  folds it, as a click folds a row of the conversation; a drag copies it.
+- **The strip stays while a child is watched**, and its keys keep one meaning over a
+  watch: a node's own request claims `y`/`n`/`⏎` so the strip's pending stop question
+  never answers with them.
+- **A session switched to keeps its place.** Each session's folds, notes mode and
+  scroll position are remembered per session id; returning to one opens where it was
+  left (or at its end, if never seen), and a switch drops the scroll ask the session
+  left made.
+- **Leaving a session is silent.** `/new`, a picker switch, `/resume n`, `/fork` and
+  a `/btw` fork no longer ask what to do with a session's running background shells:
+  the leave happens at once, the shells keep running in the session left (shown
+  `working` in the picker), and `askLeave`'s question sheet is gone. Stopping a shell
+  is the work picker's `^d` / the watch's stop key.
+- **A thought's title no longer removes rows from the transcript.** While a
+  `**Title**\n\n…` thought streamed, the title was drawn as body rows until its
+  closing `**` moved it into the header — the transcript lost rows and jumped. The
+  title now belongs to the header from its first character, and a message whose
+  reasoning comes as one `reasoning` field draws the same rows as a reasoning part.
+- **The round-cap line names the key that stopped the turn.** A background task
+  capped at `ai.taskRounds` now says `(ai.taskRounds)` in the chat row, the model's
+  note, the journal line and the one-shot stderr; a session's cap at `ai.maxRounds`
+  still says `(ai.maxRounds)`. A row stored before the key existed reads
+  `ai.maxRounds`.
+
 ## 0.2.2 — 2026-12-23
 
 - **A session you leave keeps its own loop: `ai.leftMaxWakes`.** A session the chat

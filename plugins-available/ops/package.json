@@ -1,6 +1,6 @@
 {
   "name": "@flow-assist/plugin-ops",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "flow-assist's own authoring help: writes a new plugin's skeleton, loads as the `plugin-create` and `plugin-migrate` skills",
   "private": true,
   "type": "module",
