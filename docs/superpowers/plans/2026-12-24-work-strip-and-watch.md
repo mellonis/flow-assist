@@ -138,3 +138,27 @@ and for the same message settled give the same rows / the same count) and, if a 
 be held, in a new `src/__tests__/thinking-rows.e2e.test.ts` (a `thinking` + `hold` script on a
 full transcript: the transcript's rows before and after the answer are the same length).
 Done: `bun test src/views/__tests__/modals.test.ts` plus any new e2e file.
+
+## Task 10 — the round-cap line names the key that stopped it
+
+Reported by the person: a background task stopped at 12 rounds showed
+`stopped after 12 rounds (ai.maxRounds) — ⏎ continue · last: read_file {…}`, so a raised
+`ai.maxRounds` looked ignored. A background task (`turnShape` `task`, `taskCap: true`) is
+capped by `ai.taskRounds` (default 12), not `ai.maxRounds` — `conversation-turn.ts:99,699` —
+but the words hardcode `ai.maxRounds` in every place that says it: the chat's limit row
+(`src/views/modals.ts:1669`), the model's own round-cap note (`src/assistant/system-prompt.ts:20`),
+the journal's `roundLimit` line (`src/assistant/journal.ts:611`) and the one-shot's stderr
+(`src/assistant/oneshot.ts:44`). The message also passes no word of which cap applied.
+
+Where: `src/assistant/agent.ts` — the round limit result carries which key bounded it (a
+`limitKey?: 'taskRounds' | 'maxRounds'` set where `maxRounds` is chosen, or the caller stamps
+it: `conversation-turn.ts` knows `shape.taskCap`); `conversation-turn.ts` stores it on the
+message (`roundLimitKey`) and passes it to `roundCapTurn`; `modals.ts` draws
+`(${m.roundLimitKey === 'taskRounds' ? 'ai.taskRounds' : 'ai.maxRounds'})`; `journal.ts`,
+`oneshot.ts`, `system-prompt.ts` read the same key.
+Tests: `src/assistant/__tests__/agent*.test.ts` or `src/__tests__/round-cap.e2e.test.ts` (a
+session turn still says `(ai.maxRounds)`); a background-task cap test in
+`src/__tests__/background.rig.test.ts` / `subagent-verbs.rig.test.ts` saying `(ai.taskRounds)`;
+`src/assistant/__tests__/system-prompt*.test.ts` if present.
+Done: `bun test src/__tests__/round-cap.e2e.test.ts src/__tests__/one-shot-conversation.e2e.test.ts`
+plus the task-cap test file.
