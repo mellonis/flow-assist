@@ -86,6 +86,13 @@ start or middle instead of the place it was left at.
   state line and click-folding rows; switching sessions restores the same
   place (folds, notes, list place, caret). The web's own gaps beside the host
   met while doing this are fixed in the same round.
+- **G8 — the strip shows work, not the quiet rows.** A subagent row that is not
+  active — `sleeping`, `answered` — and a shell row that has ended (`exited`,
+  `killed`) are hidden from the strip by default; the tab counter says how many
+  are hidden (`Subagents (2)  Shells (1)` counts the shown ones, a `+N` says the
+  hidden), and `a` shows every row (the key `/status` already uses for its
+  resting rows). While any is hidden, a row that waits on the person (`? waiting
+  for you`, a y/n) is never hidden. Same in web.
 
 ## Non-goals
 

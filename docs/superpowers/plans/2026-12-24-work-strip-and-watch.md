@@ -4,7 +4,7 @@ Spec: `docs/superpowers/specs/2026-12-24-work-strip-and-watch-design.md`.
 Branch: `next`. Whole-suite gate (`bun run typecheck && bun run test:gate`) once at
 the end; per task only the named files.
 
-## T1 — ↑ closes the strip whatever its row count
+## Task 1 — ↑ closes the strip whatever its row count
 
 Where: `src/assistant/command-panel.ts` (`panelKey`'s `up` branch drops `rows.length > 1`),
 `src/views/modals.ts` (`pickToken`: a one-row list with `upAtTopCloses` at cursor 0 still says
@@ -14,7 +14,7 @@ Tests: `src/assistant/__tests__/command-panel.test.ts` (the `single` case now cl
 (one subagent: `↑` closes the strip; two rows still walk first).
 Done: `bun test src/assistant/__tests__/command-panel.test.ts src/views/__tests__/modals.test.ts src/__tests__/work-picker.e2e.test.ts`.
 
-## T2 — the watch ticks while its node lives; working state line shimmers and ends with …
+## Task 2 — the watch ticks while its node lives; working state line shimmers and ends with …
 
 Where: `src/views/modals.ts` (watch state row: while `watch.working` and no `ask`, the state
 text is drawn through `Shimmer` with `TOOL_PULSE`; `src/assistant/watch.ts` `watchState` or the
@@ -28,7 +28,7 @@ pure helper is added, `src/__tests__/subagent-watch.e2e.test.ts` (a running view
 while watched with no key pressed; the tick stops after Esc).
 Done: `bun test src/views/__tests__/modals.test.ts src/__tests__/subagent-watch.e2e.test.ts`.
 
-## T3 — a click folds the watched rows
+## Task 3 — a click folds the watched rows
 
 Where: `src/views/modals.ts` (the watch `ScrollList` reports its layout and scroll — `onLayout`
 /`onScroll`/`onMetrics` into a `watchViewportRef` the plugin owns; the row renderer gets `hover`
@@ -40,7 +40,7 @@ nothing" flips: a click folds the watched block; a drag does not), `src/views/__
 as needed.
 Done: `bun test src/__tests__/subagent-watch.e2e.test.ts`.
 
-## T4 — the strip is a sheet inside the chat's own frame
+## Task 4 — the strip is a sheet inside the chat's own frame
 
 Where: `src/views/modals.ts` — `renderChatModal` draws a `look: 'bottom'` panel inside the chat
 box in the field strip's place (the field is not drawn while the strip is up): tab row, a dim
@@ -57,7 +57,7 @@ box; a two-row list draws a short strip; a long list caps at 12; field hidden), 
 `src/views/__tests__/` measure tests (`pendingChatRows`/`chatRoom` if they counted the strip).
 Done: `bun test src/views/__tests__/modals.test.ts src/__tests__/work-picker.e2e.test.ts`.
 
-## T5 — the strip stays while a child is watched
+## Task 5 — the strip stays while a child is watched
 
 Where: `src/plugins/assistant.ts` — `openKey` keeps the panel after `startWatch`/`openJobView`;
 the key handler gives the strip's own keys to the panel while it is up (↑↓ cursor, `⏎` opens,
@@ -71,7 +71,23 @@ Tests: `src/__tests__/work-picker.e2e.test.ts`, `src/__tests__/subagent-watch.e2
 is gone; `ctrl+o`/`x` still work in the watch with the strip up.
 Done: `bun test src/__tests__/work-picker.e2e.test.ts src/__tests__/subagent-watch.e2e.test.ts src/__tests__/subagent-requests-keys.e2e.test.ts`.
 
-## T6 — a session switched to keeps its place
+## Task 6 — the strip hides resting and ended rows
+
+Where: `src/assistant/work-panel.ts` (`workRows` gains an `activeOnly` option, or the
+plugin filters before calling: a subagent row whose detail is `sleeping`/`answered` and is
+not `asking` is hidden; a shell row whose state is an ended word is hidden; ended live
+subagents never reach the tree, so nothing else); `src/plugins/assistant.ts` (the strip's
+`rows()`/`tabs()` read one `activeOnly` flag that starts true, `a` toggles it, the tab
+labels count shown rows and say `+N` hidden; the strip's hint names `a all` while anything
+is hidden; the `↓` door still opens on any row — a session with only sleeping children
+still shows its strip with the tab counts).
+Tests: `src/assistant/__tests__/work-panel.test.ts` (hidden rules: sleeping/answered/ended
+hidden unless asking; `+N` counts), `src/__tests__/work-picker.e2e.test.ts` (a sleeping
+child is not a row; `a` shows it; an asking one is always shown; a shell that ended is
+hidden).
+Done: `bun test src/assistant/__tests__/work-panel.test.ts src/__tests__/work-picker.e2e.test.ts`.
+
+## Task 7 — a session switched to keeps its place
 
 Where: `src/views/modals.ts` — the conversation list is mounted per session (a `key` on
 `ChatMessages`/its `ScrollBox`, from a prop the plugin passes: the session's id), and it takes a
@@ -86,7 +102,7 @@ comes back at its end and follows; a switch after a long session starts at the e
 old offset), `src/__tests__/sessions.e2e.test.ts` as needed.
 Done: `bun test src/__tests__/view-memory.e2e.test.ts src/__tests__/sessions.e2e.test.ts`.
 
-## T7 — docs
+## Task 8 — docs
 
 Where: `docs/usage.md` (The hint row and the work strip; The work picker; Watching a subagent or
 task: the strip inside the frame, height by content, ↑ close on any list, the strip staying
