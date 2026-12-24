@@ -12,6 +12,7 @@ import type { ContextItem } from './screen-context.js';
 import type { TurnPart } from './step.js';
 import type { ViewRecord, ViewRenderers } from './views.js';
 import type { JournalEvent } from './journal.js';
+import type { RoundLimitKey } from './rounds.js';
 import type { SessionRow } from './sessions.js';
 import type { Conversation } from './conversation.js';
 
@@ -149,7 +150,7 @@ export interface TurnEnd {
   outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed' | 'done';
   stoppedBy?: string;            // the key glyph that stopped it: 'Esc', '^c'
   error?: string;
-  limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number };
+  limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number; key?: RoundLimitKey };
   // The loop guard's cut: the characters of the repeated run it dropped. The text before
   // the cut is the answer (`loopTurn` closes the turn beside it); a cut from the
   // answer's first characters kept nothing.
@@ -347,7 +348,7 @@ export interface ChildResult {
   outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed';
   text: string;                  // the child's final text, trimmed ('' when none)
   error?: string;                // the turn's error, when it failed
-  limit?: { rounds: number; lastStep: string; by?: 'tokens' };
+  limit?: { rounds: number; lastStep: string; by?: 'tokens'; key?: RoundLimitKey };
   // The loop guard's cut: the characters of the repeated run it dropped, named in the
   // result as a limit is.
   looped?: number;

@@ -8,16 +8,18 @@ import type { Conversation } from './conversation.js';
 import { memoryPromptBlock, type FactRow } from './memory-store.js';
 import { describePlan, type PromiseItem, type TodoItem } from './plan.js';
 import { instructionsBlock, type ProjectInstructions } from './project-instructions.js';
+import { limitKeyName, type RoundLimitKey } from './rounds.js';
 
 // How a turn that did not finish ends in the MODEL's history — an assistant message,
 // read as the model's own previous turn. A question left there unanswered was answered
 // with the next one: the model went back to what the person had stopped.
 export const STOPPED_TURN = '(Stopped by the person before I finished. I am not resuming this request unless they ask me to.)';
-// What the model's history says of a turn the host stopped at its limit — `ai.maxRounds`
-// or, with `tokens`, `ai.maxTurnTokens`: in the model's voice, where it stopped — so a
-// "continue" after it reads as picking up there.
-export function roundCapTurn(rounds: number, lastStep?: string, tokens?: number): string {
-  const limit = tokens !== undefined ? `${tokens} tokens, its budget for one turn (ai.maxTurnTokens)` : `${rounds} rounds, its limit for one turn (ai.maxRounds)`;
+// What the model's history says of a turn the host stopped at its limit — the round cap,
+// `ai.maxRounds` or `ai.taskRounds` (`limitKey`), or, with `tokens`, `ai.maxTurnTokens`:
+// in the model's voice, where it stopped — so a "continue" after it reads as picking up
+// there.
+export function roundCapTurn(rounds: number, lastStep?: string, tokens?: number, limitKey?: RoundLimitKey): string {
+  const limit = tokens !== undefined ? `${tokens} tokens, its budget for one turn (ai.maxTurnTokens)` : `${rounds} rounds, its limit for one turn (${limitKeyName(limitKey)})`;
   return `(The host stopped this turn after ${limit}${lastStep ? `; my last step was ${lastStep}` : ''}. The work is not finished: on "continue" I pick up from there.)`;
 }
 // What the model's history says of a turn the host stopped because the answer fell

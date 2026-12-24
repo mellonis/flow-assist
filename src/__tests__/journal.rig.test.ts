@@ -395,8 +395,8 @@ test('the journal keeps a turn stopped at a limit, a corrective round with its m
   const calls = events.map((e, i) => (e.t === 'call' ? i : -1)).filter((i) => i >= 0);
   expect(calls[0]!).toBeLessThan(at);
   expect(calls[1]!).toBeGreaterThan(at);
-  // The turn stopped at the round cap, with where.
-  expect(events.find((e) => e.t === 'end')).toMatchObject({ roundLimit: 3, lastStep: 'datetime {}' });
+  // The turn stopped at the round cap, with where — and which key held it.
+  expect(events.find((e) => e.t === 'end')).toMatchObject({ roundLimit: 3, lastStep: 'datetime {}', limitKey: 'maxRounds' });
 });
 
 test('a nameless call asked again is journaled as the markup event, with the blob as it was written', async () => {

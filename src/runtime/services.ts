@@ -323,7 +323,8 @@ export function createServices({ config, tools, repo, onExit, brainClient }: Cre
       // effective model) wins below.
       modelImages: modelTakesImages(config.ai, typeof opts?.model === 'string' ? opts.model : baseModel(config.ai)),
       // `ai.maxRounds` and `ai.maxTurnTokens` bound a turn; a caller that names its own
-      // keeps it.
+      // keeps it — and names its key with it (`maxRoundsKey`: a background task's
+      // `taskRounds`).
       maxRounds: maxRoundsOf(config.ai),
       maxTurnTokens: maxTurnTokensOf(config.ai),
       // The parallel keys (issue #181): whether the model is steered to several tool

@@ -2,7 +2,7 @@
 // the settings-file guard's own. Functions over a Conversation, which holds the state;
 // its methods call them, and the chat answers their events (AGENTS.md, "The chat — the contracts").
 import path from 'node:path';
-import { taskRoundsOf, transcriptSoFar, type ChatMessage, type compactConversation, type TokenUsage, type ToolRun } from './agent.js';
+import { taskRoundsOf, transcriptSoFar, type ChatMessage, type RoundLimitKey, type compactConversation, type TokenUsage, type ToolRun } from './agent.js';
 import type { AskQuestion } from './ask.js';
 import { HANDOFF_NOTE, RESUMED_NOTE, autoCompactLimits, overThreshold } from './compaction.js';
 import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
@@ -603,6 +603,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   let roundLimit = 0;
   let lastStep = '';
   let limitTokens: number | undefined; // set when the token budget ended the turn
+  // Which config key set the round cap this turn ran under: the shape's own (a background
+  // task's `ai.taskRounds`), else `ai.maxRounds`. The words that say where the turn
+  // stopped name it.
+  let roundLimitKey: RoundLimitKey = shape.taskCap ? 'taskRounds' : 'maxRounds';
   // The answer degenerated into a repeat and the guard stopped it (./loop-guard.ts):
   // `dropped` code units went, `tail` is the head of them — journaled as evidence,
   // never kept in the answer or the model's history. `channel` says whose stream the
@@ -695,8 +699,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // the next round, and its line comes with it. An unchanged list is the same bytes,
       // so a round without a change keeps the cached prefix.
       systemPrompt: sysParts ? () => chatSystem(sysParts, true) : workerSystem,
-      // 0 reaches the loop as no cap, not as a fall back to `ai.maxRounds`.
-      ...(shape.taskCap ? { maxRounds: taskRoundsOf(cfg.ai) } : {}),
+      // 0 reaches the loop as no cap, not as a fall back to `ai.maxRounds`. The key rides
+      // with the count, so the result says which key bounded the turn.
+      ...(shape.taskCap ? { maxRounds: taskRoundsOf(cfg.ai), maxRoundsKey: 'taskRounds' as const } : {}),
       // The claim seat's say on the round that would be the answer (./agent.ts): a
       // claim-shaped draft is fixed to name the verdict the session record holds —
       // read only from the record (`latestVerdict`), never parsed from an answer. The
@@ -1271,8 +1276,11 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     c.deps.pushLog(`[chat] ${q.slice(0, 40)}… → ${q.length} chars${images.length ? ` + ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`);
     roundLimit = Number((chatResult as { roundLimit?: number } | undefined)?.roundLimit ?? 0);
     lastStep = String((chatResult as { lastStep?: string } | undefined)?.lastStep ?? '');
-    const limited = chatResult as { limitBy?: string; turnTokens?: number } | undefined;
+    const limited = chatResult as { limitBy?: string; turnTokens?: number; limitKey?: RoundLimitKey } | undefined;
     limitTokens = limited?.limitBy === 'tokens' ? Number(limited.turnTokens ?? 0) : undefined;
+    // The result's own word when the loop ran out of rounds; a caller's chatLLM that
+    // answers without one falls back on the cap this turn was handed.
+    roundLimitKey = limited?.limitKey ?? (shape.taskCap ? 'taskRounds' : 'maxRounds');
     loopedInfo = (chatResult as { looped?: { dropped: number; tail: string; channel?: 'answer' | 'reasoning'; unit?: string } } | undefined)?.looped ?? null;
     const turn = (chatResult as { transcript?: ChatMessage[]; content?: string } | undefined);
     const reported = (chatResult as { usage?: TokenUsage } | undefined)?.usage;
@@ -1284,7 +1292,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(guardTail ?? (turn?.transcript?.length ? turn.transcript : [{ role: 'assistant', content: turn?.content ?? '' }])),
       // Stopped at the cap: the turn is closed in the model's history by the
       // host's line saying where, and the person is offered ⏎ continue.
-      ...(roundLimit ? [{ role: 'assistant', content: roundCapTurn(roundLimit, lastStep || undefined, limitTokens) } as ChatMessage] : []),
+      ...(roundLimit ? [{ role: 'assistant', content: roundCapTurn(roundLimit, lastStep || undefined, limitTokens, roundLimitKey) } as ChatMessage] : []),
       // Stopped for looping: the kept head is the answer, closed by the host's line
       // saying what was cut — the dropped repetition never goes back to the model. No
       // head kept (`at === 0`) is said as that, never as "the text above". A cut of the
@@ -1365,7 +1373,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // reported usage; a turn that reported nothing keeps both fields absent.
       ...(turnSplit ? { model: c.effectiveModel(), usage: turnSplit } : {}),
       ...(aborted ? { stopped: c.stopKey || keyGlyph('escape') } : {}), ...(failed ? { failed: failure } : {}),
-      ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
+      ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : { limitKey: roundLimitKey }) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),
       ...(loopedInfo?.channel ? { channel: loopedInfo.channel } : {}),
       // How far the thinking ran this turn — the stream's chars (secret-redacted as
@@ -1410,7 +1418,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // above what the turn did after it. (An answer is always the turn's last
       // message: `onLiveCommit` puts it on a fresh one under a block.)
       if ((aborted || failed || roundLimit) && at >= 0 && at < next.length - 1) { next.push({ role: 'assistant', content: '' }); at = next.length - 1; }
-      if (at >= 0) next[at] = { ...next[at]!, duration: finalMs, endedAt: Date.now(), ...(spent ? { tokens: spent } : {}), ...(cachedSpent ? { cached: cachedSpent } : {}), ...(aborted ? { stopped: true, ...(c.stopKey ? { stoppedBy: c.stopKey } : {}) } : {}), ...(roundLimit ? { roundLimit, ...(lastStep ? { roundLimitAt: lastStep } : {}), ...(limitTokens !== undefined ? { roundLimitTokens: limitTokens } : {}) } : {}), ...(loopedInfo ? { looped: loopedInfo.dropped, ...(loopedInfo.channel ? { channel: loopedInfo.channel } : {}) } : {}) };
+      if (at >= 0) next[at] = { ...next[at]!, duration: finalMs, endedAt: Date.now(), ...(spent ? { tokens: spent } : {}), ...(cachedSpent ? { cached: cachedSpent } : {}), ...(aborted ? { stopped: true, ...(c.stopKey ? { stoppedBy: c.stopKey } : {}) } : {}), ...(roundLimit ? { roundLimit, ...(lastStep ? { roundLimitAt: lastStep } : {}), ...(limitTokens !== undefined ? { roundLimitTokens: limitTokens } : { roundLimitKey }) } : {}), ...(loopedInfo ? { looped: loopedInfo.dropped, ...(loopedInfo.channel ? { channel: loopedInfo.channel } : {}) } : {}) };
       return next;
     });
     // Empty answer: the model gave only reasoning but no final text — say so
@@ -1469,7 +1477,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ms: finalMs,
       ...(aborted ? { stoppedBy: c.stopKey || keyGlyph('escape') } : {}),
       ...(failed ? { error: failure } : {}),
-      ...(roundLimit ? { limit: { rounds: roundLimit, lastStep, ...(limitTokens !== undefined ? { by: 'tokens' as const, turnTokens: limitTokens } : {}) } } : {}),
+      ...(roundLimit ? { limit: { rounds: roundLimit, lastStep, ...(limitTokens !== undefined ? { by: 'tokens' as const, turnTokens: limitTokens } : { key: roundLimitKey }) } } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, ...(loopedInfo.channel ? { channel: loopedInfo.channel } : {}) } : {}),
       ...(spent ? { tokens: spent } : {}),
       ...(cachedSpent ? { cached: cachedSpent } : {}),

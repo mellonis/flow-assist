@@ -769,7 +769,8 @@
     a new turn and reads them there, a failed one's queue comes back into the field
     (`restoreQueue`) and nothing runs right after a request failed. **So does a turn
     that ended at a limit**
-    (`ai.maxRounds`, `ai.maxTurnTokens`; `afterTurn`'s `atLimit`) when nothing is
+    (`ai.maxRounds` or a task's `ai.taskRounds`, `ai.maxTurnTokens`; `afterTurn`'s
+    `atLimit`) when nothing is
     queued: a follow-up turn would take the place of its `⏎ continue` offer, which
     stays, and the continued turn reads the landed rows. A queued message still goes
     out after a limit and carries them, as after any turn.

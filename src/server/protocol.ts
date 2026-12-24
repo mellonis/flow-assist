@@ -51,7 +51,7 @@ export interface EndData {
   outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed' | 'done';
   stoppedBy?: string;
   error?: string;
-  limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number };
+  limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number; key?: import('../assistant/rounds.js').RoundLimitKey };
   // The loop guard's cut: the characters of the repeated run it dropped.
   looped?: number;
   // The stream the guard cut — `'reasoning'` when the thinking ran away or looped; a

@@ -1036,7 +1036,16 @@ test('the round cap is 150 by default, and a capped turn says its last step', as
   expect(n).toBe(MAX_ROUNDS_DEFAULT);
   expect(MAX_ROUNDS_DEFAULT).toBe(150);
   expect(res.roundLimit).toBe(150);
+  expect(res.limitKey).toBe('maxRounds');
   expect(res.lastStep).toBe('no_such_tool {"n":1}');
+});
+
+test('a turn whose caller named its cap says which key held it', async () => {
+  let n = 0;
+  const chatRound = async () => { n++; return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: '{}' }] }; };
+  const res = await agentChat([{ role: 'user', content: 'loop' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound, maxRounds: 2, maxRoundsKey: 'taskRounds' });
+  expect(res.roundLimit).toBe(2);
+  expect(res.limitKey).toBe('taskRounds');
 });
 
 test('ai.maxRounds and ai.maxTurnTokens: whole numbers, 0 for none, else the default', () => {

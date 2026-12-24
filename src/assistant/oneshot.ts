@@ -1,6 +1,7 @@
 // The one-shot prompt's conversation (`flow-assist "<prompt>"`, AGENTS.md "CLI"): what it
 // is handed, and what the end of its one turn means on the command line.
 import { redactSecrets } from './secrets.js';
+import { limitKeyName } from './rounds.js';
 import type { TurnEnd } from './conversation-types.js';
 
 // What the one-shot prints and how it exits, from how its turn ended — decided by the
@@ -8,7 +9,8 @@ import type { TurnEnd } from './conversation-types.js';
 // list):
 // - an answer: the answer on stdout, exit 0 — a turn that ended with reasoning and no
 //   text prints an empty line;
-// - a limit (`ai.maxRounds`, `ai.maxTurnTokens`): said on stderr, exit 2;
+// - a limit (`ai.maxRounds`, `ai.maxTurnTokens`): said on stderr, exit 2 — the rounds
+//   carry the key that bounded them (a one-shot runs a session's own cap, `ai.maxRounds`);
 // - a failure: the error on stderr, as the command line prints any error, exit 1;
 // - nothing sent (`end` null: an empty prompt): said on stderr, exit 1.
 // An answer the loop guard cut carries one stderr line beside all of these. The text
@@ -41,7 +43,7 @@ function turnOutcome(end: TurnEnd | null, answer: string): OneShotOutcome {
 
 // The limit a turn stopped at, as the journal's export says it.
 export function limitLine(limit: NonNullable<TurnEnd['limit']>): string {
-  const what = limit.by === 'tokens' ? `${limit.turnTokens ?? 0} tokens (ai.maxTurnTokens)` : `${limit.rounds} rounds (ai.maxRounds)`;
+  const what = limit.by === 'tokens' ? `${limit.turnTokens ?? 0} tokens (ai.maxTurnTokens)` : `${limit.rounds} rounds (${limitKeyName(limit.key)})`;
   return `flow-assist: stopped after ${what} — no answer${limit.lastStep ? `; last step: ${limit.lastStep}` : ''}`;
 }
 

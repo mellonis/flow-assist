@@ -1727,7 +1727,7 @@ export class Conversation {
           ...(end?.error ? { error: end.error } : {}),
           ...(end?.looped ? { looped: end.looped } : {}),
           ...(end?.channel ? { channel: end.channel } : {}),
-          ...(outcome === 'limit' && end?.limit ? { limit: { rounds: end.limit.rounds, lastStep: end.limit.lastStep, ...(end.limit.by ? { by: end.limit.by } : {}) } } : {}),
+          ...(outcome === 'limit' && end?.limit ? { limit: { rounds: end.limit.rounds, lastStep: end.limit.lastStep, ...(end.limit.by ? { by: end.limit.by } : {}), ...(end.limit.key ? { key: end.limit.key } : {}) } } : {}),
         };
       } catch (e) {
         return { outcome: 'failed', text: '', error: e instanceof Error ? e.message : String(e) };

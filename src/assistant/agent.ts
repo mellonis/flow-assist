@@ -30,9 +30,10 @@ import { thinkingBody, type Thinking } from './thinking.js';
 import { ANTHROPIC_CONTENT, REQUEST_TAIL, anthropicChatRound, anthropicCompact, summaryHistory } from './anthropic.js';
 import { compactionInstruction, retryNote, summaryProblem } from './compaction.js';
 import { claimedToolNames, hasToolMarkup, markupToolNames, stripToolMarkup } from './tool-markup.js';
-import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT } from './rounds.js';
+import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, type RoundLimitKey } from './rounds.js';
 
-export { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, TASK_ROUNDS_DEFAULT, maxRoundsOf, maxTurnTokensOf, taskRoundsOf, parallelToolCallsOf, parallelRunsOf } from './rounds.js';
+export { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, TASK_ROUNDS_DEFAULT, limitKeyName, maxRoundsOf, maxTurnTokensOf, taskRoundsOf, parallelToolCallsOf, parallelRunsOf } from './rounds.js';
+export type { RoundLimitKey } from './rounds.js';
 import { estimateTokens } from './context-meter.js';
 import { CEILING_FALLBACK, THINKING_CAP_DEFAULT, type ThinkingConfig } from './llm-endpoint.js';
 import {
@@ -155,6 +156,9 @@ export interface AgentResult {
   lastStep?: string;
   limitBy?: 'tokens';
   turnTokens?: number;
+  // With `roundLimit` and no `limitBy`: which config key held the round cap that stopped
+  // the turn (`maxRoundsKey` of this call), so the words name the key that bounded it.
+  limitKey?: RoundLimitKey;
   // A stream degenerated into a repeat (or the thinking ran past its length cap) and the
   // round stopped itself: the text before that is the kept head, and this says what was
   // cut. `channel` is the stream that tripped — `answer` or `reasoning`. `dropped` is
@@ -193,8 +197,11 @@ export interface AgentOpts {
   onTool?: (name: string, args: string) => void;
   toolCtx?: ToolCtx;
   // What bounds the turn (./rounds.ts): at most `maxRounds` requests (0 — no cap) and
-  // `maxTurnTokens` tokens spent across them (0 — no budget).
+  // `maxTurnTokens` tokens spent across them (0 — no budget). `maxRoundsKey` says which
+  // config key that count came from (`ai.taskRounds` for a background task, `ai.maxRounds`
+  // for every other turn); the result carries it as `limitKey`.
   maxRounds?: number;
+  maxRoundsKey?: RoundLimitKey;
   maxTurnTokens?: number;
   // How far one round's thinking may run before the run guard cuts it, in characters
   // (`ai.models.<id>.maxThinkingChars` through `thinkingCapFor`, ./llm-endpoint.ts);
@@ -912,6 +919,7 @@ export async function agentChat(
     onTool = () => {},
     toolCtx = {},
     maxRounds = MAX_ROUNDS_DEFAULT,
+    maxRoundsKey = 'maxRounds',
     maxTurnTokens = MAX_TURN_TOKENS_DEFAULT,
     onProcess = () => {},
     extraTools = [],
@@ -1761,7 +1769,7 @@ export async function agentChat(
   }
   return {
     content, process, toolRuns, transcript: current.slice(turnStart),
-    ...(answered ? {} : { roundLimit: rounds, ...(lastStep ? { lastStep } : {}), ...(limitBy ? { limitBy, turnTokens: spent } : {}) }),
+    ...(answered ? {} : { roundLimit: rounds, ...(lastStep ? { lastStep } : {}), ...(limitBy ? { limitBy, turnTokens: spent } : { limitKey: maxRoundsKey }) }),
     ...(looped ? { looped } : {}),
     ...(thinkingStreamed ? { reasoningChars: thinkingStreamed } : {}),
     ...(usage ? { usage } : {}),

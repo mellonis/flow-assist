@@ -4276,3 +4276,16 @@ test('a path row draws its display name — the segment being chosen — and pad
   expect(lines[1]!.indexOf('the fe tree')).toBe(7);
   handle.unmount();
 });
+
+test('the round-cap row names the config key that stopped the turn', () => {
+  // A session's turn, a background task's own cap (`ai.taskRounds`) and a message stored
+  // before the key was carried — the last reads `ai.maxRounds`, as it always did.
+  const o: RowOpts = { wrap: 80, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {} };
+  const drawn = (m: Record<string, unknown>): string => chatRows([{ role: 'assistant', content: '', ...m } as never], o)
+    .map((r) => (r.spans ?? []).map((sp) => String(sp.text ?? '')).join('')).join('\n');
+  expect(drawn({ roundLimit: 3, roundLimitAt: 'datetime {}' })).toContain('stopped after 3 rounds (ai.maxRounds) — ⏎ continue · last: datetime {}');
+  expect(drawn({ roundLimit: 3, roundLimitAt: 'datetime {}', roundLimitKey: 'maxRounds' })).toContain('stopped after 3 rounds (ai.maxRounds) — ⏎ continue · last: datetime {}');
+  expect(drawn({ roundLimit: 12, roundLimitAt: 'read_file {}', roundLimitKey: 'taskRounds' })).toContain('stopped after 12 rounds (ai.taskRounds) — ⏎ continue · last: read_file {}');
+  // The token budget's row is untouched: it names `ai.maxTurnTokens` alone.
+  expect(drawn({ roundLimit: 3, roundLimitTokens: 2_000_000 })).toContain('stopped after 2.0M tokens (ai.maxTurnTokens) — ⏎ continue');
+});

@@ -91,6 +91,7 @@ import { redactDeep } from './secrets.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatBytes } from './session-picker.js';
+import { limitKeyName } from './rounds.js';
 import { VIEW_CAPS, fence, resolveRenderer, type ViewRecord, type ViewRenderers } from './views.js';
 import { readParts } from './step.js';
 import { capStoredThinking } from './reasoning-cap.js';
@@ -608,7 +609,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
       case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} ${ev.asleep === true ? 'paused' : outcomeWord(ev)} (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
       case 'end': {
         if (typeof ev.cut === 'string' && ev.cut) out.push(`**Assistant**${at} (cut off)`, '', nd(ev.cut), '');
-        const how = [ev.stopped ? `stopped (${nd(String(ev.stopped))})` : '', ev.looped ? (ev.channel === 'reasoning' ? 'stopped (the thinking ran away)' : 'stopped (the answer looped)') : '', ev.failed ? `failed: ${nd(String(ev.failed))}` : '', ev.roundLimit ? `stopped after ${ev.limitBy === 'tokens' ? `${String(ev.turnTokens)} tokens (ai.maxTurnTokens)` : `${String(ev.roundLimit)} rounds (ai.maxRounds)`} — no answer${ev.lastStep ? `; last step: ${nd(String(ev.lastStep))}` : ''}` : ''].filter(Boolean);
+        const how = [ev.stopped ? `stopped (${nd(String(ev.stopped))})` : '', ev.looped ? (ev.channel === 'reasoning' ? 'stopped (the thinking ran away)' : 'stopped (the answer looped)') : '', ev.failed ? `failed: ${nd(String(ev.failed))}` : '', ev.roundLimit ? `stopped after ${ev.limitBy === 'tokens' ? `${String(ev.turnTokens)} tokens (ai.maxTurnTokens)` : `${String(ev.roundLimit)} rounds (${limitKeyName(ev.limitKey)})`} — no answer${ev.lastStep ? `; last step: ${nd(String(ev.lastStep))}` : ''}` : ''].filter(Boolean);
         if (how.length) out.push(`*${how.join(' · ')}*`, '');
         break;
       }

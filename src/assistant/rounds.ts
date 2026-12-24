@@ -18,6 +18,18 @@ export const MAX_ROUNDS_DEFAULT = 150;
 export const MAX_TURN_TOKENS_DEFAULT = 2_000_000;
 export const TASK_ROUNDS_DEFAULT = 12;
 
+// Which key a turn's round cap came from: a background task's cap is `ai.taskRounds`,
+// every other turn's `ai.maxRounds` (`conversation-turn.ts`'s `taskCap`). The chat, the
+// journal, the one-shot and the model's own closing line name the key that stopped the
+// turn — a raised `ai.maxRounds` never reads as the cap of a task it does not bound.
+export type RoundLimitKey = 'taskRounds' | 'maxRounds';
+
+// The key's name as the words write it. Reads what a stored message or a journal row
+// carries: anything but `taskRounds` names `ai.maxRounds`.
+export function limitKeyName(key: unknown): 'ai.taskRounds' | 'ai.maxRounds' {
+  return key === 'taskRounds' ? 'ai.taskRounds' : 'ai.maxRounds';
+}
+
 // A whole number at or above `floor` (0 unless said), else the default: a hand-edited
 // value that is not one never becomes NaN or a negative bound.
 export const wholeOrDefault = (n: unknown, dflt: number, floor = 0): number => (typeof n === 'number' && Number.isInteger(n) && n >= floor ? n : dflt);

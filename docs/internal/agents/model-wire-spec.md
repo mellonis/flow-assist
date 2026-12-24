@@ -693,7 +693,7 @@ that every later message fails too. A background task never gets images.
   copies the last answer's code block (`/copy answer` — all of it).
 - **Two limits bound a turn; the one reached first ends it, says where, and one key
   carries it on** (`src/assistant/rounds.ts`; `services.chatLLM` applies both, and a
-  caller naming its own keeps it: a background task takes `ai.taskRounds` — `taskRoundsOf`, `TASK_ROUNDS_DEFAULT` = 12, 0 no cap — through the `taskCap` of its turn shape). `ai.maxRounds`
+  caller naming its own keeps it: a background task takes `ai.taskRounds` — `taskRoundsOf`, `TASK_ROUNDS_DEFAULT` = 12, 0 no cap — through the `taskCap` of its turn shape, and names that key in `maxRoundsKey`). `ai.maxRounds`
   (`maxRoundsOf`, `MAX_ROUNDS_DEFAULT` = 150) — requests per turn, a guard against a
   loop that never ends, high enough for long ordinary work; 0 is no round cap.
   `ai.maxTurnTokens` (`maxTurnTokensOf`, `MAX_TURN_TOKENS_DEFAULT` = 2000000) — tokens
@@ -710,8 +710,12 @@ that every later message fails too. A background task never gets images.
   the model's to set). `agentChat` reports `roundLimit` (rounds taken) when the loop ends
   with no round that was an answer, with `lastStep` — the last round's calls,
   `name {args}`, cut to 80 — and, when the budget ended it, `limitBy: 'tokens'` and
-  `turnTokens`. The chat draws `stopped after N rounds (ai.maxRounds) — ⏎ continue ·
-  last: <lastStep>` (or `stopped after 2.0M tokens (ai.maxTurnTokens) — …`; the key
+  `turnTokens`, else `limitKey` (`maxRoundsKey`: `'taskRounds'` for a background task,
+  `'maxRounds'` for every other turn; `limitKeyName` writes the name). The chat draws
+  `stopped after N rounds (ai.maxRounds) — ⏎ continue · last: <lastStep>` — naming that
+  key: `(ai.taskRounds)` for a background task, carried as the row's `roundLimitKey`,
+  the journal `end` event's `limitKey` and the outcome's `limit.key` — (or
+  `stopped after 2.0M tokens (ai.maxTurnTokens) — …`; the key
   before the step, so a narrow row cuts the step) in the warn colour, in the
   conversation (not as a dim line under the field, which the wall of grey above it
   would hide), and closes the turn in the model's history with the host's line in the

@@ -36,6 +36,7 @@ import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFoo
 import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
+import { limitKeyName } from '../assistant/rounds.js';
 import { sessionWhen } from '../assistant/session-text.js';
 import { headLabel } from '../assistant/conversation-types.js';
 import type { QueuedData, SessionRow } from '../server/protocol.js';
@@ -94,6 +95,9 @@ interface ChatMsg {
   roundLimitAt?: string;
   // Set when it was the token budget (`ai.maxTurnTokens`) that stopped it: the tokens spent.
   roundLimitTokens?: number;
+  // The config key whose round cap stopped it: a background task's `ai.taskRounds`, every
+  // other turn's `ai.maxRounds` (absent, `ai.maxRounds`).
+  roundLimitKey?: 'taskRounds' | 'maxRounds';
   duration?: number;
   stopped?: boolean;
   // The cap of the key that stopped the turn when it was not Esc (`^c`). A session
@@ -1670,7 +1674,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         // The key comes before the last step, so a narrow row cuts the step, never the key.
         const last = typeof m.roundLimitAt === 'string' && m.roundLimitAt ? ` · last: ${m.roundLimitAt}` : '';
         const spent = Number(m.roundLimitTokens);
-        const limit = Number.isFinite(spent) && m.roundLimitTokens !== undefined ? `${tokenCount(spent)} tokens (ai.maxTurnTokens)` : `${Number(m.roundLimit)} rounds (ai.maxRounds)`;
+        const limit = Number.isFinite(spent) && m.roundLimitTokens !== undefined ? `${tokenCount(spent)} tokens (ai.maxTurnTokens)` : `${Number(m.roundLimit)} rounds (${limitKeyName(m.roundLimitKey)})`;
         rows.push({ role, limit: true, first: true, spans: [{ text: cutStep(`stopped after ${limit} — ${CAP.enter} continue${last}`, inner) }] });
       }
       // The answer, exactly as written — the rows the round was drawn with while it

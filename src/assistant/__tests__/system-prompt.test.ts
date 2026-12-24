@@ -81,6 +81,8 @@ test('the memory block lists the index and leaves out a fact changed outside flo
 test('the closing lines of an unfinished turn', () => {
   expect(STOPPED_TURN).toContain('Stopped by the person');
   expect(roundCapTurn(12, 'read_file')).toContain('after 12 rounds, its limit for one turn (ai.maxRounds); my last step was read_file');
+  // A background task's cap names its own key.
+  expect(roundCapTurn(12, 'read_file', undefined, 'taskRounds')).toContain('after 12 rounds, its limit for one turn (ai.taskRounds); my last step was read_file');
   expect(roundCapTurn(12, undefined, 5000)).toContain('5000 tokens, its budget for one turn (ai.maxTurnTokens)');
   expect(failedTurn('  LLM 500\n boom ')).toBe('(This turn failed before I could finish: LLM 500 boom.)');
   expect(failedTurn('')).toBe('(This turn failed before I could finish.)');

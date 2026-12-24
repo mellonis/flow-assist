@@ -1349,9 +1349,11 @@ Two limits bound one turn, and whichever is reached first ends it: `ai.maxRounds
 the requests a turn may make (150 by default; 0 is no cap), and `ai.maxTurnTokens`,
 the tokens its requests spend together (2,000,000 by default — each prompt without the
 part read from the provider's cache, plus the answer; 0 is no budget). A background
-task has its own round cap, `ai.taskRounds` (12 by default; 0 is no cap). The chat then says where the turn stopped — `stopped after 150
-rounds (ai.maxRounds) — ⏎ continue · last: <the last call>`, or `stopped after 2.0M
-tokens (ai.maxTurnTokens) — …` — and Enter on the empty field, whose own row then reads
+task has its own round cap, `ai.taskRounds` (12 by default; 0 is no cap). The chat then
+says where the turn stopped, naming the key that bounded it — `stopped after 150
+rounds (ai.maxRounds) — ⏎ continue · last: <the last call>`, `stopped after 12 rounds
+(ai.taskRounds) — ⏎ continue · last: <the last call>` for a background task, or
+`stopped after 2.0M tokens (ai.maxTurnTokens) — …` — and Enter on the empty field, whose own row then reads
 `⏎ continue`, sends "continue", so the assistant carries on where it stopped. Both
 limits are yours to set, `ai.taskRounds` too; the assistant cannot change them.
 

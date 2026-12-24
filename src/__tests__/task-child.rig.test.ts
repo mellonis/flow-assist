@@ -206,6 +206,9 @@ test('a child stopped at its twelve rounds returns `limit` with its last step', 
   expect(result.text).toBe('');
   expect(result.limit?.rounds).toBe(12);
   expect(result.limit?.lastStep).toContain('datetime');
+  // The cap is the task's own key, and the model's history names that key.
+  expect(result.limit?.key).toBe('taskRounds');
+  expect(String(child.api.at(-1)?.content)).toContain('after 12 rounds, its limit for one turn (ai.taskRounds)');
   // A run stopped at its round limit sleeps like every other ended run.
   expect(child.closed).toBe(false);
   expect(child.idle).toBe(true);
@@ -221,6 +224,7 @@ test('ai.taskRounds sets the round cap of a task', async () => {
   const result = await run();
   expect(model.requests.length).toBe(3);
   expect(result.limit?.rounds).toBe(3);
+  expect(result.limit?.key).toBe('taskRounds');
 });
 
 test('ai.taskRounds 0 is no round cap for a task: it does not fall back to ai.maxRounds', async () => {
@@ -250,8 +254,9 @@ test('a subagent keeps ai.maxRounds and ignores ai.taskRounds', async () => {
   model.script(...loop(20));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false, taskRounds: 3, maxRounds: 5 } });
   const { run } = startFrom(rig, { kind: 'subagent', label: 'S', prompt: 'loop', by: 'person' });
-  await run();
+  const result = await run();
   expect(model.requests.length).toBe(5);
+  expect(result.limit?.key).toBe('maxRounds');
 });
 
 test('a write declined in a task started read-only tells the model so', async () => {

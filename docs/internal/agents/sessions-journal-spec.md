@@ -431,7 +431,9 @@
     text as it came (the evidence the screen and the history never keep).
   - `compact` — the summary and its row, `auto` when the chat compacted by itself;
     `end` — how the turn ended: duration, tokens, stopped or failed, `roundLimit` with
-    `lastStep` (and `limitBy: 'tokens'`, `turnTokens` when the token budget ended it),
+    `lastStep` (and `limitBy: 'tokens'`, `turnTokens` when the token budget ended it;
+    else `limitKey` — `'taskRounds'` or `'maxRounds'`, the key whose cap stopped it,
+    written as `(ai.taskRounds)` / `(ai.maxRounds)` by `/export`),
     `looped` — the code units the loop guard's hit dropped — with `loopTail`, the text
     from the run's start (at most 2 000 characters) — and `channel` (`'reasoning'` when
     the thinking ran away or looped; a row with no `channel` reads as `answer`).

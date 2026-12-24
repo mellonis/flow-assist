@@ -546,7 +546,12 @@ past incident may motivate a rule; keep the rule, drop the incident.
 - **Two limits bound a turn** (`src/assistant/rounds.ts`): `ai.maxRounds`
   (150) and `ai.maxTurnTokens` (2 000 000); the one reached first ends it,
   says where, and `⏎ continue` carries the work on (`CONTINUE_WORD`). A
-  background task takes `ai.taskRounds` (12). **A looped answer is stopped
+  background task takes `ai.taskRounds` (12). **The words name the key that
+  bounded the turn** (`limitKeyName`): a background task's line reads
+  `stopped after 12 rounds (ai.taskRounds)`, every other turn's
+  `(ai.maxRounds)` — from `limitKey` on the agent result through the row
+  (`roundLimitKey`), the journal's `end` event, the outcome's `limit.key`, the
+  model's own `roundCapTurn` line and the one-shot's stderr. **A looped answer is stopped
   where the repeat began** (`loop-guard.ts`: an exact 1–32 code-unit repeat,
   400 code units of run) and the same `continue` carries it on; the guard is
   always on and has no config key.

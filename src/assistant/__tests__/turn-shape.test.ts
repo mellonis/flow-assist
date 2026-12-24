@@ -32,6 +32,8 @@ test('a task turn: the worker prompt, twelve rounds, no tail, no boundary, no re
   expect(first.content.startsWith(workerPrompt('do it'))).toBe(true);
   expect(o.systemPrompt()).toBe(workerPrompt('do it'));
   expect(o.maxRounds).toBe(12);
+  // The key rides with the count: a task's cap is `ai.taskRounds`.
+  expect(o.maxRoundsKey).toBe('taskRounds');
   expect(o.requestTail).toBeUndefined();
   expect(o.beforeRequest).toBeUndefined();
   expect(o.toolCtx.recall).toBeUndefined();
