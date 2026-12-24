@@ -327,8 +327,10 @@ test('a parked session lands a failed result rows-only', () => {
       throw new Error('no model in this test');
     }) as never,
   }));
-  // A failed result delivered while the conversation's own work runs waits in the inbox —
-  // exactly what a left session carries when the park finds it.
+  // A failed result delivered while the conversation's own work runs waits in the inbox.
+  // With `ai.backgroundFollowUp` off the landing starts no turn, so the session is
+  // quiescent and the park lands the result as rows.
+  (c.deps.config().ai as Record<string, unknown>).backgroundFollowUp = false;
   c.busy = true;
   c.deliver({ kind: 'result', from: { key: 'k1', label: 'scout', what: 'subagent' }, text: 'scout failed:\nthe provider refused', quiet: false, childOutcome: 'failed' });
   c.busy = false;
@@ -339,6 +341,30 @@ test('a parked session lands a failed result rows-only', () => {
   expect(c.api.some((m) => m.role === 'bg' && String(m.content).includes('<child-result n='))).toBe(true);
   expect(requests).toEqual([]); // no turn, no crash
   expect(c.closed).toBe(true);
+  c.close('exit');
+});
+
+test('a session whose inbox would wake it is not quiescent: park refuses it and the result waits', () => {
+  const registry = new ConversationRegistry({ canAsk: false, notify: () => {} } as unknown as RegistryInit);
+  const requests: Wire[] = [];
+  const c = new Conversation(fakeDeps({
+    chatLLM: (async (wire: Wire) => {
+      requests.push(wire.map((m) => ({ ...m })));
+      throw new Error('no model in this test');
+    }) as never,
+  }));
+  // The same inbox with `ai.backgroundFollowUp` on: the landing would start a turn of
+  // its own, so the session is not quiescent — the park throws instead of closing a
+  // session whose turn is about to run.
+  c.busy = true;
+  c.deliver({ kind: 'result', from: { key: 'k1', label: 'scout', what: 'subagent' }, text: 'scout failed:\nthe provider refused', quiet: false, childOutcome: 'failed' });
+  c.busy = false;
+  expect(c.inbox).toHaveLength(1);
+  expect(c.inboxWantsTurn()).toBe(true);
+  expect(() => registry.park(c)).toThrow('registry.park: the conversation still has work of its own');
+  expect(c.inbox).toHaveLength(1); // still waiting, nothing landed
+  expect(c.closed).toBe(false);
+  expect(requests).toEqual([]);
   c.close('exit');
 });
 
