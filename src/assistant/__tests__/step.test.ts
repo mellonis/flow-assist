@@ -211,4 +211,12 @@ test('a leading bold title is disclosure metadata, not body', () => {
   expect(reasoningSummary('**Checking the clock**')).toEqual({ title: 'Checking the clock', body: '' });
   expect(reasoningSummary('**Important:** keep this.')).toEqual({ title: null, body: '**Important:** keep this.' });
   expect(reasoningSummary('Plain reasoning.')).toEqual({ title: null, body: 'Plain reasoning.' });
+  // A title still being written is the title as far as it is written: the header names
+  // it from the first character and the body stays empty, so the title draws no body
+  // row it would have to give back at its closing `**`.
+  expect(reasoningSummary('**Checking the clock')).toEqual({ title: 'Checking the clock', body: '' });
+  expect(reasoningSummary('**Checking the clock*')).toEqual({ title: 'Checking the clock', body: '' });
+  expect(reasoningSummary('**')).toEqual({ title: null, body: '' });
+  // An opening run with a blank line after it and no closing `**` is no title at all.
+  expect(reasoningSummary('**Checking the clock\n\nThe date first.')).toEqual({ title: null, body: '**Checking the clock\n\nThe date first.' });
 });

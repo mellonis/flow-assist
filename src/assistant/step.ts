@@ -60,12 +60,18 @@ export function notesSaid(mode: NotesMode): string {
 
 // A reasoning summary that starts with a bolded title block — "**Checking the
 // clock**\n\n<body>" — keeps that title as disclosure metadata, so the header can
-// name the thought while its markdown body streams separately.
+// name the thought while its markdown body streams separately. A title still being
+// written — the opening `**` and what follows it, with no closing `**` yet — is the
+// title as far as it has been written and leaves the body empty: the title belongs to
+// the header from its first character, so a line named there takes no row from the
+// body, and a body that never draws the title draws nothing it has to give back.
 export function reasoningSummary(text: string): { title: string | null; body: string } {
   const content = text.trim();
-  const match = content.match(/^\*\*([^*\n]+)\*\*(?:\r?\n\r?\n|$)/);
-  if (!match) return { title: null, body: content };
-  return { title: match[1]!.trim(), body: content.slice(match[0].length).trimEnd() };
+  const closed = content.match(/^\*\*([^*\n]+)\*\*(?:\r?\n\r?\n|$)/);
+  if (closed) return { title: closed[1]!.trim(), body: content.slice(closed[0].length).trimEnd() };
+  const writing = content.match(/^\*\*([^*\n]*)\*?$/);
+  if (writing) return { title: writing[1]!.trim() || null, body: '' };
+  return { title: null, body: content };
 }
 
 // ─── The parts of a turn ──────────────────────────────────────────────────────

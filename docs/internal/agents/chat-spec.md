@@ -1010,10 +1010,13 @@ that the window is gone.
     top of the turn. In `step` each folds to a header a click or `^o` opens; in `open`
     they are always open. The header is `thinking` while the turn is still running and
     `thought` once it has moved on; a leading `**Title**` paragraph becomes the header's
-    name (`reasoningSummary`). A session saved
-    by a host that kept reasoning only as one field holds no reasoning parts: its
+    name (`reasoningSummary`). The title is the header's from its first character:
+    an opening `**` run still being written names the header and leaves the body
+    empty, so a title never draws body rows that naming it takes back — the transcript
+    hangs at its end, and a row that returned would move every row above it. A session
+    saved by a host that kept reasoning only as one field holds no reasoning parts: its
     aggregate `reasoning` draws once, in a `foldId(at, 'thinking')` block, above the
-    turn's parts.
+    turn's parts, under the same head a thought part draws.
   - **Round bookkeeping lives outside the state updaters.** Whether the round being
     streamed carries a call is a field of the conversation (`roundTools`), set by `onRoundKind`, read by
     `onLive` when it FIRES and handed to its updater, reset by `onLiveCommit`. The

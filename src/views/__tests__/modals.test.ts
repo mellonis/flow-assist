@@ -2866,6 +2866,51 @@ test('a thought says thinking… while it is being written and thought once done
   expect(live({ role: 'assistant', content: '', duration: 5, parts: [{ kind: 'reasoning', text: 'hm' }] })).toEqual(['thought']);
 });
 
+// The title a thought opens with — "**Checking the clock**\n\n…" — names its header, and
+// it does so from its first character: the text a title streams in as is never drawn as
+// body rows that naming it would then take away. The transcript is anchored at its end,
+// so a row that goes back moves every row above it: the count only ever grows.
+test('a title streaming in never takes rows back when its closing ** names it', () => {
+  const text = '**Checking the clock and comparing it with the log of every file that mentions it**\n\nThe date first.';
+  for (const notes of ['open', 'step'] as const) {
+    // Everything open (`^o`): the thought draws its body whichever way the notes fold.
+    const folds = { open: true, except: new Set<string>(), settled: new Set<string>() };
+    const o: RowOpts = { wrap: 40, folds, viewLines: 20, notes, detailsKey: '^o', renderers: {}, now: 0, palette: {} };
+    const rowsOf = (m: object) => chatRows([m] as never, o);
+    let prev = -1;
+    for (let i = 1; i <= text.length; i++) {
+      const so = text.slice(0, i);
+      const rows = rowsOf({ role: 'assistant', content: '', reasoning: so, parts: [{ kind: 'reasoning', text: so }] });
+      if (rows.length < prev) throw new Error(`${notes} lost rows at ${JSON.stringify(so)}: ${prev} → ${rows.length}`);
+      prev = rows.length;
+    }
+    // The thought done — the turn moved on — keeps every row it ended with, under the
+    // title its header names it by.
+    const settled = rowsOf({ role: 'assistant', content: '', reasoning: text, parts: [{ kind: 'reasoning', text }], duration: 900 });
+    expect(settled.length).toBe(prev);
+    const head = notes === 'open'
+      ? settled.find((r) => r.reasonHeader)?.label
+      : rowText(settled.find((r) => r.record?.kind === 'thought')!);
+    expect(head).toContain('thought: Checking the clock');
+  }
+});
+
+// The same thought draws the same rows live and settled, and whichever way the message
+// kept it: a reasoning part where the model thought it, or the one `reasoning` field.
+test('a reasoning-only message draws the same rows live, settled, and as its field alone', () => {
+  const text = '**Checking the clock**\n\nThe date first.\n\nThen compare.';
+  const rowsOf = (m: object) => chatRows([m] as never, { wrap: 40, folds: { open: false, except: new Set(), settled: new Set() }, viewLines: 20, notes: 'open', detailsKey: '^o', renderers: {}, now: 0, palette: {} } as never)
+    .map((r) => `${rowText(r)}${r.label ? `«${r.label}»` : ''}`);
+  const live = { role: 'assistant', content: '', reasoning: text, parts: [{ kind: 'reasoning', text }] };
+  const settled = { ...live, duration: 900 };
+  const field = { role: 'assistant', content: '', reasoning: text };
+  expect(rowsOf(live)).toEqual(['«thinking…: Checking the clock»', 'The date first.', '', 'Then compare.', '']);
+  expect(rowsOf(settled).length).toBe(rowsOf(live).length);
+  expect(rowsOf(field)).toEqual(rowsOf(live));
+  // The title is the header's, not a row of the body.
+  expect(rowsOf(live).some((t) => t.includes('**Checking'))).toBe(false);
+});
+
 // A command is read by the command it ran — `⌁ run_command · ok` would hide the one fact
 // the line exists for — and a write that landed still says so on its record line.
 test('a command record line shows the command, and a landed write keeps its ✎', () => {

@@ -1567,8 +1567,12 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         const id = foldId(at, 'thinking');
         const foldable = notes !== 'open';
         const opened = !foldable || isOpen(folds, id);
-        rows.push({ role, reasonHeader: true, open: opened, label: thoughtDone(m, last, parts.length > 0) ? 'thought' : 'thinking…', ...(foldable ? { fold: id, foldLine: true } : {}) });
-        if (opened) for (const line of mdLines(reasoning, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
+        // The same head a thought part draws: a leading bold title names the header
+        // here as it does there, and the body holds what follows it.
+        const summary = reasoningSummary(reasoning);
+        const label = `${thoughtDone(m, last, parts.length > 0) ? 'thought' : 'thinking…'}${summary.title ? `: ${summary.title}` : ''}`;
+        rows.push({ role, reasonHeader: true, open: opened, label, ...(foldable ? { fold: id, foldLine: true } : {}) });
+        if (opened) for (const line of mdLines(summary.body, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
         rows.push({ gap: true });
       }
       // Calls: one quiet line (`▸ 2 tools: read_file ×2`) that opens to the trail, a
