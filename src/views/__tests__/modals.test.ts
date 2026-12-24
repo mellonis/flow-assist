@@ -3912,7 +3912,7 @@ test("the body scrolls on the caller's word", async () => {
 // A call with more than one question is a wizard: one page per question under a tab
 // strip, then a submit page that shows what its Enter will send. The single-question
 // box has no strip and no submit page, and draws as it always has.
-type AskGrid = { width: number; height: number; get(x: number, y: number): { char: string; style: { inverse?: boolean; dim?: boolean } } };
+type AskGrid = { width: number; height: number; get(x: number, y: number): { char: string; style: { inverse?: boolean; dim?: boolean; bg?: string } } };
 const twoQuestions = () => askStart([
   { question: 'Which one?', header: 'First', options: [{ label: 'alpha' }, { label: 'beta' }] },
   { question: 'Where?', header: 'Second', options: [{ label: 'x' }, { label: 'y' }] },
