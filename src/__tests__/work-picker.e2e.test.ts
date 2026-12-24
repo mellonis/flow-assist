@@ -490,20 +490,103 @@ test('enter opens what is under the cursor', async () => {
   await spawn(rig, 0);
   await shell(rig.ui, 'echo up; sleep 60 &', 'sh-1');
   await openByKey(rig.ui);
-  // The subagent row (the cursor starts on the first row a key runs): the picker closes
-  // and its watch is on; Esc comes back to the field, where a command is typed.
+  // The subagent row (the cursor starts on the first row a key runs): the watch is on
+  // and the strip stays drawn below it; Esc ends the watch and closes the strip, and
+  // the field has the keys again, where a command is typed.
   await rig.ui.press('return');
-  await settleUntil(() => !stripUp(rig.ui));
-  expect(frameOf(rig.ui)).toMatch(/Flow Assist \(scripted\) · hyn-go/);
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
+  expect(stripUp(rig.ui)).toBe(true);
   await rig.ui.press('escape');
-  await settle(4);
+  await settleUntil(() => !stripUp(rig.ui));
   expect(frameOf(rig.ui)).toContain('↑↓ history');
-  // The shell row: the strip's other tab, and its output pager is up over the kept tail.
+  // The shell row: the strip's other tab, and its output pager is up over the kept tail,
+  // the strip still drawn below; Esc closes both.
   await openByCommand(rig.ui);
   await rig.ui.press('right');
   await rig.ui.press('return');
   await settleUntil(() => frameOf(rig.ui).includes('│ up'));
   expect(frameOf(rig.ui)).toContain('│ up');
+  expect(stripUp(rig.ui)).toBe(true);
+  await rig.ui.press('escape');
+  await settleUntil(() => !frameOf(rig.ui).includes('│ up'));
+  expect(stripUp(rig.ui)).toBe(false);
+  rig.ui.app.unmount();
+}, 20_000);
+
+test('the strip stays while a watch is up: ↑↓ move its cursor, ⏎ switches the watch, Esc closes both', async () => {
+  const rig = await boot([{ mark: 'HYN', kind: 'run' }, { mark: 'ALK', kind: 'run' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  await spawn(rig, 1);
+  await openByKey(rig.ui);
+  expect(marked(rig.ui, 'hyn-go')).toBe(true);
+  // ⏎ opens the watch and the strip stays drawn below it.
+  await rig.ui.press('return');
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
+  expect(stripUp(rig.ui)).toBe(true);
+  expect(stripText(rig.ui)).toContain('alk-go');
+  // ←→ switch the strip's tab while the watch stays as it was.
+  await rig.ui.press('right');
+  await settle();
+  expect(stripText(rig.ui)).toContain('Shells (0)');
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
+  await rig.ui.press('left');
+  await settle();
+  expect(stripText(rig.ui)).toContain('hyn-go');
+  // ctrl+d is the strip's: it asks about the watched row and keeps both up.
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? y yes · n no'));
+  await rig.ui.press('n');
+  await settleUntil(() => !frameOf(rig.ui).includes('stop hyn-go?'));
+  expect(stripUp(rig.ui)).toBe(true);
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
+  // ↓ moves the strip's cursor without switching the watch.
+  await rig.ui.press('down');
+  await settle();
+  expect(marked(rig.ui, 'alk-go')).toBe(true);
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
+  // ⏎ on the row already watched does nothing: no fresh watch, the watch stays.
+  await rig.ui.press('up');
+  await settle();
+  expect(marked(rig.ui, 'hyn-go')).toBe(true);
+  await rig.ui.press('return');
+  await settle(4);
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
+  expect(stripUp(rig.ui)).toBe(true);
+  // Esc in the watch ends it and closes the strip: the field has the keys again.
+  await rig.ui.press('escape');
+  await settleUntil(() => !stripUp(rig.ui));
+  expect(stripUp(rig.ui)).toBe(false);
+  expect(frameOf(rig.ui)).toContain('↑↓ history');
+  rig.ui.app.unmount();
+}, 20_000);
+
+test('⏎ on another row switches the watch while the strip stays; x still asks to stop the watched node', async () => {
+  const rig = await boot([{ mark: 'HYN', kind: 'run' }, { mark: 'ALK', kind: 'run' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  await spawn(rig, 1);
+  await openByKey(rig.ui);
+  await rig.ui.press('return');
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
+  // ↓ to alk-go and ⏎ switches the watch; the strip stays up.
+  await rig.ui.press('down');
+  await rig.ui.press('return');
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · alk-go'));
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · alk-go');
+  expect(stripUp(rig.ui)).toBe(true);
+  // x still asks the watch's own stop question; y answers it and both stay.
+  await rig.ui.press('x');
+  await settleUntil(() => frameOf(rig.ui).includes('stop alk-go? y yes · n no'));
+  await rig.ui.press('y');
+  await settle(6);
+  expect(frameOf(rig.ui)).not.toContain('stop alk-go?');
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · alk-go');
+  expect(stripUp(rig.ui)).toBe(true);
+  // Esc, then the field's keys: watching and the strip both gone.
+  await rig.ui.press('escape');
+  await settleUntil(() => !stripUp(rig.ui));
+  expect(frameOf(rig.ui)).toContain('↑↓ history');
   rig.ui.app.unmount();
 }, 20_000);
 

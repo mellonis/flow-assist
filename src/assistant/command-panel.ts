@@ -175,6 +175,16 @@ export function panelKey(state: PanelState, key: Key): PanelStep {
   return { state: { ...state, cursor, notice: '', ...atOf(cursor) }, run: { def, id: rows[cursor]?.id ?? null } };
 }
 
+// Whether a key would act on the panel as it is now: a cursor move, Esc / ↑ at the top, or
+// a key its own keys name (a chord only with its modifier held). A key the panel does not
+// take is none of its business — whatever stands under the panel reads it.
+export function panelTakesKey(state: PanelState, key: Key): boolean {
+  if (key.name === 'up' || key.name === 'down' || key.name === 'escape') return true;
+  const keys = panelKeys(state);
+  if (key.ctrl || key.meta) return keys.some((k) => k.key.includes('+') && isKey(canonicalBinding(k.key), key));
+  return keys.some((k) => k.key === key.name);
+}
+
 // The panel went WITHOUT a decision: Esc on the last one, the chat closing, a session
 // change, another panel taking its place. It is `null` after, and the spec's `onDrop`
 // has put back whatever it previewed. A key's `run` that closes the panel is a decision

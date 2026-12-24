@@ -13,7 +13,7 @@ import { askClock } from '../assistant/child-ask-guard.ts';
 import { NO_ANSWER } from '../assistant/conversation.ts';
 import { FLOWTTY_VERSION, HOST_API } from '../version';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
-import { openStrip } from './helpers/work-panel';
+import { openStrip, stripUp } from './helpers/work-panel';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -108,8 +108,10 @@ const holders: Holder[] = [
       await openStrip(rig.ui);
       await rig.ui.press('right');
       await rig.ui.press('return');
-      await settleUntil(() => frameOf(rig.ui).includes('the wheel scroll · Esc close'));
-      expect(frameOf(rig.ui)).toContain('the wheel scroll · Esc close');
+      await settleUntil(() => frameOf(rig.ui).includes('seq 1 300'));
+      expect(frameOf(rig.ui)).toContain('seq 1 300');
+      // The strip stays drawn below the pager; Esc closes both.
+      expect(stripUp(rig.ui)).toBe(true);
     },
     close: escapes(1),
   },

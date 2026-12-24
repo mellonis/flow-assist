@@ -111,10 +111,10 @@ test('⏎ on a row shows the child\'s conversation with the breadcrumb, not the 
   expect(carrying).toHaveLength(1);
   expect(carrying[0]).toContain('", last ');
   expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
-  // Neither the field nor the strip is drawn.
+  // The field is not drawn; the strip stays drawn below the watch.
   expect(frameOf(ui)).not.toContain('↑↓ history');
   expect(frameOf(ui)).not.toContain('Enter send');
-  expect(stripUp(ui)).toBe(false);
+  expect(stripUp(ui)).toBe(true);
   a!.release();
   await settleUntil(() => frameOf(ui).includes('+ 1 tool'));
   // The child's work lands as its stretch's one line; opened, its step is there, read.
@@ -122,6 +122,27 @@ test('⏎ on a row shows the child\'s conversation with the breadcrumb, not the 
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
   expect(frameOf(ui)).toContain('WATA step');
+  a!.release();
+  ui.app.unmount();
+});
+
+test('a watch begun outside the strip takes ↓ into the strip, and ↑ on its first row ends the watch with the strip', async () => {
+  const { children: [a], ui } = await oneHeld();
+  await ask(ui, '/status');
+  await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('wata-do-it'));
+  await ui.press('return');
+  await settle(4);
+  expect(watching(ui)).toBe(true);
+  expect(stripUp(ui)).toBe(false);
+  // ↓ opens the strip over the watch: the watch stays on, the strip drawn below it.
+  await ui.press('down');
+  await settleUntil(() => stripUp(ui));
+  expect(frameOf(ui)).toContain('Flow Assist (scripted) · wata-do-it');
+  // ↑ on the strip's first row ends the watch and closes the strip.
+  await ui.press('up');
+  await settleUntil(() => !stripUp(ui));
+  expect(watching(ui)).toBe(false);
+  expect(frameOf(ui)).toContain('↑↓ history');
   a!.release();
   ui.app.unmount();
 });
@@ -450,7 +471,12 @@ async function overflowing() {
   const b = await boot([{ mark: 'WATF', script: [[{ hold: true as const }, { text: 'WATF step', tool: 'datetime', args: {} }], [{ hold: true as const }, { text: 'ARRIVED-LATER' }]] }], { cols: 70, rows: 22 });
   await ask(b.ui, `/subagent WATF ${LONG}`);
   await settleUntil(() => b.children[0]!.held);
-  await watchFromStrip(b.ui);
+  // A plain watch (from `/status`) so the small screen's strip does not shrink the rows
+  // this test reads.
+  await ask(b.ui, '/status');
+  await settleUntil(() => frameOf(b.ui).includes('Flow Assist · Agents') && frameOf(b.ui).includes('watf-word0-word1'));
+  await b.ui.press('return');
+  await settle(4);
   b.children[0]!.release();
   await settleUntil(() => b.children[0]!.held);
   await settleUntil(() => frameOf(b.ui).includes('+ 1 tool'));
@@ -601,7 +627,12 @@ test('a click that opens a watched block puts its first row at the top of the wa
   await started(ui, 'watk-do-it');
   a!.release();
   await settleUntil(() => a!.held, { ms: 15_000 });
-  await watchFromStrip(ui);
+  // A plain watch (from `/status`): the short screen's strip would leave too few rows
+  // for the block this test needs to see clipped.
+  await ask(ui, '/status');
+  await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('watk-do-it'));
+  await ui.press('return');
+  await settle(4);
   await settleUntil(() => frameOf(ui).includes('14 tools:'));
   expect(frameOf(ui)).toContain('❯ WATK do it');
   const lineAt = rowsOf(ui).findIndex((r) => r.includes('▸ 14 tools:'));

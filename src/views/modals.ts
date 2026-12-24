@@ -3151,6 +3151,24 @@ export function renderChatModal({
     watch
       ? h(WatchList, { view: watch, palette: m, errorColor: theme?.base?.danger, wrap: chatHalf, detailsKey, hover, isActive: focused, now })
       : null,
+    // The pager's own hint, kept above a strip that takes the field strip's place: the
+    // pager's keys are read here while the strip below names its own.
+    pager && strip ? h(Text, { key: 'pager-hint', dim: true, selectable: false, wrap: 'truncate' }, `${CAP.page} or the wheel scroll · ${CAP.esc} close`) : null,
+    // The strip below takes the field strip's place (a sheet in this frame); the watch's
+    // own block (its y/n or question) and its state row stand above it, in the watch's
+    // place, so a stop question or a request still shows while the strip is up.
+    watch && strip ? h(Box, { key: 'watch-foot', flexDirection: 'column', width: '100%', flexShrink: 0, gap: 1 },
+      ...(watch.question ? [renderAsk(watch.question, m, wrap)]
+        : confirmAsk ? [confirmBox(confirmAsk, m, theme?.base?.danger)]
+        : []),
+      h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
+        watch.notice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, watch.notice) : null,
+        h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
+          h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
+            watch.working === true && watch.ask === null && !watch.ended
+              ? h(Box, { overflow: 'hidden' }, h(Shimmer, { color: m.accent, highlight: TOOL_PULSE(m), width: 4, interval: 70, direction: 'ltr', running: true, children: watch.state }))
+              : h(Text, watch.ask !== null ? { color: m.warn, wrap: 'truncate' } : { dim: true, wrap: 'truncate' }, watch.ask ?? watch.state)),
+          h(Text, { dim: true, wrap: 'truncate' }, `  ${watch.ended || watch.asked ? '' : 'x stop · '}${CAP.esc} ${watch.question ? 'dismiss' : 'back'}`)))) : null,
   );
   // The row both halves stand in, or the column alone: it takes what the strip below
   // leaves, and never a height of its own.

@@ -69,7 +69,7 @@ import type { Make } from '../loader/plugin.js';
 import { decodeBangLine, encodeBangLine, keptInHistory, type HistoryCommand } from '../assistant/prompt-history.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
-import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPanelKey, panelKeys, panelRows, panelStart, panelTop, type PanelKeyDef, type PanelRow, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
+import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPanelKey, panelKeys, panelRows, panelStart, panelTakesKey, panelTop, type PanelKeyDef, type PanelRow, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
 import { workRows, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
 import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
@@ -1354,6 +1354,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               host.notify();
               return true;
             }
+            // The pager hides the conversation: a click inside it folds nothing behind it.
+            if (pagerShownRef.current) return false;
             const row = foldRow(down.x, down.y);
             const id = row?.fold;
             if (id == null) return false;
@@ -3136,7 +3138,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 { label: `Shells (${count('shells')})`, current: tab === 'shells' },
               ];
             };
-            // Enter opens what is under the cursor — an empty tab has no row to open.
+            // Enter opens what is under the cursor — an empty tab has no row to open. The
+            // strip stays up under the watch or the job view; a row already on screen does
+            // nothing, and a subagent that waits on the person needs no watch: closing the
+            // strip is all it takes, and its request block takes the keyboard.
             const openKey: PanelKeyDef = {
               key: 'return', label: 'open',
               run: (id) => {
@@ -3145,17 +3150,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const key = id.slice('sub:'.length);
                   const node = asked.tree.find((n) => n.key === key);
                   if (!node) return 'it has ended — nothing to open';
-                  // A subagent that waits on the person needs no watch: closing the
-                  // picker is all it takes, and its request block takes the keyboard.
+                  if (watchRef.current?.node === key) return undefined;
                   const child = asked.child(key);
-                  if (!child?.ask) startWatch(key, node.label, child?.path ?? treePathOf(asked.tree, key));
-                  setPanel(null);
+                  if (child?.ask) { setPanel(null); return undefined; }
+                  startWatch(key, node.label, child?.path ?? treePathOf(asked.tree, key));
                   return undefined;
                 }
                 const name = id.slice('shell:'.length);
                 if (!shells().has(name)) return 'it is gone — nothing to open';
+                if (pagerRef.current === JOB_PAGER_ID && jobPagerRef.current?.name === name) return undefined;
                 openJobView(name);
-                setPanel(null);
                 return undefined;
               },
             };
@@ -4661,10 +4665,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // The mount has not named a conversation yet: a key has nowhere to go, and
               // the screen says it is starting rather than throwing from the handle.
               if (!convRef.current) { setError('starting…'); host.notify(); return true; }
-              // The picker stands in the conversation's place: a button or the wheel must
-              // not reach the list it hides. A pending y/n or question is drawn with the
-              // conversation instead (the render's own condition), and a click reaches it.
-              const pickerDrawn = (!!pickerRef.current || !!panelRef.current) && !snap.pendingConfirm && !snap.pendingQuestion;
+              // The picker or a window panel stands in the conversation's place: a button
+              // or the wheel must not reach the list it hides. A bottom-look sheet takes
+              // the field strip's place and leaves the conversation visible, so the
+              // watch's rows above it still hear the pointer. A pending y/n or question
+              // is drawn with the conversation instead (the render's own condition).
+              const overlayPanel = !!panelRef.current && panelTop(panelRef.current).look !== 'bottom';
+              const pickerDrawn = (!!pickerRef.current || overlayPanel) && !snap.pendingConfirm && !snap.pendingQuestion;
               if (pickerDrawn && isMouseKey(key.name)) return false;
               if (pickerDrawn && (key.name === 'wheelup' || key.name === 'wheeldown')) return true;
               // A press, a drag or a release. It is consumed only when it actually
@@ -4691,10 +4698,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 ownSeenRef.current = snap.pendingConfirm;
                 ownArmedAt.current = childBlockRef.current || keysHeld() ? askClock.now() : null;
               }
+              // The work strip's own keys act on it while it is up over a watch or the
+              // job view: its cursor, Esc, ↑ at the first row and the keys its defs name.
+              // A key the strip does not take is what stands beneath it to read.
+              const stripKey = (): 'closed' | 'kept' | null => {
+                const cur = panelRef.current;
+                if (!cur) return null;
+                if (!(key.name === 'up' || key.name === 'down' || key.name === 'escape') && !panelTakesKey(cur, key)) return null;
+                // Esc on the strip's own stop question is that question's cancel, as the
+                // panel's Esc is: the watch beneath the strip stays.
+                const cancel = key.name === 'escape' && panelKeys(cur).some((k) => k.key === 'y');
+                setError(null);
+                panelStep(commandPanelKey(cur, key));
+                if (panelRef.current) return 'kept';
+                return cancel ? 'kept' : 'closed';
+              };
               // The pager is a reader: Esc brings the conversation back, and every other
               // key stops here — nothing reaches the field, the folds or the model.
-              // PgUp/PgDn and the wheel are its own list's, which hears them first.
+              // PgUp/PgDn and the wheel are its own list's, which hears them first. A strip
+              // under it keeps its own keys, and Esc on the strip closes both.
               if (focused && pagerShownRef.current) {
+                const strip = stripKey();
+                if (strip) {
+                  if (strip === 'closed') setPager(null);
+                  return true;
+                }
                 if (key.name === 'escape') { setPager(null); host.notify(); }
                 return true;
               }
@@ -4740,6 +4768,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     host.notify();
                   } else if (key.name === 'n' || key.name === 'escape') { setWatch({ ...w, ask: false }); host.notify(); }
                   return true;
+                }
+                // The strip stays while the watch is on, and its own keys act on it:
+                // Esc and ↑ at the first row close the strip and end the watch.
+                const strip = stripKey();
+                if (strip) {
+                  if (strip === 'closed') endWatch(key.name === 'escape');
+                  return true;
+                }
+                // ↓ on the empty field opens the strip over the watch as it does over the
+                // session (a watch begun elsewhere — /status, a resumed watch — has none).
+                if (key.name === 'down' && inputRef.current === '' && histAt.current === null && bangLevelRef.current === 0 && !snap.pendingQuestion) {
+                  if (workRowsOf(target()).rows.length) { openWork(); disarmEsc(); return true; }
                 }
                 if (key.name === 'escape') endWatch(true);
                 // One level at a time, as in the conversation: the child's stretches, then

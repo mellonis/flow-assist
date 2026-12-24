@@ -1,6 +1,7 @@
 // The work strip, the one place for the session's background work: `↓` on an empty field
-// opens it, `⏎` opens (watches) the row under the cursor and Esc closes it. The tests share
-// these helpers so each reaches the strip the way the app does.
+// opens it, `⏎` opens (watches) the row under the cursor and keeps the strip below the
+// watch, and Esc closes it (with a watch up, the watch too). The tests share these helpers
+// so each reaches the strip the way the app does.
 import { bootApp, settleUntil } from './scripted';
 
 type UI = Awaited<ReturnType<typeof bootApp>>;
