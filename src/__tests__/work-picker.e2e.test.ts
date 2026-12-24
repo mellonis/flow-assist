@@ -240,6 +240,24 @@ test('↑ on the first row closes the strip; a deeper ↑ only moves; Esc closes
   rig.ui.app.unmount();
 }, 20_000);
 
+test('a one-row strip closes on ↑ as well', async () => {
+  const rig = await boot([{ mark: 'HYN', kind: 'run' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  // ↓ opens the strip on its only row, and the hint names the way out: the close, with
+  // no pick beside it — there is no second row to walk to.
+  await openStrip(rig.ui);
+  expect(marked(rig.ui, 'hyn-go')).toBe(true);
+  expect(hintOf(rig.ui)).toContain(`${keyGlyph('up')} close`);
+  expect(hintOf(rig.ui)).not.toContain(`${keyGlyph('down')} pick`);
+  // ↑ is the way out: the frame is gone and the chat's field has the keys.
+  await rig.ui.press('up');
+  await settleUntil(() => !stripUp(rig.ui));
+  expect(stripUp(rig.ui)).toBe(false);
+  expect(frameOf(rig.ui)).toContain(`${keyGlyph('up')}${keyGlyph('down')} history`);
+  rig.ui.app.unmount();
+}, 20_000);
+
 test('no work — the down-arrow stays silent', async () => {
   const rig = await boot();
   await rig.ui.press('F');

@@ -2077,8 +2077,8 @@ test('the strip names the tabs only when both arrows are declared', async () => 
 });
 
 // ONE token, computed once for both looks: a panel that closes on ↑ names the close on
-// its first row, and a hint reading `↑↓ pick` there would hide it. A list of one row has
-// no close to offer — the key does not close it — so the token says nothing.
+// its first row, and a hint reading `↑↓ pick` there would hide it. A list of one row
+// names that close alone — there is no second row to pick; zero rows name no token.
 test('the move token names the close on a closing panel\'s first row, the same in both looks', async () => {
   const bottom = (lines: string[]) => lines.findIndex((l) => l.includes('╰'));
   const top = await stripFrame(stripView({ cursor: 0, upAtTopCloses: true }));
@@ -2090,9 +2090,11 @@ test('the move token names the close on a closing panel\'s first row, the same i
   const deeper = await stripFrame(stripView({ cursor: 2, upAtTopCloses: true }));
   expect(deeper.frame).toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
   expect(deeper.frame).not.toContain(`${keyGlyph('up')} close`);
-  // One row: no move to pick from, and no close to name.
+  // One row: the close is named alone, with no pick to offer beside it.
   const single = await stripFrame(stripView({ rows: [{ id: 'sub:a', text: 'a › writing' }], cursor: 0, upAtTopCloses: true }));
-  expect(single.frame).not.toContain(`${keyGlyph('up')} close`);
+  const oneHint = single.lines[bottom(single.lines) - 1]!;
+  expect(oneHint).toContain(`${keyGlyph('up')} close`);
+  expect(single.frame).not.toContain(`${keyGlyph('down')} pick`);
   expect(single.frame).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
   // The window look says the same token: the two cannot disagree.
   const asWindow = await stripFrame(stripView({ cursor: 0, look: 'window', upAtTopCloses: true }));
@@ -2102,13 +2104,15 @@ test('the move token names the close on a closing panel\'s first row, the same i
 
 test('a strip with no rows names only the keys that act', async () => {
   // An empty tab: the picker withholds the rows' keys, so the hint says the way out and
-  // the way across, and nothing that would act on no row.
+  // the way across, and nothing that would act on no row. Zero rows name no pick token,
+  // not even the close a panel that closes on ↑ offers.
   const { lines } = await stripFrame(stripView({
     rows: [],
     keys: [
       { cap: keyGlyph('left'), label: 'tabs' },
       { cap: keyGlyph('right'), label: 'tabs' },
     ],
+    upAtTopCloses: true,
   }));
   const bottom = lines.findIndex((l) => l.includes('╰'));
   const hint = lines[bottom - 1]!;
@@ -2116,6 +2120,7 @@ test('a strip with no rows names only the keys that act', async () => {
   expect(hint).not.toContain(`${keyGlyph('return')} open`);
   expect(hint).not.toContain('stop/kill');
   expect(hint).not.toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
+  expect(hint).not.toContain(`${keyGlyph('up')} close`);
 });
 
 test('a short chat box drops the tab row before squeezing the list below two rows', async () => {

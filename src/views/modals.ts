@@ -3613,13 +3613,12 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
   const keys = panel.keys;
   const tabArrows = tabs.length > 0 && keys.some((k) => k.cap === keyGlyph('left')) && keys.some((k) => k.cap === keyGlyph('right'));
   // The move token, ONE for both looks: a panel that closes on ↑ says the close on its
-  // first row, and the plain move everywhere else. A list of one row has no move to pick
-  // from and no close to offer, so there is no token at all.
-  const pickToken = panel.rows.length > 1
-    ? (panel.upAtTopCloses && panel.cursor === 0
-      ? `${keyGlyph('up')} close · ${keyGlyph('down')} pick`
-      : `${CAP.upDown} pick`)
-    : null;
+  // first row, and the plain move everywhere else. Zero rows have nothing to pick and
+  // nothing to close, so they say no token; one row that closes names the close alone.
+  const closes = !!panel.upAtTopCloses && panel.cursor === 0;
+  const pickToken = panel.rows.length === 0 ? null
+    : closes ? (panel.rows.length > 1 ? `${keyGlyph('up')} close · ${keyGlyph('down')} pick` : `${keyGlyph('up')} close`)
+    : panel.rows.length > 1 ? `${CAP.upDown} pick` : null;
   const hint = strip
     ? [
         `${CAP.esc} ${panel.nested ? 'back' : 'close'}`,

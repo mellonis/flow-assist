@@ -56,8 +56,8 @@ export type PanelSpec = {
   // the place it was. Without it the cursor is an index into the rows.
   follow?: boolean;
   // ↑ on the first row is the way out, as Esc is — the door `↓` opened closed by the key
-  // that led in. A list of more than one row has it, and the hint there says so; a single
-  // row does not, and its ↑ is the move that goes nowhere.
+  // that led in. Any list has it, one row and none included, and the hint on the first
+  // row says so.
   upAtTopCloses?: boolean;
   // A cursor move, observed: the row under it now, and its index. A preview is laid on
   // screen here, never a decision — a key's `run` is the only thing that
@@ -140,8 +140,8 @@ export function panelKey(state: PanelState, key: Key): PanelStep {
   }
   // ↑ on the first row is the way out of a panel that says so (`PanelSpec.upAtTopCloses`),
   // the same close Esc is: a panel over another goes back to it, the last one closes.
-  // Deeper, and on a list of one row, ↑ is the move it has always been.
-  if (key.name === 'up' && panelTop(state).upAtTopCloses && cursor === 0 && rows.length > 1) {
+  // Any row count closes, one row and none included; deeper, ↑ is only a move.
+  if (key.name === 'up' && panelTop(state).upAtTopCloses && cursor === 0) {
     if (state.stack.length > 1) return { state: { stack: state.stack.slice(0, -1), cursor: 0, notice: '' } };
     return { state: null };
   }

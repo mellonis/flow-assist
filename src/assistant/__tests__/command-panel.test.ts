@@ -26,18 +26,21 @@ test('the cursor walks the rows as they are now; Esc closes', () => {
 });
 
 // ↑ on a panel's first row is the way out when the panel says so — the strip's ↓ door
-// closed by the key that led in — and only while the list has more than one row. The key
-// and the hint follow one rule: a hint that reads `↑↓ pick` never hides a close.
+// closed by the key that led in — whatever its rows: one row closes, as a long list does.
+// The key and the hint follow one rule: a hint that reads `↑↓ pick` never hides a close.
 test('↑ on the first row closes a panel that says so; deeper it only moves', () => {
   const closing: PanelSpec = { title: 'W', rows: () => [{ id: 'a', text: 'a' }, { id: 'b', text: 'b' }], upAtTopCloses: true };
   expect(panelKey(panelStart(closing), { name: 'up' }).state).toBeNull();
   const deeper = { ...panelStart(closing), cursor: 1 };
   expect(panelKey(deeper, { name: 'up' }).state?.cursor).toBe(0);
-  // Esc closes wherever the cursor is, as it always has.
+  // Esc closes wherever the cursor is.
   expect(panelKey(deeper, { name: 'escape' }).state).toBeNull();
-  // A list of one row is no list to walk: ↑ stays and moves nowhere.
+  // A list of one row closes on ↑ as well: the close is the way out, not a move.
   const single: PanelSpec = { title: 'W', rows: () => [{ id: 'a', text: 'a' }], upAtTopCloses: true };
-  expect(panelKey(panelStart(single), { name: 'up' }).state?.cursor).toBe(0);
+  expect(panelKey(panelStart(single), { name: 'up' }).state).toBeNull();
+  // No rows at all: the cursor rests at the top, and ↑ is still the way out.
+  const none: PanelSpec = { title: 'W', rows: () => [], upAtTopCloses: true };
+  expect(panelKey(panelStart(none), { name: 'up' }).state).toBeNull();
   // A panel that does not say so keeps ↑ for the move alone.
   const plain: PanelSpec = { title: 'W', rows: () => [{ id: 'a', text: 'a' }, { id: 'b', text: 'b' }] };
   expect(panelKey(panelStart(plain), { name: 'up' }).state?.cursor).toBe(0);
