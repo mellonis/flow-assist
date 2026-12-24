@@ -9,6 +9,7 @@ import path from 'node:path';
 import { askClock } from '../assistant/child-ask-guard.ts';
 import { acceptedConfigPath, guardConfigFiles, hostStateDir, loadConfig, resetSessionConfig, unguardConfigFiles } from '../config/load.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
+import { createFrameMeter, type FrameMeter } from '../runtime/frame-stats.ts';
 import { askUp } from './helpers/ask-block';
 import { isSessionFile } from './helpers/session-files';
 
@@ -45,7 +46,7 @@ const boards = (make: any) => [make('boards', {
 
 const STEP = (mark: string): Turn[] => [[{ hold: true as const }, { text: `${mark} step`, tool: 'datetime', args: {} }], [{ hold: true as const }, { text: `${mark} settled` }]];
 
-async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: number; rows?: number; mode?: 'panel' | 'full'; main?: Turn[]; root?: string; guest?: boolean } = {}) {
+async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: number; rows?: number; mode?: 'panel' | 'full'; main?: Turn[]; root?: string; guest?: boolean; frameMeter?: FrameMeter } = {}) {
   clock.t = 10_000;
   askClock.now = () => clock.t;
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-watch-')));
@@ -60,7 +61,7 @@ async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: n
   // The chat's shape here is the wide one the frames were written against (a bottom
   // panel across the width); a test that names its own mode lays the panel out itself.
   const extra = { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...(opts.mode ? {} : { plugins: { assistant: { panel: { side: 'bottom', size: 78 } } } }) };
-  const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, opts.guest === false ? undefined : boards as never, extra, { toastMs: 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}) });
+  const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, opts.guest === false ? undefined : boards as never, extra, { toastMs: 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}), ...(opts.frameMeter ? { frameMeter: opts.frameMeter } : {}) });
   await ui.press('F');
   return { children, ui, model, root, sessions };
 }
@@ -1179,12 +1180,20 @@ test('in /status ⏎ under a stop question starts no watch', async () => {
 });
 
 test('a watched working child ticks its state line with no key pressed, and holds still once the watch ends', async () => {
-  const { ui } = await oneHeld('WATW');
+  // Every React commit the app makes, from the frame meter: a tick is a commit with no key
+  // pressed, so the count tells the timer is running and then that it stopped.
+  const meter = createFrameMeter();
+  let commits = 0;
+  const f = meter.frame;
+  meter.frame = (st) => { commits += st.commits; f(st); };
+  const { ui } = await oneHeld('WATW', { frameMeter: meter });
   await watchFromStrip(ui);
   expect(watching(ui)).toBe(true);
   const stateLine = () => rowsOf(ui).find((l) => /⚙ \S.*· \S+…/.test(l)) ?? '';
   expect(stateLine()).not.toBe('');
-  // Frames 700 ms apart differ in the state line (the seconds move) with no key pressed.
+  // While the watch lives and the child works, the 600 ms tick redraws on its own: commits
+  // land and the state line's seconds move across waits with no key pressed.
+  const before = commits;
   let moved = false;
   let prev = stateLine();
   for (let i = 0; i < 4 && !moved; i++) {
@@ -1194,13 +1203,18 @@ test('a watched working child ticks its state line with no key pressed, and hold
     prev = next;
   }
   expect(moved).toBe(true);
+  expect(commits).toBeGreaterThan(before);
   expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
-  // Esc ends the watch: the tick stops, and two frames 700 ms apart are equal.
+  // Esc ends the watch: the tick stops, so no commit lands and the frame holds still across
+  // a wait with no key pressed. The Esc's own redraw lands first; the wait after it is
+  // longer than two ticks, so a timer left running would be seen.
   await ui.press('escape');
   await settle(4);
-  await sleep(700);
+  await sleep(400);
+  const afterEsc = commits;
   const first = frameOf(ui);
-  await sleep(700);
+  await sleep(1500);
+  expect(commits).toBe(afterEsc);
   expect(frameOf(ui)).toBe(first);
   ui.app.unmount();
 });
