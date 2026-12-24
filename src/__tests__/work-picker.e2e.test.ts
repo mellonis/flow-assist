@@ -590,6 +590,85 @@ test('⏎ on another row switches the watch while the strip stays; x still asks 
   rig.ui.app.unmount();
 }, 20_000);
 
+test('with the watch\'s stop question and the strip\'s stop question both pending, y answers the strip\'s row and ↑↓ still move its cursor', async () => {
+  const rig = await boot([{ mark: 'HYN', kind: 'run' }, { mark: 'ALK', kind: 'run' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  await spawn(rig, 1);
+  await openByKey(rig.ui);
+  // Watch hyn-go; walk the strip's cursor to alk-go and ask the strip's stop question for
+  // it, then `x` asks the watch's own stop question for hyn-go: both stand.
+  await rig.ui.press('return');
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
+  await rig.ui.press('down');
+  await settle();
+  expect(marked(rig.ui, 'alk-go')).toBe(true);
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => stripText(rig.ui).includes('stop alk-go? y yes · n no'));
+  await rig.ui.press('x');
+  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? y yes · n no'));
+  expect(frameOf(rig.ui)).toContain('stop hyn-go? y yes · n no');
+  expect(stripText(rig.ui)).toContain('stop alk-go? y yes · n no');
+  // ↑↓ move the strip's cursor while both questions stand; the watch's stop question is
+  // dropped by the strip's key, the strip's question stays for its row.
+  await rig.ui.press('up');
+  await settle();
+  expect(marked(rig.ui, 'hyn-go')).toBe(true);
+  expect(stripText(rig.ui)).toContain('stop alk-go? y yes · n no');
+  await rig.ui.press('down');
+  await settle();
+  // The pending question's row is the one under the cursor (it stands in alk-go's place).
+  expect(stripText(rig.ui).split('\n').some((r) => r.includes('› stop alk-go?'))).toBe(true);
+  // `y` answers the strip's pending question — its row (alk-go) is paused, the watched
+  // hyn-go is not stopped.
+  await rig.ui.press('y');
+  await settle(10);
+  expect(frameOf(rig.ui)).not.toContain('stop alk-go?');
+  expect(frameOf(rig.ui)).not.toContain('◆ hyn-go stopped');
+  expect(rig.children[0]!.held).toBe(true);
+  // The row it named is paused where it stands — alk-go sleeps, hyn-go works on.
+  await settleUntil(() => stripText(rig.ui).includes('alk-go') && stripText(rig.ui).includes('sleeping'));
+  expect(stripText(rig.ui)).toContain('alk-go');
+  expect(stripText(rig.ui)).toContain('hyn-go');
+  expect(journalOf(rig.sessions)).toMatch(/"subagent":"alk-go"[^\n]*"event":"end"[^\n]*"outcome":"stopped"[^\n]*"stoppedBy":"person"/);
+  expect(journalOf(rig.sessions)).not.toMatch(/"subagent":"hyn-go"[^\n]*"event":"end"/);
+  // Esc then closes the strip and ends the watch.
+  await rig.ui.press('escape');
+  await settleUntil(() => !stripUp(rig.ui));
+  expect(frameOf(rig.ui)).toContain('↑↓ history');
+  rig.children[0]!.release();
+  rig.children[1]!.release();
+  rig.ui.app.unmount();
+}, 20_000);
+
+test('with both questions pending, Esc closes the strip with its question and keeps the watch; the watch\'s stop question is dropped too', async () => {
+  const rig = await boot([{ mark: 'HYN', kind: 'run' }]);
+  await rig.ui.press('F');
+  await spawn(rig, 0);
+  await openByKey(rig.ui);
+  await rig.ui.press('return');
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => stripText(rig.ui).includes('stop hyn-go? y yes · n no'));
+  await rig.ui.press('x');
+  await settleUntil(() => (frameOf(rig.ui).match(/stop hyn-go\? y yes · n no/g) ?? []).length >= 2);
+  await rig.ui.press('escape');
+  await settle();
+  // The panel's own Esc closed the strip; the watch stays and both questions are gone.
+  expect(frameOf(rig.ui)).not.toContain('stop hyn-go?');
+  expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
+  expect(stripUp(rig.ui)).toBe(false);
+  // The watch's own stop question was dropped with the strip's: a y stops nothing.
+  await rig.ui.press('y');
+  await settle(4);
+  expect(rig.children[0]!.held).toBe(true);
+  await rig.ui.press('escape');
+  await settle(4);
+  expect(frameOf(rig.ui)).toContain('↑↓ history');
+  rig.children[0]!.release();
+  rig.ui.app.unmount();
+}, 20_000);
+
 test('ctrl+d kills a shell after its own y/n', async () => {
   const rig = await boot();
   await rig.ui.press('F');

@@ -408,8 +408,6 @@ test('a y/n arriving while the pager is up closes it and is answered', async () 
   const asked = model.requests.length;
   // The strip is still under the request (hidden by it), so the session's own y/n over
   // a strip is armed for the 600 ms pause before its key counts.
-  // The strip is still under the request (hidden by it), so the session's own y/n over
-  // a strip is armed for the 600 ms pause before its key counts.
   askClock.now = () => PINNED_CLOCK + 700;
   await ui.press('n');
   await settleUntil(() => model.requests.length === asked + 1);

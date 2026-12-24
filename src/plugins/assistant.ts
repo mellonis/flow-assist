@@ -1354,8 +1354,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               host.notify();
               return true;
             }
-            // The pager hides the conversation: a click inside it folds nothing behind it.
-            if (pagerShownRef.current) return false;
             const row = foldRow(down.x, down.y);
             const id = row?.fold;
             if (id == null) return false;
@@ -4700,13 +4698,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               // The work strip's own keys act on it while it is up over a watch or the
               // job view: its cursor, Esc, ↑ at the first row and the keys its defs name.
-              // A key the strip does not take is what stands beneath it to read.
-              const stripKey = (): 'closed' | 'kept' | null => {
+              // A key the strip does not take is what stands beneath it to read. While a
+              // request of the watched node stands (`nodeAsk`), the strip claims only its
+              // movement keys — a confirm's Esc too (Esc never answers it), an ask's Esc
+              // never (the ask's keys are the question's, after the pause) — and never
+              // `y`/`n`/`ctrl+d`/⏎, so a `y` means one thing.
+              const stripKey = (nodeAsk: 'none' | 'ask' | 'confirm'): 'closed' | 'kept' | null => {
                 const cur = panelRef.current;
                 if (!cur) return null;
-                if (!(key.name === 'up' || key.name === 'down' || key.name === 'escape') && !panelTakesKey(cur, key)) return null;
-                // Esc on the strip's own stop question is that question's cancel, as the
-                // panel's Esc is: the watch beneath the strip stays.
+                const move = key.name === 'up' || key.name === 'down' || key.name === 'left' || key.name === 'right';
+                const nav = nodeAsk === 'ask' ? move : move || key.name === 'escape';
+                if (!nav && (nodeAsk !== 'none' || !panelTakesKey(cur, key))) return null;
+                // Esc while the strip's own stop question stands is the panel's Esc (the
+                // strip closes), and the watch beneath the strip stays — never both closed.
                 const cancel = key.name === 'escape' && panelKeys(cur).some((k) => k.key === 'y');
                 setError(null);
                 panelStep(commandPanelKey(cur, key));
@@ -4718,7 +4722,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // PgUp/PgDn and the wheel are its own list's, which hears them first. A strip
               // under it keeps its own keys, and Esc on the strip closes both.
               if (focused && pagerShownRef.current) {
-                const strip = stripKey();
+                const strip = stripKey('none');
                 if (strip) {
                   if (strip === 'closed') setPager(null);
                   return true;
@@ -4735,10 +4739,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 let w = watchRef.current;
                 if (isKey(host.keys.sessions ?? [], key)) { endWatch(); openPicker(); return true; }
                 // A request of the node (or one below it) is answered here by `y` / `n`, armed;
-                // ⏎ and Esc never answer. While one stands the stop question is gone and `x`
-                // is swallowed, so a `y` means one thing.
+                // ⏎ and Esc never answer. While one stands the watch's stop question is gone,
+                // `x` is swallowed and the strip below claims none of `y`/`n`/`ctrl+d`, so a
+                // `y` means one thing — the node's request's, never the strip's stop question's.
                 const asked = watchAskNow();
                 if (asked && w.ask) { w = { ...w, ask: false }; setWatch(w); }
+                // The strip stays while the watch is on, and its own keys act on it: its
+                // cursor, tabs, ⏎, ctrl+d and Esc — before the watch's own stop question.
+                // Esc and ↑ at the first row close the strip and end the watch; Esc on the
+                // strip's own stop question cancels that question and keeps the watch. The
+                // strip's pending question answers `y`/`n` over the watch's own stop
+                // question, which any strip key drops as the watch's other keys do. While
+                // the node's own request stands the strip claims only its movement keys.
+                const strip = stripKey(asked?.kind === 'ask' ? 'ask' : asked ? 'confirm' : 'none');
+                if (strip) {
+                  if (strip !== 'closed' && w.ask) setWatch({ ...w, ask: false });
+                  if (strip === 'closed') endWatch(key.name === 'escape');
+                  return true;
+                }
                 if (asked?.kind === 'confirm' && askArmed && watchAskShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
                   // The owner's y/n, settled through the client: the same scope the watch
                   // drew it from (`node`), answered in the brain that owns the wait. The
@@ -4767,13 +4785,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     void target().stopChild(w.node);
                     host.notify();
                   } else if (key.name === 'n' || key.name === 'escape') { setWatch({ ...w, ask: false }); host.notify(); }
-                  return true;
-                }
-                // The strip stays while the watch is on, and its own keys act on it:
-                // Esc and ↑ at the first row close the strip and end the watch.
-                const strip = stripKey();
-                if (strip) {
-                  if (strip === 'closed') endWatch(key.name === 'escape');
                   return true;
                 }
                 // ↓ on the empty field opens the strip over the watch as it does over the

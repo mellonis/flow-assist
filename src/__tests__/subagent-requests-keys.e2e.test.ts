@@ -176,7 +176,12 @@ test('the watch of the asking subagent draws its y/n; y counts only after the pa
 test('the watch of the asking subagent holds every other key: nothing is typed into the field under it', async () => {
   const rig = await boot([{ mark: 'WTYPE', kind: 'ask' }]);
   await spawn(rig, 0);
-  await rig.ui.press('down', 'return');
+  // A plain watch (from /status, no strip): the strip's own keys would be the strip's.
+  await ask(rig.ui, '/status');
+  await settleUntil(() => frameOf(rig.ui).includes('Flow Assist · Agents') && frameOf(rig.ui).includes('wtype-go'));
+  await rig.ui.press('down');
+  await rig.ui.press('return');
+  await settle(4);
   await settleUntil(() => frameOf(rig.ui).includes('╭─ ƒ Flow Assist (scripted) · '));
   await released(rig, 0);
   // Before the pause: `x` would ask to stop the node and Esc would leave the watch, if the

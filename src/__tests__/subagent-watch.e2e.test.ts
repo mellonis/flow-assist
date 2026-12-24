@@ -307,7 +307,7 @@ test('a task that answers while watched stays on screen with its last answer and
   ui.app.unmount();
 });
 
-test('x asks in the hint row; n and Esc drop the question and the watch stays; y pauses the node and the watch stays on it', async () => {
+test('x asks in the hint row; n drops the question and the watch stays; with the strip up Esc closes both; in a plain watch Esc drops the question and the watch stays; y pauses the node and the watch stays on it', async () => {
   const { children: [a], ui } = await oneHeld();
   await watchFromStrip(ui);
   await ui.press('x');
@@ -315,7 +315,23 @@ test('x asks in the hint row; n and Esc drop the question and the watch stays; y
   await ui.press('n');
   expect(frameOf(ui)).not.toContain('stop wata-do-it?');
   expect(watching(ui)).toBe(true);
+  // With the strip up, Esc is the strip's: it closes the strip and ends the watch.
   await ui.press('x');
+  await ui.press('escape');
+  await settle(4);
+  expect(frameOf(ui)).not.toContain('stop wata-do-it?');
+  expect(watching(ui)).toBe(false);
+  expect(stripUp(ui)).toBe(false);
+  // A plain watch (from /status, no strip): Esc drops the stop question and the watch
+  // stays on the node.
+  await ask(ui, '/status');
+  await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('wata-do-it'));
+  await ui.press('down');
+  await ui.press('return');
+  await settle(4);
+  expect(watching(ui)).toBe(true);
+  await ui.press('x');
+  expect(frameOf(ui)).toContain('stop wata-do-it? y yes · n no');
   await ui.press('escape');
   expect(frameOf(ui)).not.toContain('stop wata-do-it?');
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
@@ -334,6 +350,33 @@ test('x asks in the hint row; n and Esc drop the question and the watch stays; y
   await ui.press('escape');
   await settle(4);
   expect(frameOf(ui)).toContain('◆ wata-do-it stopped:');
+  ui.app.unmount();
+});
+
+test('a node\'s confirm inside the pause is never the strip\'s pending stop question: y inside the pause answers nothing and the strip\'s row is not stopped', async () => {
+  const { ui, file, release } = await watchedAsker('WRN', 'wrn-do');
+  // The strip is up under the watch: its own stop question names the watched row.
+  expect(stripUp(ui)).toBe(true);
+  await ui.backend.press({ name: 'd', ctrl: true });
+  await settle(4);
+  expect(frameOf(ui)).toContain('stop wrn-do-it? y yes · n no');
+  // The node's confirm arrives while the strip's question is pending.
+  await release();
+  expect(frameOf(ui)).toContain(BLOCK);
+  clock.t += 50;
+  await ui.press('y');
+  await settle(6);
+  // Inside the pause nothing is answered: neither the node's confirm nor the strip's row.
+  expect(fs.existsSync(file)).toBe(false);
+  expect(frameOf(ui)).not.toContain('ended: stopped');
+  expect(frameOf(ui)).not.toContain('wrn-do-it stopped');
+  // After the pause the same y answers the NODE's request — never the strip's stop row.
+  clock.t += 700;
+  await ui.press('y');
+  await settleUntil(() => fs.existsSync(file));
+  expect(fs.existsSync(file)).toBe(true);
+  expect(frameOf(ui)).not.toContain('ended: stopped');
+  expect(frameOf(ui)).not.toContain('wrn-do-it stopped');
   ui.app.unmount();
 });
 
