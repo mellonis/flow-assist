@@ -4681,9 +4681,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const move = key.name === 'up' || key.name === 'down' || key.name === 'left' || key.name === 'right';
                 const nav = nodeAsk === 'ask' ? move : move || key.name === 'escape';
                 if (!nav && (nodeAsk !== 'none' || !panelTakesKey(cur, key))) return null;
-                // Esc while the strip's own stop question stands is the panel's Esc (the
-                // strip closes), and the watch beneath the strip stays — never both closed.
-                const cancel = key.name === 'escape' && panelKeys(cur).some((k) => k.key === 'y');
+                // The strip's own stop question stands while its keys offer the `y`
+                // answer.
+                const panelAsking = panelKeys(cur).some((k) => k.key === 'y');
+                // Esc while it stands is the panel's Esc (the strip closes), and the watch
+                // beneath the strip stays — never both closed.
+                const cancel = key.name === 'escape' && panelAsking;
                 setError(null);
                 panelStep(commandPanelKey(cur, key));
                 if (panelRef.current) return 'kept';

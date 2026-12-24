@@ -188,8 +188,8 @@
   while a child or a job is watched: its own keys act on it first (↑/↓, `⏎`, `←`/`→`,
   `ctrl+d`, Esc and ↑ at the first row) and a key it does not declare reaches the watch;
   Esc and ↑ at the first row end the watch and close the strip, while in the session they
-  only close the strip. `⏎` on the child already watched (or the shell already in the
-  pager) does nothing.
+  only close the strip. `⏎` on the child already watched (or the shell already
+  in the pager) does nothing.
 - **Watching a child (watching a child)** shows a live node's conversation in the list's
   place while the chat's conversation stays the session. ⏎ on a row of the work strip or on a
   live row of `/status` starts it; `Watching` (`watchRef`, mirrored in state) holds the node,

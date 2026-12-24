@@ -110,7 +110,7 @@ test('⏎ on a row shows the child\'s conversation with the breadcrumb, not the 
   const carrying = frameOf(ui).split('\n').filter((r) => r.includes('/subagent WATA do it'));
   expect(carrying).toHaveLength(1);
   expect(carrying[0]).toContain('", last ');
-  expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
+  expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc close/);
   // The field is not drawn; the strip stays drawn below the watch.
   expect(frameOf(ui)).not.toContain('↑↓ history');
   expect(frameOf(ui)).not.toContain('Enter send');
@@ -277,7 +277,7 @@ test('a subagent that answers while watched stays on screen with its last answer
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
   expect(frameOf(ui)).toMatch(/◦ sleeping/);
   expect(frameOf(ui)).toContain('x stop');
-  expect(frameOf(ui)).toContain('Esc back');
+  expect(frameOf(ui)).toContain('Esc close');
   await ui.press('escape');
   await settle(4);
   expect(watching(ui)).toBe(false);
@@ -772,7 +772,8 @@ test('a watched child\'s write is a y/n block at the bottom of the watch; a y in
   expect(frameOf(ui)).toContain('y yes · n no');
   expect(frameOf(ui)).not.toContain('Press y to confirm');
   expect(frameOf(ui)).not.toContain('x stop');
-  expect(frameOf(ui)).toContain('Esc back');
+  expect(frameOf(ui)).toContain('Esc close');
+  expect(frameOf(ui)).not.toContain('Esc back');
   clock.t += 50;
   await ui.press('y');
   await settle(6);
@@ -860,7 +861,7 @@ test('a sibling\'s request is one notice line in the watch and no key answers it
   await settleUntil(() => frameOf(ui).includes('waits for a y/n'));
   expect(frameOf(ui)).toContain('⏸ side-go waits for a y/n — Esc to answer');
   expect(frameOf(ui)).not.toContain(BLOCK);
-  expect(frameOf(ui)).toContain('x stop · Esc back');
+  expect(frameOf(ui)).toContain('x stop · Esc close');
   clock.t += 700;
   await ui.press('y');
   await ui.press('return');
@@ -1187,7 +1188,7 @@ test('x, y on a watched node that has not begun pauses it where it is, and the w
   // A node whose turn never began sleeps from the stop; the watch goes on with it.
   await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · qdd-go');
-  expect(frameOf(ui)).toContain('Esc back');
+  expect(frameOf(ui)).toContain('x stop · Esc close');
   // A sleeping node is still a live one: x asks again.
   await ui.press('x');
   await settle(4);
@@ -1304,7 +1305,7 @@ test('a stop question up when the task goes idle stands: y pauses it and the hin
   await ui.press('y');
   await settle(6);
   expect(frameOf(ui)).not.toContain('stop wqe-do-it?');
-  expect(frameOf(ui)).toContain('Esc back');
+  expect(frameOf(ui)).toContain('x stop · Esc close');
   ui.app.unmount();
 });
 
@@ -1354,7 +1355,7 @@ test('a watched working child ticks its state line with no key pressed, and hold
   }
   expect(moved).toBe(true);
   expect(commits).toBeGreaterThan(before);
-  expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
+  expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc close/);
   // Esc ends the watch: the tick stops, so no commit lands and the frame holds still across
   // a wait with no key pressed. The Esc's own redraw lands first; the wait after it is
   // longer than two ticks, so a timer left running would be seen.

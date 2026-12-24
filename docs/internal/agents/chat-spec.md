@@ -1201,15 +1201,16 @@ that the window is gone.
   the field is not drawn while the sheet holds the keys. The sheet has no border, no
   border title and no overlay of its own; its ground is the field's (`chat.fieldBg`) and
   its width the chat's (no padding and no gaps). Its height follows its content
-  (`stripSheetRows`): at most `STRIP_ROWS` (12) rows — an optional question row (`question`,
-  the sentence the panel asks, at the head), the tab row, a dim `─` rule under the tabs,
-  the list window and the hint row. A chat box shorter than that gives the sheet its whole
-  height: the list window shrinks first, then the tab row and its rule go together before
-  the list could fall under two rows, and the question row goes only when the box has no
-  room for it beside the hint. With no `tabs()` (or an empty one) there is no tab row and no
-  rule. `'window'` (the default) keeps the panel in the conversation's place. `tabs()` is
-  read at every draw: ONE row at the sheet's head (under the question row), a label per tab
-  cut by cells, the current one inverse, and the strip names the keys that walk them
+  (`stripSheetRows`): at most `STRIP_ROWS` (12) rows — the tab row, a dim `─` rule under
+  the tabs, the list window and the hint row. A chat box shorter than that gives the
+  sheet its whole height: the list window shrinks first, then the tab row and its rule go
+  together before the list could fall under two rows. A watch standing above the sheet
+  takes its own rows off the box the sheet is measured in — its ask or y/n block, its
+  notice line and its state row — and the pager its hint row (`stripFootRows`), so the
+  cap applies to what is left. With no `tabs()` (or an empty one) there is no tab row and
+  no rule. `'window'` (the default) keeps the panel in the conversation's place. `tabs()`
+  is read at every draw: ONE row at the sheet's head, a label per tab cut by cells, the
+  current one inverse, and the strip names the keys that walk them
   (`←→ tabs`, `↑↓ pick`, the way out first); without tabs a declared arrow key is the
   panel's own and is said. `upAtTopCloses` closes the panel on ↑ from its first row
   whatever the list holds — one row included — and the hint names the close there

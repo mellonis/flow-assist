@@ -316,13 +316,14 @@ past incident may motivate a rule; keep the rule, drop the incident.
   not fit scrolls (`<ScrollBox scrollbar>`). A command panel with `look: 'bottom'`
   is a sheet inside the chat's own frame, in the field strip's place: no `border`,
   no `borderTitle`, no absolute overlay, the ground `chat.fieldBg` (the field is
-  not drawn while the sheet holds the keys). Its height follows what it holds — a
-  question row, the tab row, a dim rule under the tabs, the list rows, the hint row
-  — capped so the sheet is at most `STRIP_ROWS` (12) rows; a chat box shorter than
-  that gives the sheet its whole height: the list window shrinks first, then the
-  tab row and the rule go together before the list could fall under two rows, and
-  the question row goes only when the box has no room for it beside the hint. A
-  `'window'` panel (or no `look`) stands in the conversation's place. The log
+  not drawn while the sheet holds the keys). Its height follows what it holds — the
+  tab row, a dim rule under the tabs, the list rows, the hint row — capped so the
+  sheet is at most `STRIP_ROWS` (12) rows; a chat box shorter than that gives the
+  sheet its whole height: the list window shrinks first, then the tab row and the
+  rule go together before the list could fall under two rows. A watch standing
+  above the sheet takes its own rows (its ask or y/n block, its notice and its
+  state row) off the box the sheet is measured in, so the cap applies to what is
+  left. A `'window'` panel (or no `look`) stands in the conversation's place. The log
   stamps each entry with its time and its loudness is its kind; the help answers
   which keys, which commands, and lists only keys that act here.
 - **What a drag copies is decided by two props**: `selectionScope` on every
@@ -551,10 +552,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `stopped after 12 rounds (ai.taskRounds)`, every other turn's
   `(ai.maxRounds)` — from `limitKey` on the agent result through the row
   (`roundLimitKey`), the journal's `end` event, the outcome's `limit.key`, the
-  model's own `roundCapTurn` line and the one-shot's stderr. **A looped answer is stopped
-  where the repeat began** (`loop-guard.ts`: an exact 1–32 code-unit repeat,
-  400 code units of run) and the same `continue` carries it on; the guard is
-  always on and has no config key.
+  model's own `roundCapTurn` line and the one-shot's stderr. **A looped answer
+  is stopped where the repeat began** (`loop-guard.ts`: an exact 1–32
+  code-unit repeat, 400 code units of run) and the same `continue` carries it
+  on; the guard is always on and has no config key.
 - **A tool describes what it shows, a renderer draws it, the host frames it**
   (`src/assistant/views.ts`): `ctx.liveView(kind, data)` / `ctx.reportView`;
   `viewRenderers` map a bare kind to a renderer (`scopeViews` qualifies it);

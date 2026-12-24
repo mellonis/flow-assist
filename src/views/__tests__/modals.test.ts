@@ -2107,6 +2107,44 @@ test('a short chat box squeezes the list first, then drops the tabs and their ru
   expect(squeezed.lines[7]).toContain('╰');
 });
 
+// A watch standing above the sheet takes its own rows off the box the sheet is measured
+// in: in a short docked chat the watch's notice, its state row and the sheet's hint all
+// stand whole, and the list keeps the rows that are left.
+test('a watch above the sheet takes its own rows off the sheet\'s box', async () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({ id: `r${i}`, text: `listrow ${i}` }));
+  const watch = (over: Record<string, unknown> = {}) => ({ path: ['outer'], rows: [], state: '⚙ read_file(a.ts)', ended: false, ask: null, ...over });
+  // A notice and the state row stand over the sheet, which keeps its tabs, its rule, seven
+  // of the eight list rows and the hint — the whole 16-row box accounted for, the hint over
+  // the bottom border.
+  const noticed = await stripFrame(stripView({ rows }), 100, 16, { watch: watch({ notice: '⏸ 1 waiting' }), docked: true });
+  const noticeAt = noticed.lines.findIndex((l) => l.includes('⏸ 1 waiting'));
+  const stateAt = noticed.lines.findIndex((l) => l.includes('x stop · Esc close'));
+  const tab = tabAt(noticed.lines);
+  expect(noticed.lines[15]).toContain('╰');
+  expect(noticed.lines[14]).toContain(`${keyGlyph('escape')} close`);
+  expect(noticeAt).toBeGreaterThan(1);
+  expect(stateAt).toBe(noticeAt + 1);
+  expect(tab).toBeGreaterThan(stateAt);
+  expect(noticed.lines[tab + 1]).toContain('─');
+  expect(noticed.lines.slice(tab + 2, 14)).toHaveLength(7);
+  expect(noticed.lines.slice(tab + 2, 14).join('\n')).toContain('listrow 6');
+  // The state row alone takes one row: the list keeps its eighth.
+  const alone = await stripFrame(stripView({ rows }), 100, 16, { watch: watch(), docked: true });
+  expect(alone.lines[14]).toContain(`${keyGlyph('escape')} close`);
+  expect(alone.lines.slice(tabAt(alone.lines) + 2, 14)).toHaveLength(8);
+  expect(alone.lines.slice(tabAt(alone.lines) + 2, 14).join('\n')).toContain('listrow 7');
+  // A question of the node stands in the foot as its block: the block and the state row
+  // fit, and the sheet keeps its list rows and its hint (the tabs and their rule go).
+  const question = askStart([{ question: 'q?', header: 'h', options: [{ label: 'a', description: 'd' }] }] as never);
+  const asked = await stripFrame(stripView({ rows }), 100, 16, { watch: watch({ question, asked: true }), docked: true });
+  expect(asked.frame).toContain('q?');
+  expect(asked.lines.findIndex((l) => l.includes('╰──'))).toBeGreaterThan(1);
+  expect(asked.lines[14]).toContain(`${keyGlyph('escape')} close`);
+  expect(asked.lines.slice(12, 14)).toHaveLength(2);
+  expect(asked.lines.slice(12, 14).join('\n')).toContain('listrow');
+  expect(tabAt(asked.lines)).toBe(-1);
+});
+
 test('the strip\'s message takes the hint row, and the hint names only the keys that act', async () => {
   // A notice takes the hint row's place, the sheet's rows staying as they are: 7 rows.
   const told = await stripFrame(stripView({ notice: 'stop «a»? y stops it · n keeps it' }));
@@ -4279,7 +4317,7 @@ test('a path row draws its display name — the segment being chosen — and pad
 
 test('the round-cap row names the config key that stopped the turn', () => {
   // A session's turn, a background task's own cap (`ai.taskRounds`) and a message stored
-  // before the key was carried — the last reads `ai.maxRounds`, as it always did.
+  // before the key was carried: a stored row with no key reads `ai.maxRounds`.
   const o: RowOpts = { wrap: 80, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {} };
   const drawn = (m: Record<string, unknown>): string => chatRows([{ role: 'assistant', content: '', ...m } as never], o)
     .map((r) => (r.spans ?? []).map((sp) => String(sp.text ?? '')).join('')).join('\n');

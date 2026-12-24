@@ -1507,8 +1507,8 @@ shown and the ended ones folded behind `a` (`Shells (1 +1)`), and `/status` list
 them too, the unread ended ones still as live nodes until their output is opened. The hint
 row's background count includes the shells, running and ended alike.
 
-**Leaving.** `/new`, a switch from the picker, `/resume` and `/fork` leave the session at
-once and in silence, whatever shells it has running. Its shells keep running in the session
+**Leaving.** `/new`, a switch from the picker, `/resume`, `/fork` and a `/btw` fork
+leave the session at once and in silence, whatever shells it has running. Its shells keep running in the session
 you leave: a session with a shell still running stays live and headless, `working` in the
 picker, and is put away once that work is done. Nothing is killed on leaving; a shell ends
 by its own exit, by the work picker's stop key, by `/status`'s `x`, by `/clear`, or with

@@ -712,15 +712,16 @@ that every later message fails too. A background task never gets images.
   `name {args}`, cut to 80 — and, when the budget ended it, `limitBy: 'tokens'` and
   `turnTokens`, else `limitKey` (`maxRoundsKey`: `'taskRounds'` for a background task,
   `'maxRounds'` for every other turn; `limitKeyName` writes the name). The chat draws
-  `stopped after N rounds (ai.maxRounds) — ⏎ continue · last: <lastStep>` — naming that
-  key: `(ai.taskRounds)` for a background task, carried as the row's `roundLimitKey`,
-  the journal `end` event's `limitKey` and the outcome's `limit.key` — (or
-  `stopped after 2.0M tokens (ai.maxTurnTokens) — …`; the key
-  before the step, so a narrow row cuts the step) in the warn colour, in the
-  conversation (not as a dim line under the field, which the wall of grey above it
-  would hide), and closes the turn in the model's history with the host's line in the
-  model's voice (`roundCapTurn`: which limit, where it stopped, not finished, picked up
-  on "continue"). Then Enter on the EMPTY field sends `continue`
+  `stopped after N rounds (ai.maxRounds) — ⏎ continue · last: <lastStep>`, naming
+  that key: `(ai.taskRounds)` for a background task, carried as the row's
+  `roundLimitKey`, the journal `end` event's `limitKey` and the outcome's
+  `limit.key`. The key stands before the step, so a narrow row cuts the step. The
+  budget's own row reads `stopped after 2.0M tokens (ai.maxTurnTokens) — …`. Both
+  stand in the warn colour, in the conversation (not as a dim line under the field,
+  which the wall of grey above it would hide), and close the turn in the model's
+  history with the host's line in the model's voice (`roundCapTurn`: which limit,
+  where it stopped, not finished, picked up on "continue"). Then Enter on the EMPTY
+  field sends `continue`
   (`CONTINUE_WORD`) and the field's hint reads `⏎ continue`; the offer
   (the conversation's `continueOffer`) goes with the next message and wherever the empty-answer notice
   is reset.

@@ -36,7 +36,7 @@ import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFoo
 import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
-import { limitKeyName } from '../assistant/rounds.js';
+import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
 import { sessionWhen } from '../assistant/session-text.js';
 import { headLabel } from '../assistant/conversation-types.js';
 import type { QueuedData, SessionRow } from '../server/protocol.js';
@@ -97,7 +97,7 @@ interface ChatMsg {
   roundLimitTokens?: number;
   // The config key whose round cap stopped it: a background task's `ai.taskRounds`, every
   // other turn's `ai.maxRounds` (absent, `ai.maxRounds`).
-  roundLimitKey?: 'taskRounds' | 'maxRounds';
+  roundLimitKey?: RoundLimitKey;
   duration?: number;
   stopped?: boolean;
   // The cap of the key that stopped the turn when it was not Esc (`^c`). A session
@@ -1565,20 +1565,21 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
       const liveStep = m.liveQuiet === true && !!live;
       const parts = [...readParts(m.parts), ...(liveStep ? [{ kind: 'text' as const, text: live }] : [])];
       const reasoning = String(m.reasoning ?? '').trim();
-      // A message whose reasoning comes only as one field draws it here, above the
-      // turn's parts; one with reasoning parts draws each thought where it happened.
-      if (reasoning && !parts.some((p) => p.kind === 'reasoning')) {
-        const id = foldId(at, 'thinking');
+      // One thought block: its header (a leading bold title names it), its body while the
+      // block is open, and the gap under it. `done` says the round that wrote it is over:
+      // the header then reads `thought`, else `thinking…`.
+      const thought = (id: string, done: boolean, text: string) => {
         const foldable = notes !== 'open';
         const opened = !foldable || isOpen(folds, id);
-        // The same head a thought part draws: a leading bold title names the header
-        // here as it does there, and the body holds what follows it.
-        const summary = reasoningSummary(reasoning);
-        const label = `${thoughtDone(m, last, parts.length > 0) ? 'thought' : 'thinking…'}${summary.title ? `: ${summary.title}` : ''}`;
+        const summary = reasoningSummary(text);
+        const label = `${done ? 'thought' : 'thinking…'}${summary.title ? `: ${summary.title}` : ''}`;
         rows.push({ role, reasonHeader: true, open: opened, label, ...(foldable ? { fold: id, foldLine: true } : {}) });
         if (opened) for (const line of mdLines(summary.body, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
         rows.push({ gap: true });
-      }
+      };
+      // A message whose reasoning comes only as one field draws it here, above the
+      // turn's parts; one with reasoning parts draws each thought where it happened.
+      if (reasoning && !parts.some((p) => p.kind === 'reasoning')) thought(foldId(at, 'thinking'), thoughtDone(m, last, parts.length > 0), reasoning);
       // Calls: one quiet line (`▸ 2 tools: read_file ×2`) that opens to the trail, a
       // line per call. A command a block already shows is not among them — its block
       // is (the chat leaves it out).
@@ -1610,15 +1611,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           // a leading bold title becomes the header's name. Its round is over once
           // another message follows it (a tool's view is one), since nothing lands
           // above a message that is still being written.
-          const id = foldId(at, 'reasoning', seg.n);
-          const foldable = notes !== 'open';
-          const opened = !foldable || isOpen(folds, id);
-          const done = thoughtDone(m, last, si < segs.length - 1);
-          const summary = reasoningSummary(seg.text);
-          const label = `${done ? 'thought' : 'thinking…'}${summary.title ? `: ${summary.title}` : ''}`;
-          rows.push({ role, reasonHeader: true, open: opened, label, ...(foldable ? { fold: id, foldLine: true } : {}) });
-          if (opened) for (const line of mdLines(summary.body, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
-          rows.push({ gap: true });
+          thought(foldId(at, 'reasoning', seg.n), thoughtDone(m, last, si < segs.length - 1), seg.text);
           continue;
         }
         if (seg.kind === 'change') {
@@ -2611,10 +2604,11 @@ export function chatBoxHeight(height: number, fullscreen: boolean): number {
 
 // The bottom strip's rows: a sheet INSIDE the chat's own box, in the field strip's place.
 // The box's border (2), its top padding (1) and the gap above the sheet (1) are the
-// chat's own; what is left of the box, up to STRIP_ROWS, is the sheet's. A short list
-// draws a short sheet. The list shrinks first; the tabs and the rule under them go
-// together before the list could fall under two rows; the hint row stays unless the box
-// has not even one row for it.
+// chat's own; what is left of the box, up to STRIP_ROWS, is the sheet's. `boxH` is the
+// box the sheet is measured in — the chat's own, less the rows that stand above the
+// sheet in the chat's column (`stripFootRows`). A short list draws a short sheet. The
+// list shrinks first; the tabs and the rule under them go together before the list could
+// fall under two rows; the hint row stays unless the box has not even one row for it.
 export const STRIP_ROWS = 12;
 export function stripSheetRows(boxH: number, tabs: number, rows: number): { tabs: boolean; rule: boolean; listRows: number; hint: boolean; height: number } {
   const avail = Math.min(STRIP_ROWS, Math.max(0, boxH - 4));
@@ -2625,6 +2619,23 @@ export function stripSheetRows(boxH: number, tabs: number, rows: number): { tabs
   const cap = STRIP_ROWS - (keepTabs ? 3 : 2);
   const listRows = Math.min(want, cap, Math.max(0, avail - chrome));
   return { tabs: keepTabs, rule: keepTabs, listRows, hint: hint === 1, height: chrome + listRows };
+}
+
+// The rows the watch's own block stands above a bottom-look sheet (`watch-foot` in
+// `renderChatModal`): its ask or y/n block, the gap under that block, its notice line and
+// its state row. 0 with no watch.
+export function watchFootRows(watch: WatchView | null, confirmAsk: ReturnType<typeof confirmView> | null, wrap: number): number {
+  if (!watch) return 0;
+  const head = watch.question ? askBlockRows(watch.question, wrap) : confirmAsk ? confirmBlockRows(confirmAsk, wrap) : 0;
+  return (head ? head + 1 : 0) + (watch.notice ? 1 : 0) + 1;
+}
+
+// The rows a bottom-look sheet gives up to what stands above it inside the chat's column:
+// the pager's hint row, or the watch's block (`watchFootRows`). `chatRoom` measures the
+// sheet on the box less these rows and `renderChatModal` hands the sheet the same box, so
+// the measure and the draw cannot disagree.
+export function stripFootRows({ pager, watch, confirmAsk, wrap }: { pager: PagerView | null; watch: WatchView | null; confirmAsk: ReturnType<typeof confirmView> | null; wrap: number }): number {
+  return (pager ? 1 : 0) + watchFootRows(watch, confirmAsk, wrap);
 }
 
 // What `renderChatModal` reads to measure its column; the chat's key handler passes the
@@ -2737,11 +2748,13 @@ export function chatRoom(p: ChatRoomInput) {
   const stripHolds = !(pager || (watch && !confirmAsk && !watch.question));
   const bottomRow = pager ? 1 : watch ? (watch.notice ? 2 : 1) : 1;
   // A bottom-look panel takes the field strip's place with its own sheet, measured the
-  // same way it draws: its own rows, not the field's.
-  const stripSheet = panel?.look === 'bottom' && !pendingQuestion && !pendingConfirm
-    ? stripSheetRows(boxH, panel.tabs?.length ?? 0, panel.rows.length)
-    : null;
-  const fieldStrip = stripSheet ? stripSheet.height : stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
+  // same way it draws: its own rows, not the field's. What stands above the sheet inside
+  // the chat's column takes its own rows off the box the sheet is measured in, so the
+  // sheet's cap applies to what is left.
+  const sheetPanel = panel?.look === 'bottom' && !pendingQuestion && !pendingConfirm ? panel : null;
+  const stripFoot = sheetPanel ? stripFootRows({ pager, watch, confirmAsk, wrap }) : 0;
+  const stripSheet = sheetPanel ? stripSheetRows(boxH - stripFoot, sheetPanel.tabs?.length ?? 0, sheetPanel.rows.length) : null;
+  const fieldStrip = stripSheet ? stripSheet.height + stripFoot : stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
   // The error banner wraps: its rows are the rows the frame draws for it (the same
   // helper), so the room kept and the room used cannot disagree. The standing line is
   // cut to the width, never wrapped: it measures as the one row the strip draws. The
@@ -3170,19 +3183,14 @@ export function renderChatModal({
     pager && strip ? h(Text, { key: 'pager-hint', dim: true, selectable: false, wrap: 'truncate' }, `${CAP.page} or the wheel scroll · ${CAP.esc} close`) : null,
     // The strip below takes the field strip's place (a sheet in this frame); the watch's
     // own block (its y/n or question) and its state row stand above it, in the watch's
-    // place, so a stop question or a request still shows while the strip is up.
+    // place, so a stop question or a request still shows while the strip is up. Esc there
+    // is the strip's own (`stripKey`): it closes the sheet and ends the watch, or goes
+    // back to the panel under it — and the state row says that word.
     watch && strip ? h(Box, { key: 'watch-foot', flexDirection: 'column', width: '100%', flexShrink: 0, gap: 1 },
       ...(watch.question ? [renderAsk(watch.question, m, wrap)]
         : confirmAsk ? [confirmBox(confirmAsk, m, theme?.base?.danger)]
         : []),
-      h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
-        watch.notice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, watch.notice) : null,
-        h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
-          h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
-            watch.working === true && watch.ask === null && !watch.ended
-              ? h(Box, { overflow: 'hidden' }, h(Shimmer, { color: m.accent, highlight: TOOL_PULSE(m), width: 4, interval: 70, direction: 'ltr', running: true, children: watch.state }))
-              : h(Text, watch.ask !== null ? { color: m.warn, wrap: 'truncate' } : { dim: true, wrap: 'truncate' }, watch.ask ?? watch.state)),
-          h(Text, { dim: true, wrap: 'truncate' }, `  ${watch.ended || watch.asked ? '' : 'x stop · '}${CAP.esc} ${watch.question ? 'dismiss' : 'back'}`)))) : null,
+      watchStateBox(watch, m, panelEscWord(strip))) : null,
   );
   // The row both halves stand in, or the column alone: it takes what the strip below
   // leaves, and never a height of its own.
@@ -3318,7 +3326,7 @@ export function renderChatModal({
       // gives way (`planFit`), the field and its hint keep their rows. The field is not
       // drawn under the pager; the hint is.
       strip
-        ? renderCommandStrip({ panel: strip, error, m, inner: Math.max(1, boxW - 4), boxH, hover, onPickRow })
+        ? renderCommandStrip({ panel: strip, error, m, inner: Math.max(1, boxW - 4), boxH: boxH - stripFootRows({ pager, watch, confirmAsk, wrap }), hover, onPickRow })
         : h(Box, { key: 'field-strip', flexDirection: 'column', width: '100%', flexShrink: 0, gap: 1 },
         pager || (watch && !confirmAsk && !watch.question) ? null : h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
           pendingQuestion
@@ -3408,14 +3416,7 @@ export function renderChatModal({
         // A watched child: what it does (or the stop question) on the left, the keys on the
         // right; a y/n that waits elsewhere is one line above, and `x stop` is not offered
         // while a y/n of the node stands (a `y` means one thing).
-        watch ? h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
-          watch.notice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, watch.notice) : null,
-          h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
-            h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
-              watch.working === true && watch.ask === null && !watch.ended
-                ? h(Box, { overflow: 'hidden' }, h(Shimmer, { color: m.accent, highlight: TOOL_PULSE(m), width: 4, interval: 70, direction: 'ltr', running: true, children: watch.state }))
-                : h(Text, watch.ask !== null ? { color: m.warn, wrap: 'truncate' } : { dim: true, wrap: 'truncate' }, watch.ask ?? watch.state)),
-            h(Text, { dim: true, wrap: 'truncate' }, `  ${watch.ended || watch.asked ? '' : 'x stop · '}${CAP.esc} ${watch.question ? 'dismiss' : 'back'}`))) :
+        watch ? watchStateBox(watch, m, 'back') :
         h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
         h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
         (!escArmed && !armedHint && (streaming || toolLabel))
@@ -3695,6 +3696,10 @@ function commandPanelLines(panel: CommandPanelView, m: Record<string, string | u
   });
 }
 
+// What Esc does on a command panel: back to the panel under it, else out of the panel —
+// the word the panel's hint gives it, and the one a watch's foot above the sheet uses.
+const panelEscWord = (panel: CommandPanelView): string => (panel.nested ? 'back' : 'close');
+
 // The panel's keys as ONE hint row. A strip says `←→ tabs` when both arrows are declared
 // and folds them into that token; the tabs' arrows are said once, never twice. A panel
 // that closes on ↑ names the close on its first row, and the plain move everywhere else.
@@ -3708,19 +3713,20 @@ function commandPanelHint(panel: CommandPanelView, strip: boolean): string {
     : panel.rows.length > 1 ? `${CAP.upDown} pick` : null;
   return strip
     ? [
-        `${CAP.esc} ${panel.nested ? 'back' : 'close'}`,
+        `${CAP.esc} ${panelEscWord(panel)}`,
         ...(tabArrows ? [`${CAP.leftRight} tabs`] : []),
         ...(pickToken ? [pickToken] : []),
         ...keys.filter((k) => !tabArrows || (k.cap !== keyGlyph('left') && k.cap !== keyGlyph('right'))).map((k) => `${k.cap} ${k.label}`),
       ].join(' · ')
-    : [`${CAP.esc} ${panel.nested ? 'back' : 'close'}`, ...(pickToken ? [pickToken] : []), ...keys.map((k) => `${k.cap} ${k.label}`)].join(' · ');
+    : [`${CAP.esc} ${panelEscWord(panel)}`, ...(pickToken ? [pickToken] : []), ...keys.map((k) => `${k.cap} ${k.label}`)].join(' · ');
 }
 
 // The bottom look's sheet: the panel drawn inside the chat's own box in the field strip's
 // place — the tabs, a dim rule under them, the list (a ScrollBox following the cursor
 // with `isActive: false`), and the hint (the panel's message takes its row). No frame of
 // its own: the chat's border and title already stand around it. The ground is the
-// field's own.
+// field's own. `boxH` is the box the sheet is measured in: the chat's box less the rows
+// that stand above the sheet inside its column (`stripFootRows`).
 function renderCommandStrip({ panel, error = null, m, inner, boxH, hover, onPickRow }: {
   panel: CommandPanelView;
   error?: string | null;
@@ -4591,6 +4597,21 @@ function renderAsk(state: AskState, m: Record<string, string | undefined>, wrap:
             h(Text, { wrap: 'truncate' }, row.after))))
       : null,
     h(Text, { dim: true, selectable: false }, hint));
+}
+
+// The watch's own two rows: its notice when one stands, and its state row — what the node
+// does, or its stop question, on the left and the keys on the right. The field strip's
+// bottom row, and the watch's foot above a bottom-look sheet: `escWord` is what the Esc
+// key beside them does where they stand.
+function watchStateBox(watch: WatchView, m: Record<string, string | undefined>, escWord: string) {
+  return h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0 },
+    watch.notice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, watch.notice) : null,
+    h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
+      h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
+        watch.working === true && watch.ask === null && !watch.ended
+          ? h(Box, { overflow: 'hidden' }, h(Shimmer, { color: m.accent, highlight: TOOL_PULSE(m), width: 4, interval: 70, direction: 'ltr', running: true, children: watch.state }))
+          : h(Text, watch.ask !== null ? { color: m.warn, wrap: 'truncate' } : { dim: true, wrap: 'truncate' }, watch.ask ?? watch.state)),
+      h(Text, { dim: true, wrap: 'truncate' }, `  ${watch.ended || watch.asked ? '' : 'x stop · '}${CAP.esc} ${watch.question ? 'dismiss' : escWord}`)));
 }
 
 // One look for every host modal: the chat's — a round frame in the modal palette, a
