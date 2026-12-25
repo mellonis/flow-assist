@@ -1,6 +1,6 @@
 {
   "name": "@flow-assist/plugin-ui",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "The remote-plugin screen vocabulary as one home: the node types a frame is drawn from, the frame itself, the contract a web twin is written against, and the two pure checks — which prop carries a stateful node's value, and whether the vocabulary numbers two sides speak meet.",
   "license": "MIT",
   "type": "module",

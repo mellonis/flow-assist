@@ -3,6 +3,24 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## 0.2.4 — 2026-12-25
+
+- **flowtty 1.0.0-alpha.49.** The host ships the new alpha and re-declares the window
+  every drawing plugin is built for (`>=1.0.0-alpha.49 <1.0.0-alpha.50`); both examples
+  and the docs carry the same range.
+- **A plugin's `ui` gains the pieces a surface is built from in alpha.49**: `Tabs` (a
+  tab bar whose children keyed by tab value are its panels — a hidden panel stays
+  mounted so a field in it keeps what was typed), `Canvas` (a box painted cell by
+  cell through `draw(surface)`), `Sparkline` (a one-line block chart) and `Chart` (a
+  line chart on a braille grid; the only one of the two built on `Canvas`). Passed
+  through from flowtty unchanged, like every other `ui` member, and additive —
+  `HOST_API` stays 4.
+- **Release docs: the plugins go to the static registry** (`flow-assist-registry`,
+  served at `https://plugins.flow-assist.mellonis.ru/`), not a GitLab package
+  registry: pack with `packPlugin`, add with
+  `bun publish.ts --archive <tarball> --out ../flow-assist-registry/public`, commit
+  and push the registry.
+
 ## 0.2.3 — 2026-12-24
 
 - **The bottom strip is a sheet inside the chat's frame.** The work strip (the picker's
