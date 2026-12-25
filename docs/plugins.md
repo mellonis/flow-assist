@@ -37,7 +37,7 @@ notes/
 ```
 
 ```json
-{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.48 <1.0.0-alpha.49",
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.49 <1.0.0-alpha.50",
   "description": "A notebook the assistant reads and writes", "tools": ["notes"] }
 ```
 
@@ -534,6 +534,7 @@ receives one object with two parts:
 | `Select`, `ListSelect`, `ListMultiSelect`, `Checkbox`, `TextInput`, `TextArea` | `useInputHandler` — the host's key path |
 | `Button`, `Confirm`, `Form`, `useField(name, opts)`, `FocusGroup`, `useFocus`, `useClick(rectRef, onClick)`, `useHover` | `useSurfaceSize`, `useTerminalSize` — the room the host gives the plugin |
 | `Spinner`, `Shimmer`, `ProgressBar`, `TaskList` — a running state, painted off their own ticker; `useTicker({ interval, active })` is that ticker | `notify()`, `viewRegistry`, `commandRegistry`, `helpFor`, `copyToClipboard` |
+| `Tabs` — a tab bar with its panels (children keyed by tab value, hidden ones `display="none"`); `Canvas` — a box drawn cell by cell, with `Sparkline` and `Chart` over it | `useInputHandler`'s keys — `Tabs` hears ←/→ and a click itself, gated by `isFocused`; the charts take none |
 | `isPrintable(key)` (@flowtty/core) — whether a key types a character | `hasKeyboard()` — whether the plugin's side has the keyboard now |
 | `stringWidth(text)` (@flowtty/core) — how many cells a text takes on screen; a CJK character or an emoji takes two, so size a column from a name with this, never with `.length` (a host older than this member lacks it: check it is there) | `pluginToken` — the plugin's identity; `hostApi` — the host API it runs under |
 | `useInput` — flowtty's own, beside the host's key path | `open(screen, params)`, `close(screen)` — open or close one of your declared screens ([Screens the model can open](#screens-the-model-can-open)) |
@@ -906,7 +907,7 @@ setup: ({ host }) => { /* once, before any component mounts: seed a store */ },
     "name": "board",
     "version": "0.1.0",
     "hostApi": 4,
-    "flowtty": ">=1.0.0-alpha.48 <1.0.0-alpha.49",
+    "flowtty": ">=1.0.0-alpha.49 <1.0.0-alpha.50",
     "colors": {
       "dark":  { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#ff8787" },
       "light": { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#b00020" }
@@ -1054,7 +1055,7 @@ plugin (checked the same way — [Compatibility](#compatibility)) plus how its p
 reached:
 
 ```json
-{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.48 <1.0.0-alpha.49",
+{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.49 <1.0.0-alpha.50",
   "run": ["bun", "src/index.ts"] }
 ```
 
@@ -1561,7 +1562,7 @@ one:
   single `ft` object, which has no `host` — `const api2 = 'host' in arg`.
 - **`flowtty`** — a semver range of the flowtty versions the plugin's screens need,
   checked against the flowtty the host runs. While flowtty is in alpha, name the one
-  alpha you built against: `>=1.0.0-alpha.48 <1.0.0-alpha.49` — an alpha may change what the next one gives. A
+  alpha you built against: `>=1.0.0-alpha.49 <1.0.0-alpha.50` — an alpha may change what the next one gives. A
   prerelease is matched only by a range that names one: `^1.0.0`, and even `*`, do not
   take `1.0.0-alpha.37`. A plugin with no field is loaded unchecked, and the log says
   so — a plugin with no screens has nothing to check. A `brainOnly` plugin has no client

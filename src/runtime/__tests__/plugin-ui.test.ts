@@ -58,6 +58,8 @@ test('ui carries flowtty\'s own widgets and hooks, not copies', () => {
   const members = [
     // A state the person watches while a turn runs.
     'Spinner', 'Shimmer', 'ProgressBar', 'TaskList', 'useTicker',
+    // The tab bar, and the cell-by-cell drawing: Canvas, Sparkline, Chart.
+    'Tabs', 'Canvas', 'Sparkline', 'Chart',
     // Text a plugin's own layout is made of.
     'Span', 'Title', 'HRule', 'HelpBar',
     // The widgets whose keys a plugin gates itself.

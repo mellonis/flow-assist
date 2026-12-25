@@ -72,6 +72,18 @@ export interface PluginUi {
   Shimmer: unknown;
   ProgressBar: unknown;
   TaskList: unknown;
+  // A tab bar and the panels under it (flowtty's <Tabs>: `tabs` a list of
+  // `{ value, label }`, a controlled `value` / `onChange`, children keyed by a tab's
+  // value with only the active one shown — display="none", so a hidden panel keeps its
+  // state). It hears keys itself (←/→, Home/End, a click), gated like the pickers with
+  // `isFocused`; wrap it in the surface's `<Box inert>` as everything else.
+  Tabs: unknown;
+  // A box drawn cell by cell (`draw(surface)`) — charts, plots, anything that is not
+  // text. `Canvas` takes the box's props and one `draw`; `Sparkline` a one-line chart
+  // of blocks; `Chart` a line chart on a braille grid (axes via `yLabel`/`xLabels`).
+  Canvas: unknown;
+  Sparkline: unknown;
+  Chart: unknown;
   // flowtty's ticker — a re-render every `interval` ms while `active`, what the state
   // components above are built on and what a plugin's own elapsed-time line uses.
   useTicker: unknown;

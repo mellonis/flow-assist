@@ -22,9 +22,9 @@
     "@flow-assist/plugin-ui": "workspace:*",
     "@flow-assist/remote": "workspace:*",
     "@flow-assist/wire": "workspace:*",
-    "@flowtty/core": "^1.0.0-alpha.48",
-    "@flowtty/react": "^1.0.0-alpha.48",
-    "@flowtty/tty-backend": "^1.0.0-alpha.48",
+    "@flowtty/core": "^1.0.0-alpha.49",
+    "@flowtty/react": "^1.0.0-alpha.49",
+    "@flowtty/tty-backend": "^1.0.0-alpha.49",
     "react": "^19.2.8",
     "zod": "^4.6.5"
   },

@@ -8,9 +8,9 @@
         "@flow-assist/plugin-ui": "workspace:*",
         "@flow-assist/remote": "workspace:*",
         "@flow-assist/wire": "workspace:*",
-        "@flowtty/core": "^1.0.0-alpha.48",
-        "@flowtty/react": "^1.0.0-alpha.48",
-        "@flowtty/tty-backend": "^1.0.0-alpha.48",
+        "@flowtty/core": "^1.0.0-alpha.49",
+        "@flowtty/react": "^1.0.0-alpha.49",
+        "@flowtty/tty-backend": "^1.0.0-alpha.49",
         "react": "^19.2.8",
         "zod": "^4.6.5",
       },
@@ -23,11 +23,11 @@
     },
     "packages/plugin-ui": {
       "name": "@flow-assist/plugin-ui",
-      "version": "0.1.0",
+      "version": "0.2.3",
     },
     "packages/remote": {
       "name": "@flow-assist/remote",
-      "version": "0.1.0",
+      "version": "0.2.3",
       "dependencies": {
         "@flow-assist/plugin-ui": "0.1.0",
       },
@@ -47,11 +47,11 @@
 
     "@flow-assist/wire": ["@flow-assist/wire@workspace:packages/wire"],
 
-    "@flowtty/core": ["@flowtty/core@1.0.0-alpha.48", "", { "dependencies": { "yoga-layout": "^3.2.1" } }, "sha512-2huy2B/wACWOVd8aK5M8DQLB0us82ZAgeJZKwMBLPJDs3u2beP2MPtKtXlPzWxpoB8v9qqxxft7psko+hLJJsg=="],
+    "@flowtty/core": ["@flowtty/core@1.0.0-alpha.49", "", { "dependencies": { "yoga-layout": "^3.2.1" } }, "sha512-kJHYD1yLeqk1RYR0aFqwLHFofb4a28Uy286rq+aP7Ux2iewnlZCSp11eBEWiLapA7ieE4IqrgaBirew6hTPwAw=="],
 
-    "@flowtty/react": ["@flowtty/react@1.0.0-alpha.48", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.48" }, "peerDependencies": { "react": "^19.3.0" } }, "sha512-gXdOYEoVEz6Cniy2vHOCx4Jc/VCPUeodXxieumci37MSviYEaVumVsJW2fq7g7vIjluxRNlAdmv7toyDGe6uhg=="],
+    "@flowtty/react": ["@flowtty/react@1.0.0-alpha.49", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.49" }, "peerDependencies": { "react": "^19.3.0" } }, "sha512-qAwmPe1FBJtwsKtpu8KDKW65WE9+/LEpfc7SIcQBFUFwJLgrDZog+MkbZ2IVB6fZCmy5jXR6vxll8YFtcSL7OA=="],
 
-    "@flowtty/tty-backend": ["@flowtty/tty-backend@1.0.0-alpha.48", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.48" } }, "sha512-O2USLxycTqRRx1rSTzejBk0So7ix405NUPyJrGEXWhaFBB+cQHFGiNi9xq9qiBHhzVsRWTogkcX95wgTyiseAw=="],
+    "@flowtty/tty-backend": ["@flowtty/tty-backend@1.0.0-alpha.49", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.49" } }, "sha512-pczuC2cU2Xqpt6OTLGT2YVuIZYfNYswaIgl9Ly89gdfQ/THX0g+y8YLKJOZyj7bOEm6Rj9+fUHf9jzT9HgzH9w=="],
 
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 
