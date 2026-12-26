@@ -8,12 +8,11 @@ import path from 'node:path';
 // namespace so keys never collide. Resolved on every call, never at import.
 const cacheFilePath = (): string => path.join(hostStateDir(), 'cache.json');
 
-// Under `bun test` the store stays in memory and no file is read or written.
-// `createCacheService` takes no path and there is no `cache.file` setting, so a test
-// has nothing of its own to name — and a run therefore read, rewrote and (on the `x`
-// that flushes the cache) emptied the person's own `cache.json`. An instance still
-// answers with whatever it was given, which is all a test asserts on, and the cache is
-// a best-effort luxury that already swallows every write error.
+// Under `bun test` the store stays in memory and no file is read or written, unless
+// the test hands `createCacheService` a file of its own — a run never reads, rewrites
+// or (on the `x` that flushes the cache) empties the person's own `cache.json`. An
+// instance still answers with whatever it was given, which is all a test asserts on,
+// and the cache is a best-effort luxury that already swallows every write error.
 const persisted = (env: Record<string, string | undefined> = process.env): boolean => env.NODE_ENV !== 'test';
 
 // Default TTL for an entry when `set` is called without an explicit ttl.
@@ -64,10 +63,15 @@ function loadStore(filePath: string): Store {
   }
 }
 
-// Persists the store, swallowing write errors (cache is optional).
+// Persists the store, swallowing write errors (cache is optional). The text goes to a
+// temp file renamed over the target, so a process reading at the same moment sees
+// either the old file or the new one, never half of one.
 function persist(filePath: string, store: Store): void {
   try {
-    fs.writeFileSync(filePath, JSON.stringify(store, null, 2), 'utf8');
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
   } catch {
     // Cache is a nice-to-have; a failed write must not break the host.
   }
@@ -89,15 +93,25 @@ export interface CacheService {
 // internal `path` resolves through the config dir. Keys under different
 // namespaces are independent, so `tracker/issues` and `gitlab/issues` do not
 // collide.
-export function createCacheService(config: Record<string, unknown> | undefined): CacheService {
-  const onDisk = persisted();
-  const filePath = onDisk ? cacheFilePath() : '';
+export function createCacheService(config: Record<string, unknown> | undefined, file?: string): CacheService {
+  const filePath = file ?? (persisted() ? cacheFilePath() : '');
+  const onDisk = filePath !== '';
   const enabled = cacheEnabled(config);
-  let store = onDisk ? loadStore(filePath) : {};
-  const save = (): void => { if (onDisk) persist(filePath, store); };
+  // A plugin's plugin-call channel and the daemon that hosts the chat each build a
+  // cache service over the SAME file, so one process's write must not undo another's:
+  // every call reads the file afresh, changes it, and writes it back whole. Under a
+  // test run there is no file and the one store lives here in memory.
+  let memory: Store = {};
+  const read = (): Store => (onDisk ? loadStore(filePath) : memory);
+  const save = (next: Store): void => {
+    prune(next);
+    if (onDisk) persist(filePath, next);
+    else memory = next;
+  };
 
   return {
     get<Ns extends string, K extends string>(ns: Ns, key: K): unknown {
+      const store = read();
       prune(store);
       return store[ns]?.[key]?.value;
     },
@@ -107,17 +121,17 @@ export function createCacheService(config: Record<string, unknown> | undefined):
       // default window. Store the per-key expiry timestamp alongside the value.
       const expiresAt =
         ttl == null ? Date.now() + CACHE_TTL_MS : ttl > 0 ? Date.now() + ttl : undefined;
-      prune(store);
+      const store = read();
       store[ns] = store[ns] ?? {};
       store[ns][key] = { value, expiresAt };
-      save();
+      save(store);
     },
 
     clear(ns?: string): void {
-      prune(store);
-      if (ns == null) store = {};
+      const store = read();
+      if (ns == null) for (const name of Object.keys(store)) delete store[name];
       else delete store[ns];
-      save();
+      save(store);
     },
 
     enabled(): boolean {
