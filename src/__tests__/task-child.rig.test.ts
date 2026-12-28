@@ -197,7 +197,8 @@ test('at the configured depth a child is refused at once, naming the number', ()
 
 test('a child stopped at its twelve rounds returns `limit` with its last step', async () => {
   const model = new ScriptedModel();
-  model.script(...Array.from({ length: 20 }, () => [{ tool: 'datetime', args: {} }]));
+  const zones = ['UTC', 'Europe/Moscow'];
+  model.script(...Array.from({ length: 20 }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
   const { child, run } = startFrom(rig, spec('L', 'loop'));
   const result = await run();
@@ -214,7 +215,7 @@ test('a child stopped at its twelve rounds returns `limit` with its last step', 
   expect(child.idle).toBe(true);
 });
 
-const loop = (rounds: number) => Array.from({ length: rounds }, () => [{ tool: 'datetime', args: {} }]);
+const loop = (rounds: number) => Array.from({ length: rounds }, (_, i) => [{ tool: 'datetime', args: { zone: i % 2 ? 'Europe/Moscow' : 'UTC' } }]);
 
 test('ai.taskRounds sets the round cap of a task', async () => {
   const model = new ScriptedModel();

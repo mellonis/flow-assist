@@ -190,12 +190,13 @@ test('a task at its round cap says so', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'subagent', args: { task: 'loop', label: 'L' } }], [{ text: 'Started.' }]);
   const task = taskScript(model, 'loop');
-  task.script(...Array.from({ length: 12 }, () => [{ tool: 'datetime', args: {} }]));
+  const zones = ['UTC', 'Europe/Moscow'];
+  task.script(...Array.from({ length: 12 }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
   await rig.conv.send('go');
   await settled(rig, 1);
   expect(task.requests).toHaveLength(12);
-  expect(delivered(rig)).toEqual(['L finished:\n(no output)\nstopped after 12 rounds — last: datetime {}']);
+  expect(delivered(rig)).toEqual(['L finished:\n(no output)\nstopped after 12 rounds — last: datetime {"zone":"Europe/Moscow"}']);
 });
 
 test('a task at the token budget says so', async () => {
@@ -203,11 +204,12 @@ test('a task at the token budget says so', async () => {
   model.script([{ tool: 'subagent', args: { task: 'spend', label: 'T' } }], [{ text: 'Started.' }]);
   const task = taskScript(model, 'spend');
   task.usage = { prompt_tokens: 600, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } };
-  task.script(...Array.from({ length: 4 }, () => [{ tool: 'datetime', args: {} }]), [{ text: 'never' }]);
+  const zones = ['UTC', 'Europe/Moscow'];
+  task.script(...Array.from({ length: 4 }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]), [{ text: 'never' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false, maxTurnTokens: 1000 } });
   await rig.conv.send('go');
   await settled(rig, 1);
-  expect(delivered(rig)).toEqual(['T finished:\n(no output)\nstopped at the token budget after 2 rounds — last: datetime {}']);
+  expect(delivered(rig)).toEqual(['T finished:\n(no output)\nstopped at the token budget after 2 rounds — last: datetime {"zone":"Europe/Moscow"}']);
 });
 
 test('a non-numeric sessions.maxRunning still runs tasks, three at a time', async () => {

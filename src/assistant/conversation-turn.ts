@@ -607,6 +607,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // task's `ai.taskRounds`), else `ai.maxRounds`. The words that say where the turn
   // stopped name it.
   let roundLimitKey: RoundLimitKey = shape.taskCap ? 'taskRounds' : 'maxRounds';
+  // The same tool call was sent round after round and the host ended the turn there
+  // (./tool-repeat.ts): the tool's name and how many identical rounds it took.
+  let repeatedInfo: { name: string; count: number } | null = null;
   // The answer degenerated into a repeat and the guard stopped it (./loop-guard.ts):
   // `dropped` code units went, `tail` is the head of them — journaled as evidence,
   // never kept in the answer or the model's history. `channel` says whose stream the
@@ -1282,6 +1285,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // answers without one falls back on the cap this turn was handed.
     roundLimitKey = limited?.limitKey ?? (shape.taskCap ? 'taskRounds' : 'maxRounds');
     loopedInfo = (chatResult as { looped?: { dropped: number; tail: string; channel?: 'answer' | 'reasoning'; unit?: string } } | undefined)?.looped ?? null;
+    repeatedInfo = (chatResult as { repeated?: { name: string; count: number } } | undefined)?.repeated ?? null;
     const turn = (chatResult as { transcript?: ChatMessage[]; content?: string } | undefined);
     const reported = (chatResult as { usage?: TokenUsage } | undefined)?.usage;
     if (reported) c.usage = reported;
@@ -1299,7 +1303,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // THINKING channel keeps no head the model can see, and closes in its own voice.
       ...(loopedInfo ? [{ role: 'assistant', content: loopedInfo.channel === 'reasoning' ? thinkLoopTurn(runawayKeptHead) : loopTurn(loopedInfo.dropped, c.content.trim() !== '') } as ChatMessage] : []),
     ];
-    if (roundLimit || loopedInfo) c.setContinueOffer(true);
+    if (roundLimit || loopedInfo || repeatedInfo) c.setContinueOffer(true);
     // After a real write the plugins reload what they show — otherwise an open
     // document keeps the text from before the write. It does not close the chat.
     if (runs.some(r => (r as { write?: boolean; outcome?: string }).write && (r as { outcome?: string }).outcome === 'applied')) {
@@ -1479,6 +1483,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(failed ? { error: failure } : {}),
       ...(roundLimit ? { limit: { rounds: roundLimit, lastStep, ...(limitTokens !== undefined ? { by: 'tokens' as const, turnTokens: limitTokens } : { key: roundLimitKey }) } } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, ...(loopedInfo.channel ? { channel: loopedInfo.channel } : {}) } : {}),
+      ...(repeatedInfo ? { repeated: repeatedInfo } : {}),
       ...(spent ? { tokens: spent } : {}),
       ...(cachedSpent ? { cached: cachedSpent } : {}),
     };

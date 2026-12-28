@@ -45,6 +45,8 @@ import { SKILL_TOOL } from './skill-file.js';
 import { toolArgsError } from './tool-args.js';
 import { planReminder, type Plan } from './plan.js';
 import { createLoopGuard } from './loop-guard.js';
+import { feedCalls, newRepeatState, TOOL_REPEAT_LIMIT } from './tool-repeat.js';
+import { repeatTurn } from './system-prompt.js';
 import { RAW_OMITTED, RAW_RESULT, callIdNote, cutRouteFor, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
 import { SHED } from './conversation-types.js';
 import type { RecallSource } from './recall.js';
@@ -159,6 +161,10 @@ export interface AgentResult {
   // With `roundLimit` and no `limitBy`: which config key held the round cap that stopped
   // the turn (`maxRoundsKey` of this call), so the words name the key that bounded it.
   limitKey?: RoundLimitKey;
+  // The same tool call was sent round after round (./tool-repeat.ts) and the host ended
+  // the turn there: the tool's name and how many identical rounds it took. The closing
+  // line is the turn's `content`.
+  repeated?: { name: string; count: number };
   // A stream degenerated into a repeat (or the thinking ran past its length cap) and the
   // round stopped itself: the text before that is the kept head, and this says what was
   // cut. `channel` is the stream that tripped — `answer` or `reasoning`. `dropped` is
@@ -1042,6 +1048,10 @@ export async function agentChat(
   // What one firing of a guard dropped (the answer's or the thinking's; the first trip
   // of the round stands), for the result's `looped`.
   let looped: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number } | null = null;
+  // The tool-call repeat guard (./tool-repeat.ts): the last round's calls and how many
+  // rounds in a row carried that same signature.
+  const callRepeat = newRepeatState();
+  let repeated: { name: string; count: number } | null = null;
   // Whether the trip this turn records is the THINKING guard's — what a store's cut
   // note may say without a guess (set where the thinking's own record is made, beside
   // its guard).
@@ -1388,6 +1398,44 @@ export async function agentChat(
         ...(r.blocks?.length && !noThinking ? { [ANTHROPIC_CONTENT]: r.blocks } : {}),
       });
       if (r.usage) usageAt = current.length;
+      // A model that sends the same calls again and again, round after round, is not
+      // revising them: the third identical round in a row is NOT RUN — the turn ends
+      // here, each of its calls answered with the host's refusal so the history keeps
+      // every call paired with a result (a write in it never runs, never asks y/n).
+      // The closing line is the answer the history and the screen get; `repeated` names
+      // the tool and the count for the caller (`lastEnd`).
+      if (feedCalls(callRepeat, r.toolCalls) >= TOOL_REPEAT_LIMIT) {
+        const count = callRepeat.count;
+        const name = realName.get(r.toolCalls[0]!.name) ?? r.toolCalls[0]!.name;
+        // What the previous (identical) round answered, for the closing line.
+        const prevRun = toolRuns.length ? toolRuns[toolRuns.length - 1] : undefined;
+        for (const tc of r.toolCalls) {
+          const real = realName.get(tc.name) ?? tc.name;
+          const detail = `not run — the host ended the turn: ${real} was sent ${count} times in a row with the same arguments.`;
+          const message: ChatMessage = { role: 'tool', tool_call_id: tc.id, content: modelToolResult('error', detail) };
+          current.push(message);
+          let args: Record<string, unknown> = {};
+          try { const parsed = JSON.parse(tc.arguments || '{}'); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>; } catch { /* not JSON: reported as {} */ }
+          const run: ToolRun = { id: tc.id, name: real, args, write: false, outcome: 'error', detail };
+          onTool(real, tc.arguments);
+          logRun({ name: real, write: false, outcome: 'error', detail, args });
+          toolRuns.push(run);
+          opts.onToolRun?.(run);
+        }
+        repeated = { name, count };
+        content = repeatTurn(name, count, typeof prevRun?.detail === 'string' ? prevRun.detail : '');
+        answered = true;
+        current.push({ role: 'assistant', content });
+        if (opts.onLiveCommit) opts.onLiveCommit(content, true, thinkingTripped);
+        else if (typeof opts.onDelta === 'function') {
+          for (const p of content.match(/.{1,8}/gs) ?? []) {
+            (opts.onDelta as (d: string) => void)(p);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        opts.onNote?.(`[repeat] ${name} called ${count} times in a row with the same arguments — the turn ends`);
+        break;
+      }
       // The round's last result of work that ran (ok or applied, any tool but `todo`):
       // where the plan reminder goes, if it is due.
       let workAt = -1;
@@ -1771,6 +1819,7 @@ export async function agentChat(
     content, process, toolRuns, transcript: current.slice(turnStart),
     ...(answered ? {} : { roundLimit: rounds, ...(lastStep ? { lastStep } : {}), ...(limitBy ? { limitBy, turnTokens: spent } : { limitKey: maxRoundsKey }) }),
     ...(looped ? { looped } : {}),
+    ...(repeated ? { repeated } : {}),
     ...(thinkingStreamed ? { reasoningChars: thinkingStreamed } : {}),
     ...(usage ? { usage } : {}),
   };

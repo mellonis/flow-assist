@@ -988,6 +988,14 @@ out of rounds — Enter on the empty field sends "continue", and the assistant p
 work up where it stopped, or writes the answer again from the start when the loop began
 before any text was kept. `/export` says the turn was `stopped (the answer looped)`.
 
+**The same tool call over and over ends the turn.** When the assistant sends the same call
+— the same tool, the same arguments — three rounds in a row, the host ends the turn there
+instead of paying for it up to `ai.maxRounds`: a model that does not revise a refused
+call is not going to. Every call it made keeps its answer in the history, and the turn
+closes with the host's line naming the tool and how many times it was sent; `⏎ continue`
+is offered as after a turn that ran out of rounds. A call that changes its argument (or
+another call between) is a new one, never a repeat.
+
 ## When the assistant asks you
 
 **A question stops the turn until you answer it.** The assistant asks when your answer
@@ -1679,6 +1687,16 @@ The TUI is a client of it:
   command, every answer goes over the socket. It needs a terminal on both ends (stdin
   and stdout); without one it says so and names the one-shot `flow-assist "your
   question"`, which works anywhere.
+- `flow-assist --socket <path>` (or `FLOW_ASSIST_SOCKET=<path>` when the flag is absent —
+  the flag wins) attaches the TUI to a daemon at another socket and does nothing else to
+  the local one: no raise, no stop. A brain on another host reached through an ssh local
+  forward (`ssh -N -L /tmp/fa.sock:/path/to/flow-assist.sock host`) is the case it is for.
+  A socket that does not answer is said and exits 1; a daemon of another wire is named
+  with the socket (never offered `serve --stop` — that is not this machine's daemon).
+  The local settings still need `ai.providers.<id>.baseUrl` and a token env set
+  (`gateLlmConfig` runs before the attach; a placeholder token env does), and the TUI
+  loads its own client-role plugins from this install's `plugins-enabled/` — the tools,
+  sessions and the model stay the remote brain's.
 - `flow-assist serve --detach` (`-d`) raises the daemon detached and returns. It says
   `flow-assist serve: listening on <socket> (pid N)` once the socket answers, or
   `a daemon is already running (pid N)` when one that answers is up.

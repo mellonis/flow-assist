@@ -364,7 +364,8 @@ test('the subagent tool with write: true starts a task that may ask: its request
   const model = new ScriptedModel();
   model.script([{ tool: 'subagent', args: { task: 'make t', label: 'tk', write: true } }], [{ text: 'Started.' }]);
   const task = worker(model, 'make t');
-  task.script(write('t.txt'), ...Array.from({ length: 20 }, () => [{ tool: 'datetime', args: {} }]));
+  const zones = ['UTC', 'Europe/Moscow'];
+  task.script(write('t.txt'), ...Array.from({ length: 20 }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
   await rig.conv.send('make it');
   const call = rig.journal().find((e) => e.t === 'call' && !e.task && e.name === 'subagent');

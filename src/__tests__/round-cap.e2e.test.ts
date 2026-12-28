@@ -12,7 +12,10 @@ type Msg = { role: string; content: unknown };
 
 test('a turn stopped at ai.maxRounds says its last step, and ⏎ on the empty field sends continue', async () => {
   const model = new ScriptedModel();
-  model.script(...Array.from({ length: 3 }, () => [{ tool: 'datetime', args: {} }]), [{ text: 'Done now.' }]);
+  // A different argument every round: the tool-call repeat guard (tool-repeat.ts) ends a
+  // turn whose calls are identical, and this test is about the round cap.
+  const zones = ['UTC', 'Europe/Moscow'];
+  model.script(...Array.from({ length: 3 }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]), [{ text: 'Done now.' }]);
   const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxRounds: 3 } });
   await ui.press('F');
   await ui.type('work for a while');
@@ -20,7 +23,7 @@ test('a turn stopped at ai.maxRounds says its last step, and ⏎ on the empty fi
   await settleUntil(() => ui.backend.lastFrame.includes('stopped after'));
   await settle(8);
   const frame = ui.backend.lastFrame;
-  expect(frame).toContain('stopped after 3 rounds (ai.maxRounds) — ⏎ continue · last: datetime {}');
+  expect(frame).toContain('stopped after 3 rounds (ai.maxRounds) — ⏎ continue · last: datetime {"zone":"UTC"}');
   expect(frame).toMatch(/⏎ continue · \S+ new line/);
   // One key: Enter on the empty field.
   await ui.press('return');

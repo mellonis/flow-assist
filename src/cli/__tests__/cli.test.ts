@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, runDaemonTui, runPipeline, runSchedule, runServeReload } from '../../main';
+import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, resolveInteractiveSocket, runDaemonTui, runDaemonTuiAttached, runPipeline, runSchedule, runServeReload } from '../../main';
 import { hostConfigSchema } from '../../config/schema';
 import { validateConfigWriteValue, hostStateDir } from '../../config/load';
 import { appendRun } from '../../assistant/runs-ledger';
@@ -509,5 +509,81 @@ test('pipeline run is the person\'s door, and a model-run process cannot use it'
     expect(process.exitCode).toBe(1);
   } finally {
     process.exitCode = saved ?? 0;
+  }
+});
+
+// #186 — the TUI attaches to a daemon at another socket (`--socket`, FLOW_ASSIST_SOCKET):
+// a brain on another host reached through an ssh local forward. The local daemon is
+// never raised or stopped on that path.
+test('parseCli: --socket names the interactive socket; a missing value or an extra word is usage', () => {
+  expect(parseCli(['--socket', '/tmp/remote.sock'])).toEqual({ cmd: 'interactive', args: [], socket: '/tmp/remote.sock' });
+  expect(parseCli(['--socket=/tmp/remote.sock'])).toEqual({ cmd: 'interactive', args: [], socket: '/tmp/remote.sock' });
+  for (const argv of [
+    ['--socket'],
+    ['--socket', ''],
+    ['--socket', '   '],
+    ['--socket='],
+    ['--socket', '/tmp/remote.sock', 'hello'],
+    ['--socket=/tmp/remote.sock', 'hello'],
+    // Another flag where the path belongs is a refusal, never that flag as the path.
+    ['--socket', '--help'],
+    ['--socket', '--allow-writes'],
+  ]) {
+    expect(parseCli(argv).cmd).toBe('usage');
+  }
+  // Once a prompt has begun, --socket is prompt text, never the flag.
+  expect(parseCli(['explain', '--socket', 'x'])).toEqual({ cmd: 'prompt', args: ['explain', '--socket', 'x'] });
+});
+
+test('resolveInteractiveSocket: the flag wins over FLOW_ASSIST_SOCKET, blank means absent', () => {
+  expect(resolveInteractiveSocket('/flag.sock', '/env.sock')).toBe('/flag.sock');
+  expect(resolveInteractiveSocket(undefined, '/env.sock')).toBe('/env.sock');
+  expect(resolveInteractiveSocket(undefined, '   ')).toBeUndefined();
+  expect(resolveInteractiveSocket(undefined, undefined)).toBeUndefined();
+});
+
+test('runDaemonTuiAttached attaches and runs the TUI, and never raises a local daemon', async () => {
+  const socket = '/tmp/remote.sock';
+  const order: string[] = [];
+  const err: string[] = [];
+  const client = { closeConnection() { /* the seam */ } } as never;
+  await runDaemonTuiAttached(
+    socket,
+    { out: (l: string) => err.push(l), err: (l: string) => err.push(l) },
+    async (got) => { order.push('tui'); expect(got).toBe(client); },
+    async (at) => { order.push('attach'); expect(at).toBe(socket); return { kind: 'up', client }; },
+  );
+  expect(order).toEqual(['attach', 'tui']);
+  expect(err).toEqual([]);
+});
+
+test('runDaemonTuiAttached: a refusal names the socket instead of offering serve --stop; a failure is said', async () => {
+  const before = process.exitCode;
+  try {
+    const socket = '/tmp/remote.sock';
+    const err: string[] = [];
+    let screens = 0;
+    await runDaemonTuiAttached(
+      socket,
+      { out: (l: string) => err.push(l), err: (l: string) => err.push(l) },
+      async () => { screens++; },
+      async () => ({ kind: 'refused', reason: 'wire' }),
+    );
+    expect(screens).toBe(0);
+    expect(err.join('\n')).toContain(socket);
+    expect(err.join('\n')).not.toContain('serve --stop');
+    expect(process.exitCode).toBe(1);
+
+    const err2: string[] = [];
+    await runDaemonTuiAttached(
+      socket,
+      { out: (l: string) => err2.push(l), err: (l: string) => err2.push(l) },
+      async () => { screens++; },
+      async () => ({ kind: 'failed', error: 'no such file or directory' }),
+    );
+    expect(screens).toBe(0);
+    expect(err2).toEqual(['no such file or directory']);
+  } finally {
+    process.exitCode = before ?? 0;
   }
 });

@@ -68,15 +68,13 @@ test('remind parses a duration/clock and delegates to the host setReminder', asy
   const atOut = await reg.exec('remind', { text: 'stand up', at: '01:30' }, { setReminder: (_t: string, ms: number) => { atMs = ms; } } as any);
   expect(String(atOut)).toContain('Reminder set');
   expect(typeof atMs).toBe('number');
-  // An unparseable duration is rejected, not thrown.
-  const bad = await reg.exec('remind', { text: 'x', in: 'three minutes' }, { setReminder: () => {} } as any);
-  expect(bad).toContain('Unparseable duration');
+  // An unparseable duration is an ERROR to the model (a throw), never an OK: answer.
+  await expect(reg.exec('remind', { text: 'x', in: 'three minutes' }, { setReminder: () => {} } as any)).rejects.toThrow('Unparseable duration');
   // Missing the host service degrades gracefully.
   const noSvc = await reg.exec('remind', { text: 'x', in: '1 minute' }, {} as any);
   expect(noSvc).toContain('Reminder unavailable');
-  // text is required.
-  const noText = await reg.exec('remind', { in: '1 minute' }, ctx);
-  expect(noText).toContain('text is required');
+  // text is required — an ERROR, not OK.
+  await expect(reg.exec('remind', { in: '1 minute' }, ctx)).rejects.toThrow('text is required');
 });
 
 // ─── todo (plan) tool ──────────────────────────────────────────────────────────
@@ -125,11 +123,13 @@ test('todo add creates a pending item, assigns an id and notifies', async () => 
   await reg.exec('todo', { action: 'clear' }, ctx);
 });
 
-test('todo add requires text', async () => {
+test('todo add requires text — an ERROR to the model, not an OK: line', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const out = await reg.exec('todo', { action: 'add' }, {});
-  expect(out).toContain('text is required');
+  await expect(reg.exec('todo', { action: 'add' }, {})).rejects.toThrow('text is required');
+  await expect(reg.exec('todo', {}, {})).rejects.toThrow('action is required');
+  await expect(reg.exec('todo', { action: 'update', id: 't1' }, {})).rejects.toThrow('text is required');
+  await expect(reg.exec('todo', { action: 'complete' }, {})).rejects.toThrow('id or text is required');
 });
 
 test('todo add accepts a whole batch of items in one call', async () => {
@@ -313,8 +313,7 @@ test('the done gate holds outside the test runner: a bare bun in a foreign direc
 test('background requires a task', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const out = await reg.exec('subagent', {}, {});
-  expect(out).toContain('task is required');
+  await expect(reg.exec('subagent', {}, {})).rejects.toThrow('task is required');
 });
 
 test('background is unavailable where no conversation hands startChild', async () => {

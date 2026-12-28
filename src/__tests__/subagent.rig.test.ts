@@ -25,7 +25,10 @@ const system = (req: RecordedRequest): string => String(req.messages.find((m) =>
 const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const bgRows = (c: Conversation): string[] => c.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
-const rounds = (n: number) => Array.from({ length: n }, () => [{ tool: 'datetime', args: {} }]);
+// Alternating arguments: identical calls would trip the tool-call repeat guard
+// (tool-repeat.ts) at 3, and these tests are about round caps.
+const zones = ['UTC', 'Europe/Moscow'];
+const rounds = (n: number) => Array.from({ length: n }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]);
 
 // A subagent of the rig's conversation, started as a slash command does: from the journal
 // id of the conversation's own session, made if it has none.
@@ -65,7 +68,7 @@ test('a subagent stops at the config\'s round limit, not at twelve', async () =>
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false, maxRounds: 15 } });
   const { run } = startFrom(rig, spec('capped', 'loop'));
   const r = await run();
-  expect(r).toMatchObject({ outcome: 'limit', limit: { rounds: 15, lastStep: 'datetime {}' } });
+  expect(r).toMatchObject({ outcome: 'limit', limit: { rounds: 15, lastStep: 'datetime {"zone":"UTC"}' } });
   expect(model.requests).toHaveLength(15);
 });
 
