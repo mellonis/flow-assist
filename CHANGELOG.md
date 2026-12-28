@@ -3,18 +3,21 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.2.5 — 2026-12-28
 
 - **A repeated tool call ends the turn instead of running to `ai.maxRounds`.**
   `src/assistant/tool-repeat.ts`: three rounds in a row with the same calls (name +
-  arguments) stop the turn with the host's closing line naming the tool and the count,
-  every call kept paired with its result. The turn records `repeated` in `lastEnd`.
-  A model that sent one malformed `subagent` call (`task is required`, answered `OK:`)
-  54 times in a row is the case it was written for.
+  arguments) stop the turn with the host's closing line naming the tool and the count.
+  The third round's calls are NOT run (a write in them never asks y/n) and are answered
+  with the host's refusal, so every call stays paired with a result. The turn end carries
+  `repeated: { name, count }` (`lastEnd`, wire `EndData`). A model that sent one
+  malformed `subagent` call (`task is required`, answered `OK:`) 54 times in a row is the
+  case it was written for.
 - **An argument refusal is an ERROR, not OK.** `subagent` (missing `task`, a bad
-  `writes`), `remind` (missing `text`, unparseable `in`/`at`), `memory` (missing
-  `text`/`id`/fields, unknown action) and `peer` (tell without `text`) throw, so the
-  model reads `ERROR: …` and revises the call (issue #187).
+  `writes`, `tell` without `text`), `remind` (missing `text`, unparseable `in`/`at`),
+  `memory` (missing `text`/`id`/fields, unknown action), `peer` (`tell` without
+  `target`/`text`) and `todo` (missing `action`, `text`/`items`/`todos`/`reason` by
+  action) throw, so the model reads `ERROR: …` and revises the call (issue #187).
 - **`flow-assist --socket <path>` / `FLOW_ASSIST_SOCKET`** attaches the TUI to a daemon
   at another socket — a brain on another host behind an ssh local forward — and never
   raises or stops the local daemon; a refusal names the socket, never `serve --stop`
