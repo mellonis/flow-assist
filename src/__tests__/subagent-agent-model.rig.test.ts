@@ -345,7 +345,7 @@ test('without agent the tool is as it was: the task is the label, no start line'
   await childDone(rig);
   expect(firstUser(child.requests[0]!)).toBe('GO-J count things');
   expect(rig.journal().filter((e) => e.t === 'task-start')).toHaveLength(0);
-  expect(await call(rig, model, {})).toBe('task is required — the work to do in the background.');
+  expect(await call(rig, model, {})).toBe('Error: task is required — the work to do in the background (or `agent`, a named agent from the list).');
 });
 
 // ── the list in the system prompt

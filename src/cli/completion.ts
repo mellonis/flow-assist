@@ -20,7 +20,7 @@ export type CompletionData = {
 
 // The first words the CLI dispatches on (parseCli in src/main.ts), plus the flags
 // that precede a prompt. `--daemon` is retired and is never offered.
-const TOP_LEVEL = ['config', 'plugins', 'schedule', 'pipeline', 'serve', 'completion', 'help', 'version', '--help', '-h', '--version', '-v', '--allow-writes'];
+const TOP_LEVEL = ['config', 'plugins', 'schedule', 'pipeline', 'serve', 'completion', 'help', 'version', '--help', '-h', '--version', '-v', '--allow-writes', '--socket'];
 
 const SERVE_VERBS = ['--stop', '--restart', '--reload', '-d', '--detach'];
 

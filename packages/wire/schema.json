@@ -1357,6 +1357,22 @@
           ],
           "type": "string"
         },
+        "repeated": {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "count"
+          ],
+          "type": "object"
+        },
         "stoppedBy": {
           "type": "string"
         },

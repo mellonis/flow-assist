@@ -221,6 +221,7 @@ const EndData = z.looseObject({
   error: z.string().optional(),
   limit: TurnLimit.optional(),
   looped: z.number().optional(),
+  repeated: z.object({ name: z.string(), count: z.number() }).optional(),
   ms: z.number(),
   tokens: z.number().optional(),
   cached: z.number().optional(),

@@ -3,6 +3,23 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+- **A repeated tool call ends the turn instead of running to `ai.maxRounds`.**
+  `src/assistant/tool-repeat.ts`: three rounds in a row with the same calls (name +
+  arguments) stop the turn with the host's closing line naming the tool and the count,
+  every call kept paired with its result. The turn records `repeated` in `lastEnd`.
+  A model that sent one malformed `subagent` call (`task is required`, answered `OK:`)
+  54 times in a row is the case it was written for.
+- **An argument refusal is an ERROR, not OK.** `subagent` (missing `task`, a bad
+  `writes`), `remind` (missing `text`, unparseable `in`/`at`), `memory` (missing
+  `text`/`id`/fields, unknown action) and `peer` (tell without `text`) throw, so the
+  model reads `ERROR: …` and revises the call (issue #187).
+- **`flow-assist --socket <path>` / `FLOW_ASSIST_SOCKET`** attaches the TUI to a daemon
+  at another socket — a brain on another host behind an ssh local forward — and never
+  raises or stops the local daemon; a refusal names the socket, never `serve --stop`
+  (issue #186).
+
 ## 0.2.4 — 2026-12-25
 
 - **flowtty 1.0.0-alpha.49.** The host ships the new alpha and re-declares the window

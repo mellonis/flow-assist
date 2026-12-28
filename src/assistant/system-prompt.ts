@@ -22,6 +22,17 @@ export function roundCapTurn(rounds: number, lastStep?: string, tokens?: number,
   const limit = tokens !== undefined ? `${tokens} tokens, its budget for one turn (ai.maxTurnTokens)` : `${rounds} rounds, its limit for one turn (${limitKeyName(limitKey)})`;
   return `(The host stopped this turn after ${limit}${lastStep ? `; my last step was ${lastStep}` : ''}. The work is not finished: on "continue" I pick up from there.)`;
 }
+// What the model's history says of a turn the host stopped because it sent the same tool
+// call round after round (./tool-repeat.ts). In the model's voice, so a "continue" after it
+// reads as fixing the call, never as repeating it.
+export function repeatTurn(name: string, count: number, answer: string): string {
+  // The answer is the tool's own result, cut short: this line becomes the assistant's
+  // visible answer and goes back to the model next turn, so a large result must not be
+  // duplicated there (the full result already sits in its `role: 'tool'` message).
+  const flat = answer.trim().replace(/\s+/g, ' ');
+  const said = flat === '' ? '' : ` It answered: ${flat.length > 200 ? `${flat.slice(0, 199)}…` : flat}`;
+  return `(The host stopped this turn: my call to ${name} was sent ${count} times in a row with the same arguments.${said} The work is not finished: on "continue" I change the call or answer the person.)`;
+}
 // What the model's history says of a turn the host stopped because the answer fell
 // into a loop: in the model's voice, what was cut and that the work is unfinished — so
 // a "continue" after it reads as picking up from the head that was kept, and the dropped

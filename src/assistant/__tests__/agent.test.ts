@@ -1031,13 +1031,15 @@ test('a nameless blob beside a real call is stripped: never the step, never the 
 
 test('the round cap is 150 by default, and a capped turn says its last step', async () => {
   let n = 0;
-  const chatRound = async () => { n++; return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: '{"n":1}' }] }; };
+  // A different argument every round: the repeat guard (./tool-repeat.ts) ends a turn
+  // whose calls are identical, and this test is about the round cap.
+  const chatRound = async () => { n++; return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: `{"n":${n}}` }] }; };
   const res = await agentChat([{ role: 'user', content: 'loop' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound });
   expect(n).toBe(MAX_ROUNDS_DEFAULT);
   expect(MAX_ROUNDS_DEFAULT).toBe(150);
   expect(res.roundLimit).toBe(150);
   expect(res.limitKey).toBe('maxRounds');
-  expect(res.lastStep).toBe('no_such_tool {"n":1}');
+  expect(res.lastStep).toBe('no_such_tool {"n":150}');
 });
 
 test('a turn whose caller named its cap says which key held it', async () => {
@@ -1067,7 +1069,7 @@ test('maxRounds 0 is no round cap: a turn runs past 150 rounds', async () => {
     n++;
     if (n > 160) opts.onDelta?.('finally');
     return n <= 160
-      ? { content: '', reasoning: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: '{}' }] }
+      ? { content: '', reasoning: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: `{"n":${n}}` }] }
       : { content: 'finally', reasoning: '', finishReason: 'stop', toolCalls: [] };
   };
   const res = await agentChat([{ role: 'user', content: 'loop' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound, maxRounds: 0, maxTurnTokens: 0 });
@@ -1081,7 +1083,7 @@ test('maxTurnTokens ends the turn once reached — the request that crosses it i
   const chatRound = async () => {
     n++;
     // 400 fresh + 100 answer = 500 a round; the cached 300 are not counted.
-    return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: '{}' }], usage: { promptTokens: 700, cachedTokens: 300, completionTokens: 100 } };
+    return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: `{"n":${n}}` }], usage: { promptTokens: 700, cachedTokens: 300, completionTokens: 100 } };
   };
   const res = await agentChat([{ role: 'user', content: 'loop' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound, maxTurnTokens: 1200 });
   expect(n).toBe(3); // 500, 1000, 1500 — past 1200 after the third
@@ -1151,7 +1153,7 @@ test('a provider that reports no cache figure is counted by the growth of its pr
     n++;
     if (n > 30) { opts.onDelta?.('done'); return { reasoning: '', content: 'done', toolCalls: [], finishReason: 'stop', usage: { promptTokens: 101_000, completionTokens: 10 } }; }
     // A 100k prompt that grows by 30 tokens a round, and no cachedTokens at all.
-    return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: '{}' }], usage: { promptTokens: 100_000 + n * 30, completionTokens: 10 } };
+    return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: `{"n":${n}}` }], usage: { promptTokens: 100_000 + n * 30, completionTokens: 10 } };
   };
   const res = await agentChat([{ role: 'user', content: 'loop' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound, maxTurnTokens: 200_000 });
   // Counted in full, 30 rounds of 100k would pass 200k at the second; by growth they do not.
@@ -1478,4 +1480,91 @@ test("the turn's abort still stops the round, and each round gets its own contro
   expect(signals.length).toBe(2);
   expect(signals[0]).not.toBe(signals[1]); // one controller per round
   expect(signals[1]!.aborted).toBe(true);
+});
+
+// ─── tool-call repeat guard (src/assistant/tool-repeat.ts) ────────────────────
+test('callSignature: same calls in any order are one signature; a changed argument is not', async () => {
+  const { callSignature, newRepeatState, feedCalls, TOOL_REPEAT_LIMIT } = await import('../tool-repeat');
+  const a = { name: 'memory', arguments: '{"action":"list"}' };
+  const b = { name: 'datetime', arguments: '{}' };
+  expect(callSignature([a, b])).toBe(callSignature([b, a]));
+  expect(callSignature([a])).not.toBe(callSignature([{ name: 'memory', arguments: '{"action":"add"}' }]));
+  const st = newRepeatState();
+  expect(feedCalls(st, [a])).toBe(1);
+  expect(feedCalls(st, [a])).toBe(2);
+  expect(feedCalls(st, [a])).toBe(3);
+  expect(TOOL_REPEAT_LIMIT).toBe(3);
+  expect(feedCalls(st, [b])).toBe(1);
+});
+
+test('the same tool call round after round ends the turn at the repeat limit, not at maxRounds', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  let rounds = 0;
+  const fakeRound = async () => {
+    rounds++;
+    return {
+      reasoning: '',
+      content: '',
+      finishReason: 'tool_calls',
+      toolCalls: [{ id: `c${rounds}`, name: 'datetime', arguments: '{"zone":"UTC"}' }],
+    };
+  };
+  const res = await agentChat([{ role: 'user', content: 'hi' }], {
+    baseUrl: 'http://x', model: 'm', token: 't',
+    onLiveCommit: () => {}, onLive: () => {},
+    chatRound: fakeRound as never,
+  });
+  const { TOOL_REPEAT_LIMIT } = await import('../tool-repeat');
+  expect(rounds).toBe(TOOL_REPEAT_LIMIT);
+  expect(res.repeated).toEqual({ name: 'datetime', count: TOOL_REPEAT_LIMIT });
+  expect(res.content).toContain('same arguments');
+  expect(res.roundLimit).toBeUndefined();
+  // The transcript keeps every call paired with its result, and the host's line closes it.
+  const toolCalls = res.transcript.filter((m) => m.role === 'assistant' && (m as { tool_calls?: unknown }).tool_calls);
+  const toolResults = res.transcript.filter((m) => m.role === 'tool');
+  expect(toolCalls.length).toBe(TOOL_REPEAT_LIMIT);
+  expect(toolResults.length).toBe(TOOL_REPEAT_LIMIT);
+  // The third identical round is NOT run: its calls are answered with the host's refusal
+  // (a write in it never runs, never asks the person), the first two ran as usual.
+  expect(res.toolRuns.filter((r) => r.outcome === 'ok').length).toBe(TOOL_REPEAT_LIMIT - 1);
+  expect(res.toolRuns.at(-1)?.outcome).toBe('error');
+  expect(res.toolRuns.at(-1)?.detail).toContain('not run — the host ended the turn');
+});
+
+test('the closing line cuts the tool result it quotes, and never carries the whole payload', async () => {
+  const { repeatTurn } = await import('../system-prompt');
+  const line = repeatTurn('workspace_read', 3, 'x'.repeat(5000));
+  expect(line).toContain('same arguments');
+  expect(line.length).toBeLessThan(500);
+  expect(line).toContain('x'.repeat(199) + '…');
+  // Whitespace is flattened so the result cannot break the one-line frame.
+  expect(repeatTurn('t', 3, 'a\n\nb')).toContain('It answered: a b');
+  expect(repeatTurn('t', 3, '   ')).not.toContain('It answered:');
+});
+
+test('a changed argument each round does not trip the repeat guard', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  let rounds = 0;
+  const fakeRound = async (_m: unknown[], opts: { onDelta?: (d: string) => void }) => {
+    rounds++;
+    if (rounds <= 3) {
+      return {
+        reasoning: '',
+        content: '',
+        finishReason: 'tool_calls',
+        toolCalls: [{ id: `c${rounds}`, name: 'datetime', arguments: JSON.stringify({ zone: rounds % 2 ? 'UTC' : 'Europe/Moscow' }) }],
+      };
+    }
+    opts.onDelta?.('done');
+    return { reasoning: '', content: 'done', finishReason: 'stop', toolCalls: [] };
+  };
+  const res = await agentChat([{ role: 'user', content: 'hi' }], {
+    baseUrl: 'http://x', model: 'm', token: 't',
+    onLiveCommit: () => {}, onLive: () => {},
+    chatRound: fakeRound as never,
+  });
+  // Alternating UTC / Europe/Moscow is two signatures, never three in a row of one.
+  expect(res.repeated).toBeUndefined();
+  expect(res.content).toBe('done');
+  expect(rounds).toBe(4);
 });

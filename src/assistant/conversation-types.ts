@@ -155,6 +155,9 @@ export interface TurnEnd {
   // the cut is the answer (`loopTurn` closes the turn beside it); a cut from the
   // answer's first characters kept nothing.
   looped?: number;
+  // The same tool call was sent round after round and the host ended the turn there:
+  // the tool's name and how many identical rounds it took (./tool-repeat.ts).
+  repeated?: { name: string; count: number };
   // The stream the guard cut — `'reasoning'` when the thinking ran away or looped; a
   // record with no `channel` reads as `answer`.
   channel?: 'answer' | 'reasoning';

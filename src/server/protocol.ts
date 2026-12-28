@@ -54,6 +54,9 @@ export interface EndData {
   limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number; key?: import('../assistant/rounds.js').RoundLimitKey };
   // The loop guard's cut: the characters of the repeated run it dropped.
   looped?: number;
+  // The same tool call was sent round after round and the host ended the turn there:
+  // the tool's name and how many identical rounds it took (./tool-repeat.ts).
+  repeated?: { name: string; count: number };
   // The stream the guard cut — `'reasoning'` when the thinking ran away or looped; a
   // record with no `channel` reads as `answer`.
   channel?: 'answer' | 'reasoning';

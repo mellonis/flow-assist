@@ -130,8 +130,11 @@ test('a condensed group of failures still says why it failed', async () => {
 
 test('a turn that runs out of rounds says so where the answer would be, in the warn colour', async () => {
   const model = new ScriptedModel();
-  // Every round carries a tool call, so the loop never reaches an answer.
-  model.script(...Array.from({ length: 7 }, () => [{ tool: 'datetime', args: {} }]));
+  // Every round carries a tool call, so the loop never reaches an answer. A different
+  // argument every round: identical calls would trip the repeat guard (tool-repeat.ts)
+  // at 3 and this test is about the round cap.
+  const zones = ['UTC', 'Europe/Moscow'];
+  model.script(...Array.from({ length: 7 }, (_, i) => [{ tool: 'datetime', args: { zone: zones[i % 2] } }]));
   const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxRounds: 5 } });
   await ui.press('F');
   await ui.type('go round for ever');
@@ -139,7 +142,7 @@ test('a turn that runs out of rounds says so where the answer would be, in the w
   await settleUntil(() => ui.backend.lastFrame.includes('stopped after'), 900);
   await settle(8);
   const frame = ui.backend.lastFrame;
-  expect(frame).toContain('stopped after 5 rounds (ai.maxRounds) — ⏎ continue · last: datetime {}');
+  expect(frame).toContain('stopped after 5 rounds (ai.maxRounds) — ⏎ continue · last: datetime {"zone":"UTC"}');
   // In the conversation, not on the dim hint line a wall of grey would otherwise hide.
   expect(frame).not.toContain('ran out of steps');
   const y = frame.split('\n').findIndex((r) => r.includes('stopped after 5 rounds'));

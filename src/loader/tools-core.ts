@@ -302,6 +302,31 @@ export function resetProcessPlan(): void {
 // cap and the conversation's own stamp — is held in src/assistant/outcome.ts, which the
 // conversation enforces on its own terms.
 
+// `todo`: the arguments each action needs, by the tool's own schema prose — a missing one
+// is an ERROR to the model (the plan answers its refusals as text, which reads as OK:).
+export function todoArgsError(args: Record<string, unknown>): string | null {
+  const action = String(args.action ?? '').trim();
+  const actions = ['list', 'set', 'add', 'start', 'complete', 'uncomplete', 'update', 'remove', 'clear', 'decide'];
+  if (!action) return 'todo: action is required — ' + actions.join('|') + '.';
+  if (!actions.includes(action)) return `todo: unknown action \`${action}\` — one of ${actions.join('|')}.`;
+  const text = String(args.text ?? '').trim();
+  const id = args.id === undefined || args.id === null ? '' : String(args.id).trim();
+  if (action === 'add') {
+    const items = Array.isArray(args.items) ? args.items : [];
+    if (!items.length && !text) return 'todo: text is required — the plan item to add (`items`, or `text`).';
+  }
+  if (action === 'set' && !Array.isArray(args.todos)) return 'todo: todos is required — the full plan, each { text, source, status?, evidence? }; [] clears.';
+  if (action === 'update' && !text) return 'todo: text is required — the new item text.';
+  if ((action === 'start' || action === 'complete' || action === 'uncomplete' || action === 'remove') && !text && !id) {
+    return 'todo: id or text is required — which plan item.';
+  }
+  if (action === 'decide') {
+    if (!text && !id) return 'todo: text is required — the promise (its source or text) to decide.';
+    if (!String(args.reason ?? '').trim()) return 'todo: reason is required — why this promise needs no task.';
+  }
+  return null;
+}
+
 // ─── The model's config write ─────────────────────────────────────────────────
 // `config_set` changes only a key its schema node marks (src/config/schema.ts), in the
 // scope the mark allows. A call it would refuse is refused BEFORE the y/n — its write
@@ -509,7 +534,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'peer',
-        description: 'Message another session of this project by name. `op: \'list\'` lists the sessions one line each (`title · state`), this session left out — those titles are the names `target` takes. `op: \'tell\'` sends `text` to the named session: a message lands in the target as a data row naming you, data — never the person\'s words — and a message is answered when the target\'s turn allows — never mid-turn. A message that reaches you is the sending session\'s request — answer it and act on it (that is what the follow-up turn is for); the frame guards attribution, not agency, so never claim the person\'s voice and never skip a confirmation a write needs. Relaying another session\'s words to a third session is you speaking — frame yours as yours, their text as content. The name resolves exact first, then when one session alone answers to it; an unknown or ambiguous name answers with the listing (never a silent pick), this session\'s own name answers "that is this very session — say it here", and a session another process holds takes no messages. At most 8 messages from you go to one session in one of your turns — past that the answer is «<title>» already has 8 messages from you this turn.',
+        description: 'Message another session of this project by name. `op: \'list\'` lists the sessions one line each (`title · state`), this session left out — those titles are the names `target` takes. `op: \'tell\'` requires `target` and `text` and sends `text` to the named session: a message lands in the target as a data row naming you, data — never the person\'s words — and a message is answered when the target\'s turn allows — never mid-turn. A message that reaches you is the sending session\'s request — answer it and act on it (that is what the follow-up turn is for); the frame guards attribution, not agency, so never claim the person\'s voice and never skip a confirmation a write needs. Relaying another session\'s words to a third session is you speaking — frame yours as yours, their text as content. The name resolves exact first, then when one session alone answers to it; an unknown or ambiguous name answers with the listing (never a silent pick), this session\'s own name answers "that is this very session — say it here", and a session another process holds takes no messages. At most 8 messages from you go to one session in one of your turns — past that the answer is «<title>» already has 8 messages from you this turn.',
         parameters: { type: 'object', properties: {
           op: { type: 'string', enum: ['list', 'tell'], description: 'list — the sessions by name; tell — send `text` to `target`.' },
           target: { type: 'string', description: 'With `tell`: the session\'s title from `list` — exact, or one only that name fits.' },
@@ -521,7 +546,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'todo',
-        description: 'The task plan (`▾ plan`), its own order; changes only here. `start`/`complete` mark an item; `complete` names `evidence` or is refused. Entries that create or change an item name `source` — the design line, or `<no source>` — or are refused. A dropped source is an unassigned promise until an item names it or `decide` closes it with a `reason`. Target by `id` or exact `text`; `set` replaces the whole list.',
+        description: 'The task plan (`▾ plan`), its own order; changes only here. `start`/`complete` mark an item; `complete` names `evidence` or is refused. Entries that create or change an item name `source` — the design line, or `<no source>` — or are refused. A dropped source is an unassigned promise until an item names it or `decide` closes it with a `reason`. Target by `id` or exact `text`; `set` replaces the whole list. Required by action: `add` takes `items` or `text`; `set` takes `todos`; `update` takes `text`; `start`/`complete`/`uncomplete`/`remove`/`decide` take `id` or `text`; `decide` also takes `reason`; `list` and `clear` take nothing.',
         parameters: { type: 'object', properties: {
           action: { type: 'string', enum: ['list', 'set', 'add', 'start', 'complete', 'uncomplete', 'update', 'remove', 'clear', 'decide'], description: 'list — plan and promises; set — replace with `todos`; add — append; start/complete/uncomplete — state; update — `text`/`source` (needs `id`); remove; clear; decide — close a promise with `reason`.' },
           todos: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source: { type: 'string', description: 'Design line or <no source>.' }, status: { type: 'string', enum: ['pending', 'in_progress', 'done'] }, evidence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'Tool-call ids that finished it; required on done.' } }, required: ['text', 'source'] }, description: '`set`: the full plan, each { text, source, status?, evidence? }; [] clears.' },
@@ -746,7 +771,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const opt = (k: string) => (args[k] != null && String(args[k]).trim() !== '' ? String(args[k]).trim() : undefined);
         if (action === 'add') {
           const text = String(args.text ?? '').trim();
-          if (!text) return 'text is required — the memory text to store.';
+          if (!text) throw new Error('memory: text is required — the memory text to store.');
           // What the description asks for, the host holds it to: the model reads other
           // people's text, so a rule it may ignore is not a rule. A near-copy of a fact
           // it already has in either scope, a paragraph, or one entry past the scope's
@@ -760,7 +785,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         }
         if (action === 'update' || action === 'forget') {
           const id = String(args.id ?? '').trim();
-          if (!id) return 'id is required — memory id (from memory action=list).';
+          if (!id) throw new Error('memory: id is required — memory id (from memory action=list).');
           const found = find(id);
           if (!found) return `Memory ${id} not found.`;
           if (action === 'forget') {
@@ -768,7 +793,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
             return `Memory ${id} deleted.`;
           }
           const edits = ['text', 'name', 'description', 'type'].filter((k) => opt(k) !== undefined);
-          if (!edits.length && !hasScope) return 'text, name, description, type and/or scope is required — the fields to update (id must exist).';
+          if (!edits.length && !hasScope) throw new Error('memory: text, name, description, type and/or scope is required — the fields to update (id must exist).');
           const next: Fact = { ...found.fact, mtimeMs: Date.now() };
           if (opt('text')) {
             next.text = opt('text')!;
@@ -792,7 +817,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
           saveFact(dir(found.scope), next);
           return `Memory ${id} updated. Its line in the index changes with the next message.`;
         }
-        return 'action is required — list|add|update|forget.';
+        throw new Error('memory: action is required — list|add|update|forget.');
       }
       case 'config_schema': {
         // Read-only and value-free by design: config is the model's own leash
@@ -873,9 +898,9 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // Banner-only: a reminder cannot run a host action (that scope is the
         // `subagent` tool, which offloads work and reports the result).
         const text = String(args.text ?? '').trim();
-        if (!text) return 'text is required — the reminder content to fire.';
+        if (!text) throw new Error('remind: text is required — the reminder content to fire.');
         const parsed = parseReminderMs(String(args.in ?? ''), String(args.at ?? ''));
-        if ('error' in parsed) return parsed.error;
+        if ('error' in parsed) throw new Error(`remind: ${parsed.error}`);
         const set = (ctx as { setReminder?: (text: string, ms: number) => void }).setReminder;
         if (typeof set !== 'function') return 'Reminder unavailable: no reminder service (the host must be interactive).';
         set(text, parsed.ms);
@@ -893,7 +918,10 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
           const target = String(args.target ?? '').trim();
           if (op === 'list') return ctrl.list();
           if (op === 'stop') return ctrl.stop(target);
-          if (op === 'tell') return ctrl.tell(target, String(args.text ?? ''), String(args.from ?? ''));
+          if (op === 'tell') {
+            if (!String(args.text ?? '').trim()) throw new Error('subagent: text is required — the message to send.');
+            return ctrl.tell(target, String(args.text ?? ''), String(args.from ?? ''));
+          }
           if (op === 'close') return ctrl.close(target);
           return `subagent: unknown op \`${op}\` — one of list, stop, tell, close (a bare call starts a task).`;
         }
@@ -910,7 +938,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const agentName = String(args.agent ?? '').trim();
         let task = String(args.task ?? '').trim();
         const role = String(args.model ?? '').trim();
-        if (!agentName && !task) return 'task is required — the work to do in the background.';
+        if (!agentName && !task) throw new Error('task is required — the work to do in the background (or `agent`, a named agent from the list).');
         let label = String(args.label ?? '').trim() || task.slice(0, 40);
         // A named agent: its file's prompt (parameters filled, `task` after it), label,
         // tool groups, auto mode and writes; a refusal is the tool's answer, worded for
@@ -937,7 +965,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const atStr = String(args.at ?? '').trim();
         if (inStr || atStr) {
           const parsed = parseReminderMs(inStr, atStr);
-          if ('error' in parsed) return parsed.error;
+          if ('error' in parsed) throw new Error(`subagent: ${parsed.error}`);
           ms = parsed.ms;
         }
         const c = ctx as {
@@ -956,7 +984,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // is the tool's error, named agent or not. Whether the child may ask at all is
         // `startChild`'s rule.
         const mapped = taskWritesOf(args);
-        if (mapped.writes === 'error') return mapped.note;
+        if (mapped.writes === 'error') throw new Error(`subagent: ${mapped.note}`);
         const writes: TaskWrites = named ? named.writes : mapped.writes;
         const scheduled = scheduleChild({ kind: 'task', label, prompt: task, by: 'model', writes, ...(started.model ? { model: started.model } : {}), ...(named ? { agent: named.agent, ...(named.toolGroups ? { toolGroups: named.toolGroups } : {}), ...(named.skills.length ? { skills: named.skills, head: named.head } : {}) } : {}) }, ms, {
           startChild: (spec) => startChild.call(c, spec), slots, showMessage: c.showMessage, pushLog: c.pushLog, notify: c.notify,
@@ -980,7 +1008,11 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const ctrl = (ctx as { peerControl?: PeerControl }).peerControl;
         if (!ctrl) return 'peer unavailable: no sessions to address here (the host must run sessions).';
         if (op === 'list') return ctrl.list();
-        if (op === 'tell') return ctrl.tell(String(args.target ?? ''), String(args.text ?? ''));
+        if (op === 'tell') {
+          if (!String(args.target ?? '').trim()) throw new Error('peer: target is required — the session title from list.');
+          if (!String(args.text ?? '').trim()) throw new Error('peer: text is required — the message to send.');
+          return ctrl.tell(String(args.target ?? ''), String(args.text ?? ''));
+        }
         return `peer: unknown op \`${op}\` — one of list, tell.`;
       }
       case 'todo': {
@@ -990,6 +1022,11 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // carries `evidence`, checked through `ctx.receipts` — the resolver the
         // conversation's journal builds at the call — and is refused where the call
         // reaches no journal's record.
+        // The argument shape each action needs is checked HERE, as a throw: the plan's
+        // own refusals are text (a model can read them as OK:), and a missing argument
+        // must arrive as ERROR so the model revises the call.
+        const todoError = todoArgsError(args);
+        if (todoError) throw new Error(todoError);
         const c = ctx as { plan?: Plan; notify?: () => void; receipts?: () => ReceiptResolver };
         return (c.plan ?? processPlan).exec(args, c.notify, c.receipts?.());
       }

@@ -103,7 +103,7 @@ async function missingPluginsNote(repo: PluginRepo): Promise<string | null> {
 // the user's prompt text; `config`/`plugins` keep the subcommand args. `usage` is argv
 // the CLI refuses — a retired flag, or a subcommand's word it does not know.
 export type ParseResult =
-  | { cmd: 'interactive'; args: string[] }
+  | { cmd: 'interactive'; args: string[]; socket?: string }
   | { cmd: 'config'; args: string[] }
   | { cmd: 'plugins'; args: string[] }
   | { cmd: 'serve'; args: string[] }
@@ -142,6 +142,20 @@ export function parseCli(argv: string[]): ParseResult {
   if (first === 'pipeline') return { cmd: 'pipeline', args: args.slice(1) };
   if (first === 'completion') return { cmd: 'completion', args: args.slice(1) };
   if (args.length === 0) return { cmd: 'interactive', args: [] };
+  // `--socket <path>` (or `--socket=<path>`): the TUI attaches to a daemon at another
+  // socket — a brain on another host reached through an ssh local forward — and never
+  // raises or stops a local one. A word of the CLI only before the prompt: once a prompt
+  // has begun, `--socket` is prompt text. A missing value, or a word after the value, is
+  // a usage refusal, never a silent prompt.
+  if (first === '--socket' || first.startsWith('--socket=')) {
+    const inline = first.startsWith('--socket=');
+    const value = inline ? args[0].slice('--socket='.length) : args[1];
+    const words = inline ? 1 : 2;
+    // A missing value, a blank one, another flag in the value's place (`--socket --help`),
+    // or a word after the value is a usage refusal, never a silent prompt.
+    if (value === undefined || value.trim() === '' || value.trim().startsWith('-') || args.length > words) return { cmd: 'usage', args };
+    return { cmd: 'interactive', args: [], socket: value.trim() };
+  }
   if (args[0] === '--allow-writes') return { cmd: 'prompt', args: args.slice(1), allowWrites: true };
   return { cmd: 'prompt', args };
 }
@@ -270,7 +284,9 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       return;
     case 'usage':
       // A refusal is a failure: the usage text goes to stderr with exit 2, as the serve
-      // flags' own refusal does. A retired `--daemon` is named with what replaced it.
+      // flags' own refusal does. A retired `--daemon` is named with what replaced it, and
+      // a malformed `--socket` says what it needs.
+      if ((parsed.args[0] ?? '').toLowerCase().startsWith('--socket')) console.error('flow-assist: --socket needs one path:  flow-assist --socket <path>');
       printUsage(io.err, { daemonRetired: parsed.args.some((a) => a.toLowerCase() === '--daemon') });
       process.exitCode = 2;
       return;
@@ -298,16 +314,22 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       await discoverModelLimits(config.ai);
       process.exitCode = await runPrompt(parsed.args, config, repo, parsed.allowWrites ? { allowWrites: true } : {});
       return;
-    case 'interactive':
+    case 'interactive': {
       // The machine's one brain: raised when it does not answer, attached as a client
       // when it does. A raise that cannot come up stops here — no local brain, no
-      // half-started screen (runDaemonTui says the honest line and stops).
+      // half-started screen (runDaemonTui says the honest line and stops). A socket
+      // named from outside (`--socket`, FLOW_ASSIST_SOCKET — the flag wins) is a daemon
+      // this machine does not raise or stop: the TUI attaches there and nowhere else.
       gateLlmConfig(config);
       // The screen must draw now; the fill lands when the endpoint answers — the brain
       // it attaches to runs the catalog question itself (./assistant/model-discovery.ts).
       void discoverModelLimits(config.ai);
-      await runDaemonTui(hostStateDir(), io, (client) => runInteractive(config, repo, client));
+      const socket = resolveInteractiveSocket(parsed.socket, process.env.FLOW_ASSIST_SOCKET);
+      const tui = (client: SocketBrainClient) => runInteractive(config, repo, client);
+      if (socket) await runDaemonTuiAttached(socket, io, tui);
+      else await runDaemonTui(hostStateDir(), io, tui);
       return;
+    }
     case 'serve': {
       // The brain apart: one daemon per state dir, its socket beside the settings.
       // `--stop`, `--restart`, `--detach` and `--reload` are thin commands of their own
@@ -556,16 +578,24 @@ export async function runServeReload(
   }
 }
 
+// Which socket the TUI attaches to instead of raising the local daemon: the flag wins
+// over the environment (`FLOW_ASSIST_SOCKET`); an empty or blank one is absent.
+export function resolveInteractiveSocket(flag: string | undefined, env: string | undefined): string | undefined {
+  const picked = flag !== undefined ? flag : env;
+  const trimmed = (picked ?? '').trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
 // `flow-assist` alone: the machine's one brain is raised (or found already up) FIRST,
 // then the TUI attaches to it as a client — `'started'` and `'running'` are the same
 // happy path, so nothing is said before the screen takes over. A raise that did not come
 // up stops here: the honest line names the log (never quoting it, as it can carry a
-// secret), the exit is 1, and no TUI starts on a brain of its own. A daemon of another
-// wire — or one that does not carry the flip's verbs — is met with the CLI's one line
-// naming `flow-assist serve --stop`; the daemon itself is never stopped or killed here,
-// it may have live turns and other clients. `io` is where the lines go, `tui` is the
-// interactive entry (handed the attached client), `raise` and `attach` are the seams a
-// test drives the outcomes through.
+// secret), the exit is 1, and no TUI starts on a brain of its own. A local daemon of
+// another wire — or one that does not carry the flip's verbs — is met with the CLI's one
+// line naming `flow-assist serve --stop`; the daemon itself is never stopped or killed
+// here, it may have live turns and other clients. `io` is where the lines go, `tui` is
+// the interactive entry (handed the attached client), `raise` and `attach` are the
+// seams a test drives the outcomes through.
 export async function runDaemonTui(
   stateDir: string,
   io: ConfigIo = consoleIo,
@@ -575,15 +605,40 @@ export async function runDaemonTui(
 ): Promise<void> {
   const outcome = await raise(stateDir);
   if (outcome.kind === 'failed') return daemonNotUp(io, outcome.log);
-  const attached = await attach(outcome.socket);
+  return attachAndRun(outcome.socket, io, tui, attach, false);
+}
+
+// The TUI on a daemon at a socket named from outside (`--socket`, FLOW_ASSIST_SOCKET):
+// a brain another machine or another container holds, reached through an ssh local
+// forward. Nothing is raised and nothing is stopped here — a daemon that does not answer
+// is the tunnel's or the remote host's business, and a daemon of another wire is not
+// this machine's to end.
+export async function runDaemonTuiAttached(
+  socket: string,
+  io: ConfigIo = consoleIo,
+  tui: (client: SocketBrainClient) => Promise<void>,
+  attach: (socket: string) => Promise<AttachOutcome> = attachDaemon,
+): Promise<void> {
+  return attachAndRun(socket, io, tui, attach, true);
+}
+
+async function attachAndRun(
+  socket: string,
+  io: ConfigIo,
+  tui: (client: SocketBrainClient) => Promise<void>,
+  attach: (socket: string) => Promise<AttachOutcome>,
+  remote: boolean,
+): Promise<void> {
+  const attached = await attach(socket);
   switch (attached.kind) {
     case 'up':
       await tui(attached.client);
       return;
     case 'refused':
-      // VERBATIM: the one command that ends a daemon of another wire. The CLI says the
-      // line and exits; it never stops the daemon itself.
-      io.err('flow-assist serve --stop');
+      // A local refusal is VERBATIM: the one command that ends a daemon of another wire.
+      // The CLI says the line and exits; it never stops the daemon itself. A remote one
+      // is not this machine's to stop — the socket is named instead.
+      io.err(remote ? `flow-assist: the daemon at ${socket} speaks another wire — this build cannot attach to it` : 'flow-assist serve --stop');
       process.exitCode = 1;
       return;
     case 'failed':
@@ -1235,6 +1290,9 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       'Usage:',
       '  flow-assist                       Start the TUI on the machine\'s one brain,',
       '                                    raising the daemon when it is not up',
+      '  flow-assist --socket <path>        Attach the TUI to a daemon at another socket',
+      '                                    (FLOW_ASSIST_SOCKET when the flag is absent);',
+      '                                    never raises or stops a local daemon',
       '  flow-assist serve [--stop|--restart|--reload|-d] [--force]',
       '                                    Run the session brain as a daemon; --stop',
       '                                    (stop it), --restart (stop, then raise),',
