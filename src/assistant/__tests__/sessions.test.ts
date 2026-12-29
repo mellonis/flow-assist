@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1375,4 +1376,58 @@ test('removeSession takes an archived session\'s gz journal and its .sub with it
   expect(removeSession(dir, s.id, 'tok-me', alive)).toBe('deleted');
   expect(fs.existsSync(journalGzPath(dir, s.id))).toBe(false);
   expect(fs.readdirSync(dir)).toEqual([]);
+});
+
+test('a compressed journal bigger than one read is read by its first line: the .sub is that session\'s and goes', () => {
+  const root = subTmp();
+  const id = '2026-09-20T09-00-00-aaaa';
+  // Incompressible tail, so the `.gz` itself runs past the 64 KiB a first line is read from.
+  const gz = gzipSync(Buffer.concat([Buffer.from(subStart(id)), Buffer.from(crypto.randomBytes(200 * 1024).toString('base64'))]));
+  expect(gz.length).toBeGreaterThan(64 * 1024);
+  fs.mkdirSync(path.join(root, `${id}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(root, `${id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl.gz'), gz);
+  pruneSessions(root, 50);
+  expect(fs.existsSync(path.join(root, `${id}.sub`))).toBe(false);
+});
+
+test('a compressed journal that would inflate huge stays bounded and still reads its first line', () => {
+  const root = subTmp();
+  const id = '2026-09-20T09-00-00-aaaa';
+  // 30 MB of spaces compress to ~30 KiB: one prefix of it inflates past any bound,
+  // and the first line sits at the very start of what it yields.
+  const gz = gzipSync(Buffer.concat([Buffer.from(subStart(id)), Buffer.alloc(30 * 1024 * 1024, 0x20)]));
+  expect(gz.length).toBeLessThan(64 * 1024);
+  fs.mkdirSync(path.join(root, `${id}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(root, `${id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl.gz'), gz);
+  const started = Date.now();
+  pruneSessions(root, 50);
+  expect(Date.now() - started).toBeLessThan(2000);
+  expect(fs.existsSync(path.join(root, `${id}.sub`))).toBe(false);
+});
+
+test('a compressed journal whose first line runs past the bound is no .sub, and its directory is kept', () => {
+  const root = subTmp();
+  const id = '2026-09-20T09-00-00-aaaa';
+  const gz = gzipSync(Buffer.from(`{"root":"${id}","pad":"${'x'.repeat(300 * 1024)}"}\n`));
+  fs.mkdirSync(path.join(root, `${id}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(root, `${id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl.gz'), gz);
+  pruneSessions(root, 50);
+  expect(fs.existsSync(path.join(root, `${id}.sub`))).toBe(true);
+});
+
+test('a re-archive repairs a journal an interrupted unarchive left plain, writing no stamp', () => {
+  const dir = tmp();
+  const s = session({ id: '2026-09-21T09-00-00-aaaa' });
+  saveSession(dir, s);
+  const journal = '{"t":"start"}\n';
+  fs.writeFileSync(journalPath(dir, s.id), journal);
+  expect(archiveSession(dir, s.id, 'tok-me', alive)).toBe('archived');
+  const stamped = fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8');
+  // The crash: unarchive restored the journal and stopped before deleting the stamp.
+  fs.writeFileSync(journalPath(dir, s.id), gunzipSync(fs.readFileSync(journalGzPath(dir, s.id))));
+  fs.unlinkSync(journalGzPath(dir, s.id));
+  expect(archiveSession(dir, s.id, 'tok-me', alive)).toBe('archived');
+  expect(fs.existsSync(journalPath(dir, s.id))).toBe(false);
+  expect(gunzipSync(fs.readFileSync(journalGzPath(dir, s.id))).toString('utf8')).toBe(journal);
+  expect(fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8')).toBe(stamped); // the stamp is the one it had
 });

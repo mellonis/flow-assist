@@ -240,10 +240,18 @@ function firstLineOf(file: string): string | null {
   }
 }
 
+// How much one compressed journal's bounded inflate may yield: room past the line bound
+// for the lines after the first, so a journal whose first line fits still reads while a
+// stream that inflates past all reason stops at this many bytes.
+const GZ_READ_MAX = FIRST_LINE_MAX * 4;
+
 // The first line of a compressed journal (`*.log.jsonl.gz`), read without the rest of
-// it: a bounded prefix of the file is inflated as far as it goes, and the line it opens
-// with is bounded as `firstLineOf` bounds a plain journal's. null when the file is
-// unreadable, is no gzip at all, or its first line runs past the bound.
+// it: a bounded prefix of the file is inflated under an output bound, and the line it
+// opens with is bounded as `firstLineOf` bounds a plain journal's. A prefix yields the
+// start of the journal, so the first line is the first thing it carries; a prefix whose
+// output would exceed the bound is tried shorter, and one that yields no line end is
+// given up on. null when the file is unreadable, is no gzip at all, or its first line
+// runs past the bound.
 function firstLineOfGz(file: string): string | null {
   let fd: number | null = null;
   try {
@@ -251,10 +259,18 @@ function firstLineOfGz(file: string): string | null {
     const buf = Buffer.alloc(FIRST_LINE_MAX);
     const n = fs.readSync(fd, buf, 0, FIRST_LINE_MAX, 0);
     if (n === 0) return '';
-    const text = zlib.gunzipSync(buf.subarray(0, n), { finishFlush: zlib.constants.Z_SYNC_FLUSH }).toString('utf8');
-    const nl = text.indexOf('\n');
-    if (nl >= 0) return text.slice(0, nl);
-    return text.length < FIRST_LINE_MAX ? text : null;
+    for (let take = n; take > 0; take = Math.floor(take / 2)) {
+      let text: string;
+      try {
+        text = zlib.gunzipSync(buf.subarray(0, take), { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: GZ_READ_MAX }).toString('utf8');
+      } catch { continue; } // over the output bound, or no gzip — a shorter prefix, else give up
+      const nl = text.indexOf('\n');
+      if (nl >= 0) return text.slice(0, nl);
+      // No line end in it: only the whole file read gives the journal's single line.
+      if (take === n && n < FIRST_LINE_MAX) return text.length < FIRST_LINE_MAX ? text : null;
+      return null;
+    }
+    return null;
   } catch { return null; } finally {
     if (fd !== null) { try { fs.closeSync(fd); } catch { /* closed */ } }
   }
@@ -1086,16 +1102,18 @@ export function removeSession(dir: string, id: string, token: string, deps: Lock
 //
 // The order of the writes is what makes a crash resumable. The journals are compressed
 // first, then the `<id>.state.json` mirror goes (`removeStateFile` — a live chat's
-// snapshot of a session that is no longer live), and `archivedAt` is patched in LAST: a
-// crash before it leaves the session listed with its journals already compressed, and
-// the next archive finds no plain journal to compress and finishes the patch.
+// snapshot of a session no chat runs), and `archivedAt` is patched in LAST: a crash
+// before it leaves the session listed with its journals already compressed, and the
+// next archive finds no plain journal to compress and finishes the patch.
 // `unarchiveSession` runs the same order backwards — the journals are restored first
 // and the stamp dropped last — so an `archivedAt` on disk always means an archive to
 // complete.
 //
 // Refused as a remove is: a session another process holds (`held`) and this token's
-// own (`ours`) are left alone; a session that is already archived is a no-op, its file
-// written not at all.
+// own (`ours`) are left alone; an `archivedAt` already on disk leaves the state file
+// written not at all, and the journals are compressed once more — a crash between
+// unarchive's restore and its stamp deletion is repaired by the next archive. An
+// archived session's journals are therefore the `.gz`, and only those.
 
 // One journal compressed where it lies: the gzip lands in `<file>.gz.tmp`, is renamed
 // to `<file>.gz`, and the source is unlinked only after the rename. A source that is
@@ -1153,7 +1171,10 @@ export function archiveSession(dir: string, id: string, token: string, deps: Loc
     const file = fileOf(dir, id);
     const raw = readSessionFile(file);
     if (!raw) return 'missing';
-    if (typeof raw.archivedAt === 'string' && raw.archivedAt) return 'archived';
+    if (typeof raw.archivedAt === 'string' && raw.archivedAt) {
+      compressJournals(dir, id); // a plain journal left by an interrupted unarchive
+      return 'archived';
+    }
     compressJournals(dir, id);
     removeStateFile(dir, id);
     writeSessionFile(file, { ...raw, archivedAt: new Date().toISOString() });
