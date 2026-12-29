@@ -2647,9 +2647,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 return;
               }
               case 'archive': {
-                // The picker refused a held row, this chat's own and one this process
-                // runs before the key became an action; the brain re-checks them with the
-                // lock and compresses the journals.
+                // The picker refuses a held row, this chat's own and one this process
+                // runs; the brain re-checks them with the lock and compresses the
+                // journals.
                 void client.archive(a.id).then(
                   (fate) => showWrite(fate, `Archived «${titleOf(a.id)}»`, titleOf(a.id)),
                   pickerReadFailed,

@@ -1896,6 +1896,30 @@ test('the archived scope heads its count, marks each row with when it was archiv
   handle.unmount();
 });
 
+// Every session archived and nothing live: neither `all` nor `project` claims there are
+// no saved sessions — each names the archived scope and the Tab presses that reach it.
+test('when every session is archived, the all and project scopes point at the archived scope', async () => {
+  const backend = new TestBackend(100, 24);
+  const rows: SessionRow[] = [
+    { id: '2026-09-22T10-00-00-dddd', title: 'Put away one', updatedAt: '2026-09-22T10:00:00.000Z', turns: 2, bytes: 1024, lock: 'free', status: 'idle', text: '', dir: '/s', project: '/p/app', archived: '2026-09-26T08:00:00.000Z' },
+  ];
+  let handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(rows, '/p/app') }), backend);
+  let frame = backend.lastFrame;
+  expect(frame).toContain('Sessions · all · 0');
+  expect(frame).not.toContain('No saved sessions yet.');
+  expect(frame).toContain('No live sessions yet — ⇥⇥ shows archived 1');
+  handle.unmount();
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(rows, '/p/app'), scope: 'project' as const } }), backend);
+  frame = backend.lastFrame;
+  expect(frame).not.toContain('No saved sessions yet.');
+  expect(frame).toContain('No sessions in this project yet — ⇥ shows archived 1');
+  handle.unmount();
+  // No sessions at all still says so.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart([], '/p/app') }), backend);
+  expect(backend.lastFrame).toContain('No saved sessions yet.');
+  handle.unmount();
+});
+
 // The session this chat is in sits on its own ground — the person's, `userBg` — with its
 // own ink, and the cursor's `›` looks after itself whatever row it is on.
 test('the row this chat sits in is drawn on its own ground, cursor or no cursor', async () => {

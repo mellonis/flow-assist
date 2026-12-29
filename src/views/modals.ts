@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, type PickerScope, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -3618,10 +3618,24 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
     : `${ASSISTANT_MARK} Flow Assist · Sessions · ${archived ? 'archived' : 'all'} · ${count}`;
   // The rows the `all` scope holds — what the project scope's way out counts.
   const live = picker.rows.filter((r) => !r.archived).length;
+  const archivedCount = picker.rows.length - live;
+  // The Tab glyphs for walking the scope ring from one scope to another, so an empty
+  // scope's way out names the exact presses that lead there.
+  const tabSteps = (from: PickerScope, to: PickerScope): string => {
+    let steps = 0;
+    for (let s = from; s !== to; s = nextScope(s)) steps++;
+    return CAP.tab.repeat(steps);
+  };
+  // `No saved sessions yet.` only when there are none at all: a scope emptied by the
+  // archive says where its rows went instead of denying them.
   const empty = picker.filter && total ? `Nothing matches «${picker.filter}»`
     : archived ? 'No archived sessions.'
-    : picker.scope === 'project' && live ? `No sessions in this project yet — ${CAP.tab} shows all ${live}`
-    : 'No saved sessions yet.';
+    : picker.scope === 'project'
+      ? live ? `No sessions in this project yet — ${tabSteps('project', 'all')} shows all ${live}`
+        : archivedCount ? `No sessions in this project yet — ${tabSteps('project', 'archived')} shows archived ${archivedCount}`
+        : 'No saved sessions yet.'
+      : archivedCount ? `No live sessions yet — ${tabSteps('all', 'archived')} shows archived ${archivedCount}`
+      : 'No saved sessions yet.';
   const field = picker.mode === 'rename'
     ? pickerField('title ❯ ', picker.name, picker.nameCaret, m)
     : pickerField('filter ❯ ', picker.filter, picker.caret, m);
