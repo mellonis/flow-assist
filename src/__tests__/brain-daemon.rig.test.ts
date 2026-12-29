@@ -2899,8 +2899,14 @@ test('the session list and its statuses cross the daemon wire, and its writes ar
   row = (await client.sessions()).find((r) => r.id === sid)!;
   expect(row.status).toBe('idle');
 
+  // A session the daemon holds live is refused archive and unarchive in the live-here
+  // words, over the wire as in process.
+  for (const refused of [await client.archive(sid), await client.unarchive(sid)]) {
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/is still open here — it cannot be (un)?archived until its work has ended/) });
+  }
+
   // A session another live process holds is `held`, and every write is refused in the
-  // brain's own words; released, the brain moves it and deletes it.
+  // brain's own words; released, the brain archives it, restores it, moves it and deletes it.
   const other = newSessionId();
   const source = JSON.parse(fs.readFileSync(path.join(home, `${sid}.json`), 'utf8')) as Record<string, unknown>;
   fs.writeFileSync(path.join(home, `${other}.json`), JSON.stringify({ ...source, id: other, title: 'a foreign session' }), { mode: 0o600 });
@@ -2910,11 +2916,21 @@ test('the session list and its statuses cross the daemon wire, and its writes ar
   for (const refused of [
     await client.rename(other, 'too late'),
     await client.moveToProject(other, dest),
+    await client.archive(other),
+    await client.unarchive(other),
     await client.remove(other),
   ]) {
     expect(refused).toMatchObject({ refused: expect.stringMatching(/open in another flow-assist process/) });
   }
   releaseLock(home, other, 'another-process');
+
+  // Archived over the wire: the row still lists, flagged, and a move refuses until it is
+  // unarchived again.
+  expect(await client.archive(other)).toEqual({ ok: true });
+  expect((await client.sessions()).find((r) => r.id === other)).toMatchObject({ archived: expect.any(String) });
+  expect(await client.moveToProject(other, dest)).toEqual({ refused: expect.stringMatching(/is archived — unarchive it first/) });
+  expect(await client.unarchive(other)).toEqual({ ok: true });
+  expect((await client.sessions()).find((r) => r.id === other)).not.toHaveProperty('archived');
 
   expect(await client.moveToProject(other, dest)).toEqual({ ok: true });
   const movedHome = homeIn(daemon.sessions, other);

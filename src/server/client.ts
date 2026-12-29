@@ -1034,6 +1034,14 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('remove', { op: 'remove', id });
   }
 
+  archive(id: string): Promise<WriteOutcome> {
+    return this.writeOp('archive', { op: 'archive', id });
+  }
+
+  unarchive(id: string): Promise<WriteOutcome> {
+    return this.writeOp('unarchive', { op: 'unarchive', id });
+  }
+
   // A fresh session is an ACTION, never a read: a frame that dies with the connection is
   // refused, never sent again (a second session is not the one the person asked for). The
   // id is the brain's answer; a reply without one is a malformed answer, refused plainly.

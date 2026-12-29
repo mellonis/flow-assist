@@ -16,10 +16,10 @@ import { scheduleChild } from '../../assistant/child-schedule.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
 import type { ChildSpec } from '../../assistant/conversation-types.ts';
 import type { Make } from '../../loader/plugin.ts';
-import { acquireLock, projectHome, releaseLock } from '../../assistant/sessions.ts';
+import { acquireLock, journalPath, projectHome, releaseLock } from '../../assistant/sessions.ts';
 import { LocalBrainClient, servicesForBrain } from '../local.ts';
 import { activeSecrets, buildSecretSet, setActiveSecrets } from '../../assistant/secrets.ts';
-import { WATCH_ROWS_MAX, type BrainEvent, type RowData, type StartChildSpec } from '../protocol.ts';
+import { WATCH_ROWS_MAX, type BrainEvent, type RowData, type StartChildSpec, type WriteOutcome } from '../protocol.ts';
 
 const brains: Brain[] = [];
 const children: Conversation[] = [];
@@ -860,6 +860,8 @@ test('rename and move go through the brain and a locked busy session is refused'
   for (const refused of [
     await client.rename(sid, 'too late'),
     await client.moveToProject(sid, null),
+    await client.archive(sid),
+    await client.unarchive(sid),
     await client.remove(sid),
   ]) {
     expect(refused).toMatchObject({ refused: expect.stringMatching(/open in another flow-assist process/) });
@@ -870,6 +872,72 @@ test('rename and move go through the brain and a locked busy session is refused'
   releaseLock(movedHome, sid, 'another-process');
   expect(await client.remove(sid)).toEqual({ ok: true });
   expect(fs.existsSync(path.join(movedHome, `${sid}.json`))).toBe(false);
+});
+
+test('archive and unarchive go through the brain: a live session is refused, and an archived one leaves the attention and the peers', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the answer left unread' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'the question to archive');
+  await rig.until(() => !!conv.sessionId && !conv.busy);
+  const sid = conv.sessionId!;
+  const home = conv.homes.get(sid)!;
+  const liveName = `"${conv.title || sid}"`;
+
+  // A session this brain holds live is refused in the live-here words, both ways.
+  expect(await client.archive(sid)).toEqual({ refused: `${liveName} is still open here — it cannot be archived until its work has ended` });
+  expect(await client.unarchive(sid)).toEqual({ refused: `${liveName} is still open here — it cannot be unarchived until its work has ended` });
+
+  // Parked with its answer unread, it is owed: the list says so and the badge counts it,
+  // and the project's other sessions name it as a peer.
+  await client.close(id, 'park');
+  const other = brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  const peerNames = () => brain.registry.peers(other).map((p) => p.row.id);
+  let row = (await client.sessions()).find((r) => r.id === sid)!;
+  expect(row.unseen).toBe(true);
+  expect(row.archived).toBeUndefined();
+  expect(brain.registry.attention().done).toBe(1);
+  expect(peerNames()).toContain(sid);
+
+  // A session that is not archived has nothing to unarchive.
+  expect(await client.unarchive(sid)).toEqual({ refused: `"${row.title}" is not archived` });
+
+  // Archived: the journal is the `.gz` beside the stamped state file, the row still lists
+  // — flagged — while the attention forgets it and no peer names it.
+  const journal = journalPath(home, sid);
+  const bytes = fs.readFileSync(journal);
+  expect(await client.archive(sid)).toEqual({ ok: true });
+  expect(fs.existsSync(journal)).toBe(false);
+  expect(fs.existsSync(`${journal}.gz`)).toBe(true);
+  expect(typeof JSON.parse(fs.readFileSync(path.join(home, `${sid}.json`), 'utf8')).archivedAt).toBe('string');
+  row = (await client.sessions()).find((r) => r.id === sid)!;
+  expect(typeof row.archived).toBe('string');
+  expect(row.unseen).toBeUndefined();
+  expect(brain.registry.attention().done).toBe(0);
+  expect(peerNames()).not.toContain(sid);
+
+  // Unarchived: the journal is back with its own bytes, the stamp is gone and the row
+  // rejoins the list, the peers and the attention's reach.
+  expect(await client.unarchive(sid)).toEqual({ ok: true });
+  expect(fs.existsSync(`${journal}.gz`)).toBe(false);
+  expect(fs.readFileSync(journal)).toEqual(bytes);
+  expect(JSON.parse(fs.readFileSync(path.join(home, `${sid}.json`), 'utf8')).archivedAt).toBeUndefined();
+  row = (await client.sessions()).find((r) => r.id === sid)!;
+  expect(row.archived).toBeUndefined();
+  expect(peerNames()).toContain(sid);
+
+  // A disk error in the store is the verb's refusal in its own message — never a throw,
+  // never a stack. The state file's temp file is a directory, so the patch cannot land.
+  const tmp = path.join(home, `${sid}.json.${process.pid}.tmp`);
+  fs.mkdirSync(tmp);
+  let failed: WriteOutcome;
+  try {
+    failed = await client.archive(sid);
+  } finally {
+    fs.rmdirSync(tmp);
+  }
+  expect('refused' in failed).toBe(true);
+  expect('refused' in failed ? failed.refused : '').toMatch(/EISDIR|illegal operation on a directory/);
 });
 
 // The engine state one conversation holds, as a screen reads it: the plan snapshot, the

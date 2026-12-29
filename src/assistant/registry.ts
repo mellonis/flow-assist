@@ -301,10 +301,11 @@ export class ConversationRegistry {
     return liveStatus(c.status, c.subtreeWaiting, c.hasWorkingChildren);
   }
   // The sessions one conversation addresses by name (`peer`): the picker's rows — the
-  // brain's `sessions()` (src/server/local.ts) lists the same ones — for this
-  // conversation's own project, ITSELF included (its name is what the self refusal
-  // answers), each with the way a message reaches it: the live conversation holding it
-  // here, else read in as one of this host's own.
+  // brain's `sessions()` (src/server/local.ts) lists the same ones, beside the archived
+  // rows it flags and no peer names — for this conversation's own project, ITSELF
+  // included (its name is what the self refusal answers), each with the way a message
+  // reaches it: the live conversation holding it here, else read in as one of this host's
+  // own.
   peers(self: Conversation): PeerSeat[] {
     const root = this.init.sessionsDir();
     if (!root) return [];
@@ -329,10 +330,11 @@ export class ConversationRegistry {
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
       });
     }
-    // Newest first, as the picker lists them.
+    // Newest first, as the picker lists them. An archived session is out of sight: no
+    // peer names it, and nothing addresses it as one of the project's other sessions.
     rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
     const project = self.currentProject() ?? null;
-    return rows.filter((r) => (r.project ?? null) === project).map((row) => ({ row, open: () => this.bySession(row.id) ?? this.readIn(row) }));
+    return rows.filter((r) => !r.archived && (r.project ?? null) === project).map((row) => ({ row, open: () => this.bySession(row.id) ?? this.readIn(row) }));
   }
   // The conversation a message to `row` goes to when none is live here: the session read
   // in as one of this host's own — the picker's open, the same handshake (the fingerprint
