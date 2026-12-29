@@ -666,6 +666,11 @@ test('with both questions pending, Esc closes the strip with its question and ke
   await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? y yes · n no'));
   expect(stripText(rig.ui)).toContain('stop hyn-go? ^d again');
   expect(frameOf(rig.ui)).toContain('stop hyn-go? y yes · n no');
+  // The window passes while the strip is up: the question still stands, and Esc is the
+  // strip's still — the strip closes and the watch stays.
+  clock.t += 2000;
+  await settle(2);
+  expect(stripText(rig.ui)).toContain('stop hyn-go? ^d again');
   await rig.ui.press('escape');
   await settle();
   // The panel's own Esc closed the strip; the watch stays and both questions are gone.
@@ -763,12 +768,14 @@ test('ctrl+d twice stops a subagent inside the window, and a press past it arms 
   expect(frameOf(rig.ui)).toContain('stop hyn-go? ^d again');
   expect(stripText(rig.ui)).not.toContain('running —');
   expect(rig.children[0]!.held).toBe(true);
-  // The window passes while nothing is pressed: the row is its own state again, and the
-  // press after it arms afresh — the chord stays the panel's through the whole exchange
-  // and nothing arms the exit.
+  // The window passes while nothing is pressed: the question still stands — the arm is
+  // the draw's, the window the key's — and the press after it arms afresh instead of
+  // firing (the chord stays the panel's through the whole exchange and nothing arms the
+  // exit).
   clock.t += 2000;
-  await settleUntil(() => !frameOf(rig.ui).includes('stop hyn-go?'));
-  expect(frameOf(rig.ui)).toContain('hyn-go');
+  await settle(2);
+  expect(frameOf(rig.ui)).toContain('stop hyn-go? ^d again');
+  expect(rig.children[0]!.held).toBe(true);
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
   expect(frameOf(rig.ui)).toContain('stop hyn-go? ^d again');

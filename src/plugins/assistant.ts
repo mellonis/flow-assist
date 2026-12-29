@@ -3061,8 +3061,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // The stop question up, naming the row it stands for: a background shell to
             // kill, or a subagent to stop with what it started. `label`/`below` are the
             // tree's own words, kept for a row that ends while its question is up.
-            // `armedAt` is when the first `^d` armed `armed`: the second press inside
-            // `ARM_MS`, on that same row, stops it.
+            // `armed` stands until a `^d` fires on it, Esc, or a key of the strip's that
+            // moves the cursor or the list; `armedAt` is when the key armed it, and
+            // `ARM_MS` decides whether a second `^d` on the same row fires or arms afresh.
             type Pending = { kind: 'shell'; id: string } | { kind: 'sub'; key: string; label: string; below: number };
             let armed: Pending | null = null;
             let armedAt = 0;
@@ -3078,15 +3079,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const question = (p: Pending): string => stopQuestion(p.kind === 'shell'
               ? { label: p.id, below: 0, kind: 'shell' }
               : { label: p.label, below: belowNow(p) });
-            // The arm while it is inside its window: past `ARM_MS` the question is the row
-            // again, and the next `^d` arms afresh.
-            const armedNow = (): Pending | null => (armed && askClock.now() - armedAt < ARM_MS ? armed : null);
             // The open tab's rows, read at every draw. The question stands in place of the
-            // row it is about; a row that has gone since (a node ended by its own answer, a
-            // job the brain dropped) leaves its question standing on its own, so the
-            // second `^d` is still answered — and finds nothing to stop.
+            // row it is about for as long as `armed` stands; the `ARM_MS` window belongs to
+            // the key (`armStep`), never to the draw — the strip has no timer at the
+            // window's end, and the question on screen and the arm a `^d` reads must agree.
+            // A press past the window arms again. A row that has gone since (a node ended
+            // by its own answer, a job the brain dropped) leaves its question standing on
+            // its own, so the second `^d` is still answered — and finds nothing to stop.
             const rows = (): PanelRow[] => {
-              const p = armedNow();
+              const p = armed;
               const out: PanelRow[] = workRowsOf(asked, activeOnly).rows.filter((r) => r.group === tab).map((r) => (p && rowId(p) === r.id
                 ? { id: r.id, text: question(p), tone: 'warn' as const }
                 : { id: r.id, text: r.text, ...(r.detail !== undefined ? { detail: r.detail } : {}), ...(r.tone ? { tone: r.tone } : {}) }));
@@ -3141,8 +3142,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             };
             // `ctrl+d`: a shell is killed, a subagent is stopped with what it started —
             // the strip's own stop, its words in the row's place. The first press arms the
-            // row it names; the second, inside `ARM_MS` and on that same row, stops it. A
-            // cursor move, another row or a key of the strip's arms afresh.
+            // row it names and the question stands there until the arm goes (a cursor
+            // move, Esc, another row, a key of the strip's); a second press on that row
+            // inside `ARM_MS` stops it, and one past the window arms it again.
             const stopKey: PanelKeyDef = {
               key: 'ctrl+d', label: 'stop/kill',
               run: (id) => {
@@ -3162,7 +3164,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 } else return undefined;
                 // The arm's key is the row it names: a press on another row arms that
                 // row, and an arm the window has passed arms again.
-                const step = armStep(armed ? { key: rowId(armed), at: armedAt } : null, rowId(next), askClock.now());
+                const step = armStep(armed ? { key: rowId(armed), at: armedAt } : null, rowId(next), askClock.now(), ARM_MS);
                 if (!step.fire) {
                   armed = next;
                   armedAt = step.arm!.at;
@@ -3222,7 +3224,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               onCursor: () => { armed = null; },
               // The armed row is the strip's question: Esc that closes the strip over a
               // watch closes the strip alone.
-              asking: () => armedNow() !== null,
+              asking: () => armed !== null,
               get keys() {
                 // `a` only while it would show something: a key on screen acts.
                 const showAll = foldsRows() ? [allKey] : [];
