@@ -8,10 +8,11 @@
 // bindings and paste behave as they do there.
 import { editorReducer } from '@flowtty/core';
 import { keyGlyph } from '../playback/keys.js';
+import { ARM_MS, armStep } from '../runtime/exit-keys.js';
 import type { SessionRow, SessionStatus } from './sessions.js';
 
 export type PickerKey = { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; text?: string };
-export type PickerMode = 'list' | 'rename' | 'delete';
+export type PickerMode = 'list' | 'rename';
 // `all` — every session, grouped by project (what the picker opens on); `project` — the
 // current project's sessions (what Tab flips to).
 export type PickerScope = 'project' | 'all';
@@ -25,6 +26,9 @@ export interface PickerState {
   mode: PickerMode;
   name: string;          // the rename field
   nameCaret: number;
+  // The row a `^x` armed, and when: the second `^x` inside the window deletes it. The
+  // renderer says so; the state holds only which row and when.
+  armed: { id: string; at: number } | null;
   notice: string;        // one line: why a key did nothing, or what was just done
 }
 export type PickerAction =
@@ -37,7 +41,12 @@ export type PickerAction =
 export interface PickerStep { state: PickerState; action?: PickerAction }
 
 export const pickerStart = (rows: SessionRow[], project: string | null = null): PickerState =>
-  ({ rows, project, scope: 'all', filter: '', caret: 0, cursor: 0, mode: 'list', name: '', nameCaret: 0, notice: '' });
+  ({ rows, project, scope: 'all', filter: '', caret: 0, cursor: 0, mode: 'list', name: '', nameCaret: 0, armed: null, notice: '' });
+
+// How long `^x` waits for its second press — the exit keys' own window.
+export const PICKER_ARMED_MS = ARM_MS;
+// The name an armed delete goes by (`armStep`'s key).
+const DELETE_KEY = 'ctrl+x';
 
 // Every word of the filter, case-blind, in the title or the conversation's text.
 export function sessionMatches(row: SessionRow, filter: string): boolean {
@@ -118,17 +127,18 @@ type EditorKey = Parameters<typeof editorReducer>[1];
 // A paste into a one-line field goes in on one line.
 const oneLine = (key: PickerKey): PickerKey => (key.name === 'paste' ? { ...key, text: (key.text ?? '').replace(/\s+/g, ' ') } : key);
 
-export function pickerKey(state: PickerState, key: PickerKey, width = 60): PickerStep {
+export function pickerKey(state: PickerState, key: PickerKey, width = 60, now = Date.now()): PickerStep {
+  const step = pickerStep(state, key, width, now);
+  // The arm stands for `^x` alone: a key that neither arms a row nor fires on it hands
+  // back the very arm it was given, and that arm comes off here. ↑/↓, a letter, Tab,
+  // Esc and a refusal all disarm.
+  if (step.state.armed && step.state.armed === state.armed) return { ...step, state: { ...step.state, armed: null } };
+  return step;
+}
+
+function pickerStep(state: PickerState, key: PickerKey, width: number, now: number): PickerStep {
   const name = key.name ?? '';
   const row = pickerSelected(state);
-
-  if (state.mode === 'delete') {
-    // A bare letter answers: Ctrl+Y or Alt+Y is not a yes.
-    const bare = !key.ctrl && !key.meta;
-    if (bare && name === 'y' && row) return { state: { ...state, mode: 'list', notice: '' }, action: { kind: 'delete', id: row.id } };
-    if ((bare && name === 'n') || name === 'escape' || !row) return { state: { ...state, mode: 'list', notice: '' } };
-    return { state };
-  }
 
   if (state.mode === 'rename') {
     if (name === 'escape' || !row) return { state: { ...state, mode: 'list' } };
@@ -170,7 +180,13 @@ export function pickerKey(state: PickerState, key: PickerKey, width = 60): Picke
     if (row.lock === 'held') return { state: { ...state, notice: held(row, 'deleted') } };
     if (row.lock === 'ours') return { state: { ...state, notice: `"${label(row)}" is the session in this chat — open another one or start a new one (${NEW_CAP}) first` } };
     if (row.lock === 'here') return { state: { ...state, notice: `"${label(row)}" is still open here — it cannot be deleted until its work has ended` } };
-    return { state: { ...state, mode: 'delete', notice: '' } };
+    // Two presses on the same row inside PICKER_ARMED_MS delete it; the first only
+    // arms, and the renderer says so (`^x again to delete «title»`). An arm on another
+    // row is not this row's, so its `^x` arms afresh.
+    const before = state.armed && state.armed.id === row.id ? { key: DELETE_KEY, at: state.armed.at } : null;
+    const step = armStep(before, DELETE_KEY, now, PICKER_ARMED_MS);
+    if (step.fire) return { state: { ...state, armed: null, notice: '' }, action: { kind: 'delete', id: row.id } };
+    return { state: { ...state, armed: { id: row.id, at: now }, notice: '' } };
   }
   // Move it to the CURRENT project (`state.project`, fixed for the picker's life). The
   // chat's own open session, one held here for its background tasks, and one another

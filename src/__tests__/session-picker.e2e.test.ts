@@ -140,7 +140,7 @@ test('opening a session from the picker saves the one being left and loads the c
   t.ui.app.unmount();
 });
 
-test('delete asks y/n and removes an idle session and nothing else; this chat’s own is refused', async () => {
+test('delete takes two ^x inside 2 s and removes an idle session and nothing else; this chat’s own is refused', async () => {
   const dir = dirOf();
   const t = await boot(dir, 'doomed answer', 'kept answer');
   await t.ui.press('F');
@@ -152,12 +152,13 @@ test('delete asks y/n and removes an idle session and nothing else; this chat’
   expect(flat(t.ui.backend.lastFrame!)).toContain(flat('"kept question" is the session in this chat'));
   await t.ui.press('down');
   await t.chord('x');
-  expect(t.ui.backend.lastFrame).toContain('Delete «doomed question»? y deletes it for good · n keeps it');
-  await t.ui.press('n');
-  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 2');
-  expect(fileWith(dir, 'doomed question')).toBeDefined();
+  expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
+  expect(fileWith(dir, 'doomed question')).toBeDefined(); // one press only arms
+  await t.ui.press('up', 'down'); // a move takes the arm away
+  expect(t.ui.backend.lastFrame).not.toContain('again to delete');
   await t.chord('x');
-  await t.ui.press('y');
+  expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
+  await t.chord('x');
   const frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Deleted «doomed question»');
   expect(frame).toContain('Sessions · all · 1');

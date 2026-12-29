@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
+import { PICKER_ARMED_MS, formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
 import type { SessionRow } from '../sessions.ts';
 
 const row = (over: Partial<SessionRow>): SessionRow => ({ id: 'x', title: 't', updatedAt: '2026-09-25T10:00:00.000Z', turns: 1, bytes: 10, lock: 'free', status: 'idle', text: '', dir: '/s', project: null, ...over });
@@ -8,12 +8,14 @@ const ROWS = [
   row({ id: 'b', title: 'Held one', lock: 'held', text: 'zebrafish in the pond' }),
   row({ id: 'c', title: 'Idle one', text: 'nothing special' }),
 ];
-// Keys in order; each a terminal name, or a whole key for a chord.
+// Keys in order; each a terminal name, or a whole key for a chord. The clock is the
+// test's own: a press a millisecond after the one before it, from 1000 up.
 function press(state: PickerState, ...keys: (string | PickerKey)[]): { state: PickerState; actions: PickerAction[] } {
   let s = state;
   const actions: PickerAction[] = [];
+  let now = 1000;
   for (const k of keys) {
-    const step = pickerKey(s, typeof k === 'string' ? { name: k } : k);
+    const step = pickerKey(s, typeof k === 'string' ? { name: k } : k, 60, now++);
     s = step.state;
     if (step.action) actions.push(step.action);
   }
@@ -76,22 +78,52 @@ test('^r renames through a field that starts with the title; Esc goes back; an e
   expect(held.notice).toBe('"Held one" is open in another flow-assist process — it cannot be renamed here');
 });
 
-test('^x asks y/n before a delete — n or Esc keeps it; the held one and this chat’s own are refused', () => {
-  const asked = press(pickerStart(ROWS), 'down', 'down', ctrl('x')).state;
-  expect(asked.mode).toBe('delete');
-  expect(press(asked, 'return').state.mode).toBe('delete'); // ⏎ is not an answer
-  expect(press(asked, 'n').state.mode).toBe('list');
-  expect(press(asked, 'escape').actions).toEqual([]);
-  expect(press(asked, 'y').actions).toEqual([{ kind: 'delete', id: 'c' }]);
-  expect(press(asked, ctrl('y')).actions).toEqual([]); // a bare letter answers, not a chord
-  expect(press(asked, { name: 'y', meta: true }).actions).toEqual([]);
-  expect(press(asked, ctrl('n')).state.mode).toBe('delete');
-  const held = press(pickerStart(ROWS), 'down', ctrl('x')).state;
-  expect(held.mode).toBe('list');
-  expect(held.notice).toBe('"Held one" is open in another flow-assist process — it cannot be deleted');
-  const own = press(pickerStart(ROWS), ctrl('x')).state;
-  expect(own.mode).toBe('list');
-  expect(own.notice).toBe('"Current chat" is the session in this chat — open another one or start a new one (^n) first');
+test('^x arms the row under the cursor; a second ^x within 2 s deletes it, a later one arms afresh', () => {
+  expect(PICKER_ARMED_MS).toBe(2000);
+  const start = press(pickerStart(ROWS), 'down', 'down').state;
+  const armed = pickerKey(start, ctrl('x'), 60, 1000);
+  expect(armed.action).toBeUndefined();
+  expect(armed.state.armed).toEqual({ id: 'c', at: 1000 });
+  const fired = pickerKey(armed.state, ctrl('x'), 60, 1000 + PICKER_ARMED_MS - 1);
+  expect(fired.action).toEqual({ kind: 'delete', id: 'c' });
+  expect(fired.state.armed).toBeNull();
+  expect(fired.state.notice).toBe('');
+  const late = pickerKey(armed.state, ctrl('x'), 60, 1000 + PICKER_ARMED_MS);
+  expect(late.action).toBeUndefined();
+  expect(late.state.armed).toEqual({ id: 'c', at: 1000 + PICKER_ARMED_MS });
+});
+
+test('any other key takes the arm away; ↑/↓ to another row and ^x arms that row', () => {
+  const rows = [...ROWS, row({ id: 'd', title: 'Another one' })];
+  const start = press(pickerStart(rows), 'down', 'down').state; // cursor on 'c'
+  const armed = pickerKey(start, ctrl('x'), 60, 1000).state;
+  expect(pickerKey(armed, { name: 'down' }, 60, 1100).state.armed).toBeNull();
+  expect(pickerKey(armed, { name: 'x' }, 60, 1100).state.armed).toBeNull();
+  expect(pickerKey(armed, { name: 'tab' }, 60, 1100).state.armed).toBeNull();
+  expect(pickerKey(armed, { name: 'escape' }, 60, 1100).state.armed).toBeNull();
+  const other = pickerKey(pickerKey(armed, { name: 'down' }, 60, 1100).state, ctrl('x'), 60, 1200);
+  expect(other.action).toBeUndefined();
+  expect(other.state.armed).toEqual({ id: 'd', at: 1200 });
+  // The arm is 'c''s: the same ^x with the cursor on 'd' arms 'd' and deletes nothing.
+  const moved = pickerKey({ ...armed, cursor: 3 }, ctrl('x'), 60, 1200);
+  expect(moved.action).toBeUndefined();
+  expect(moved.state.armed).toEqual({ id: 'd', at: 1200 });
+  // An arm on a row that refuses comes off with the refusal.
+  const held = pickerKey({ ...armed, cursor: 1 }, ctrl('x'), 60, 1100);
+  expect(held.action).toBeUndefined();
+  expect(held.state.armed).toBeNull();
+  expect(held.state.notice).toBe('"Held one" is open in another flow-assist process — it cannot be deleted');
+});
+
+test('the held one and this chat’s own are refused — nothing is armed', () => {
+  const held = press(pickerStart(ROWS), 'down', ctrl('x'));
+  expect(held.actions).toEqual([]);
+  expect(held.state.armed).toBeNull();
+  expect(held.state.notice).toBe('"Held one" is open in another flow-assist process — it cannot be deleted');
+  const own = press(pickerStart(ROWS), ctrl('x'));
+  expect(own.actions).toEqual([]);
+  expect(own.state.armed).toBeNull();
+  expect(own.state.notice).toBe('"Current chat" is the session in this chat — open another one or start a new one (^n) first');
 });
 
 test('^p moves the row under the cursor to the current project — refused for a held row, this chat\'s own, or one already here', () => {
@@ -198,7 +230,7 @@ test("a row held here for its background tasks opens on ⏎, keeps its own statu
   expect(press(start, 'down', 'return').actions).toEqual([{ kind: 'open', id: 'h' }]);
   expect(rowStatus(rows[1]!)).toBe('working');
   const del = press(start, 'down', ctrl('x')).state;
-  expect(del.mode).toBe('list');
+  expect(del.armed).toBeNull();
   expect(del.notice).toBe('"Left one" is still open here — it cannot be deleted until its work has ended');
   const moved = press(start, 'down', ctrl('p'));
   expect(moved.actions).toEqual([]);

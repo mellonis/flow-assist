@@ -19,6 +19,17 @@ test('the first press arms, the same key in time fires; late or another key arms
   expect(armStep(a.arm, 'z', 1500)).toEqual({ arm: { key: 'z', at: 1500 }, fire: false });
 });
 
+test('any key string arms, on the default window or the caller’s own', () => {
+  const first = armStep(null, 'ctrl+x', 1000);
+  expect(first).toEqual({ arm: { key: 'ctrl+x', at: 1000 }, fire: false });
+  expect(armStep(first.arm, 'ctrl+x', 1000 + 1999)).toEqual({ arm: null, fire: true });
+  expect(armStep(first.arm, 'other', 1500)).toEqual({ arm: { key: 'other', at: 1500 }, fire: false });
+  expect(armStep(first.arm, 'ctrl+x', 1000 + 2000).fire).toBe(false);
+  // A window of the caller's own: 500 ms fires at 1499 and arms afresh at 1500.
+  expect(armStep(first.arm, 'ctrl+x', 1499, 500)).toEqual({ arm: null, fire: true });
+  expect(armStep(first.arm, 'ctrl+x', 1500, 500)).toEqual({ arm: { key: 'ctrl+x', at: 1500 }, fire: false });
+});
+
 test('the hint names the key and what the second press does', () => {
   expect(armHint(null)).toBe('');
   expect(armHint({ key: 'c', at: 0 })).toBe('^c again to exit');

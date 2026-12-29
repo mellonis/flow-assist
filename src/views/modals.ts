@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
+import { formatBytes, pickerGroups, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -3530,8 +3530,8 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   const boxH = height;
   const m = theme?.chat ?? {};
   const groups = pickerGroups(picker);
-  // A row takes a click only while the list is what the keys move — not while a
-  // rename or a delete asks about the row the cursor is on.
+  // A row takes a click only while the list is what the keys move — not while the
+  // rename field holds them.
   const pick = picker.mode === 'list' ? onPickRow : undefined;
   const shown = groups.flatMap((g) => g.rows);
   const all = picker.scope === 'all';
@@ -3540,10 +3540,18 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   const inner = Math.max(1, boxW - 4);
   const projectName = (p: string | null) => (p ? tildePath(p) : 'no project');
   const message = error ? `⚠ ${error}` : picker.notice;
+  // The arm `^x` set, said in the notice's own row: which row the second `^x` deletes.
+  // The line is the renderer's — the state holds only the row's id and the time — and
+  // the notice, when there is one, speaks instead.
+  const armedRow = !message && picker.armed ? picker.rows.find((r) => r.id === picker.armed!.id) : undefined;
+  const armedLine = armedRow
+    ? `${CAP.pickDelete} again to delete «${cutStep(armedRow.title || '(untitled)', Math.max(1, inner - cellWidth(`${CAP.pickDelete} again to delete «»`)))}»`
+    : null;
+  const line = message || armedLine;
   // The rows the list gets: the frame's border and padding (4), the field and the hint,
   // and the notice when there is one (as many rows as it wraps to) — each with the gap
   // above it. The list scrolls so the cursor stays in view; the bar says there is more.
-  const listRows = Math.max(1, boxH - 4 - 4 - (message ? 1 + textRows(message, inner) : 0));
+  const listRows = Math.max(1, boxH - 4 - 4 - (line ? 1 + textRows(line, inner) : 0));
   const today = new Date(now);
   const sessionRow = (r: SessionRow, i: number) => {
     const active = i === picker.cursor;
@@ -3606,23 +3614,10 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   const empty = picker.filter && total ? `Nothing matches «${picker.filter}»`
     : !all && picker.rows.length ? `No sessions in this project yet — ${CAP.tab} shows all ${picker.rows.length}`
     : 'No saved sessions yet.';
-  // The y/n keys are named only here (delete mode has no hint row), so the title is
-  // what gets cut, never the keys; a frame too narrow for both on one line puts the keys
-  // on a line of their own.
-  const deleteKeys = 'y deletes it for good · n keeps it';
-  const doomed = pickerSelected(picker)?.title || '(untitled)';
-  const oneLine = inner - cellWidth(`Delete «»? ${deleteKeys}`) >= Math.min(8, cellWidth(doomed));
-  const field = picker.mode === 'delete'
-    ? oneLine
-      ? h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, `Delete «${cutStep(doomed, inner - cellWidth(`Delete «»? ${deleteKeys}`))}»? ${deleteKeys}`)
-      : h(Box, { flexDirection: 'column', width: '100%' },
-          h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, `Delete «${cutStep(doomed, Math.max(1, inner - cellWidth('Delete «»?')))}»?`),
-          h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, deleteKeys))
-    : picker.mode === 'rename'
+  const field = picker.mode === 'rename'
     ? pickerField('title ❯ ', picker.name, picker.nameCaret, m)
     : pickerField('filter ❯ ', picker.filter, picker.caret, m);
-  const hint = picker.mode === 'delete' ? ''
-    : picker.mode === 'rename' ? `${CAP.enter} save · ${CAP.esc} back`
+  const hint = picker.mode === 'rename' ? `${CAP.enter} save · ${CAP.esc} back`
     // `Esc close` comes before the picker's own keys: the row is cut at the frame's
     // width, and the way out must not be what falls off in a narrow panel.
     : [`${CAP.upDown} pick`, `${CAP.enter} open`, `${CAP.esc} close`, `${CAP.tab} ${all ? 'project' : 'all'}`, `${CAP.pickNew} new`, `${CAP.pickRename} rename`, `${CAP.pickMove} move`, `${CAP.pickDelete} delete`].join(' · ');
@@ -3645,7 +3640,7 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
       // Keys are the picker's (`isActive: false`): the offset follows the cursor.
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, isActive: false, offset },
         shown.length ? lines : h(Text, { dim: true }, empty)),
-      message ? h(Text, { color: error ? m.danger : m.warn, wrap: 'wrap' }, message) : null,
+      line ? h(Text, { color: error ? m.danger : m.warn, wrap: 'wrap' }, line) : null,
       h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, backgroundColor: m.fieldBg }, field),
       hint ? h(Text, { dim: true, wrap: 'truncate', selectable: false }, hint) : null));
 }

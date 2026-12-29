@@ -1918,7 +1918,7 @@ test("each row says its status in a word: this chat's while it works or waits, d
   h2.unmount();
 });
 
-test('the picker counts what the filter shows, says when nothing matches, and asks y/n before a delete', async () => {
+test('the picker counts what the filter shows, says when nothing matches, and says which row a second ^x deletes', async () => {
   const backend = new TestBackend(100, 24);
   const filtered = { ...pickerStart(PICKER_ROWS), filter: 'zebra', caret: 5 };
   let handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: filtered }), backend);
@@ -1929,15 +1929,26 @@ test('the picker counts what the filter shows, says when nothing matches, and as
   handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...filtered, filter: 'nothing-here' } }), backend);
   expect(backend.lastFrame).toContain('Nothing matches «nothing-here»');
   handle.unmount();
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, mode: 'delete' as const } }), backend);
-  expect(backend.lastFrame).toContain('Delete «An idle one»? y deletes it for good · n keeps it');
+  // An armed `^x` names the row it would delete, and the hint row stands — the list's
+  // keys are on it in every list view.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: '2026-09-23T10-00-00-cccc', at: 0 } } }), backend);
+  expect(backend.lastFrame).toContain('^x again to delete «An idle one»');
+  expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
+  handle.unmount();
+  // A notice speaks instead of the arm, and an arm whose row is gone draws nothing.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: '2026-09-23T10-00-00-cccc', at: 0 }, notice: 'Deleted «An idle one»' } }), backend);
+  expect(backend.lastFrame).toContain('Deleted «An idle one»');
+  expect(backend.lastFrame).not.toContain('again to delete');
+  handle.unmount();
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: 'gone', at: 0 } } }), backend);
+  expect(backend.lastFrame).not.toContain('again to delete');
   handle.unmount();
 });
 
 // A docked panel is as narrow as 42 columns (the default right panel on a 120-column
 // terminal): the title still shows on a row older than today, the way out stays on the
-// hint row, and a long title never pushes the y/n keys off the delete line.
-test('the picker keeps the title, Esc and the y/n keys in a 42-column docked panel', async () => {
+// hint row, and a long title is cut so the armed `^x` line keeps its key and its row.
+test('the picker keeps the title, Esc and the armed line in a 42-column docked panel', async () => {
   const now = Date.parse('2026-09-25T12:00:00.000Z');
   const backend = new TestBackend(42, 24);
   let handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2 } }), backend);
@@ -1946,13 +1957,15 @@ test('the picker keeps the title, Esc and the y/n keys in a 42-column docked pan
   expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
   handle.unmount();
   const long = PICKER_ROWS.map((r, i) => (i === 2 ? { ...r, title: 'A very long session title that would never fit in a narrow docked panel at all' } : r));
-  handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(long), cursor: 2, mode: 'delete' as const } }), backend);
-  expect(backend.lastFrame).toMatch(/Delete «A very.*…»\?/);
-  expect(backend.lastFrame).toContain('y deletes it for good · n keeps it');
+  const armed = { id: '2026-09-23T10-00-00-cccc', at: 0 };
+  handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(long), cursor: 2, armed } }), backend);
+  expect(backend.lastFrame).toContain('^x again to delete «A very');
+  expect(backend.lastFrame).toMatch(/again to delete «A very.*…»/);
+  for (const line of backend.lastFrame!.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(42);
   handle.unmount();
   const wide = new TestBackend(100, 24);
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(long), cursor: 2, mode: 'delete' as const } }), wide);
-  expect(wide.lastFrame).toMatch(/Delete «A very.*…»\? y deletes it for good · n keeps it/);
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(long), cursor: 2, armed } }), wide);
+  expect(wide.lastFrame).toMatch(/\^x again to delete «A very.*…»/);
   handle.unmount();
 });
 
