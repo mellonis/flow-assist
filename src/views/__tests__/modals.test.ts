@@ -3903,7 +3903,7 @@ test('the hint row carries the caps', async () => {
   drawn.handle.unmount();
   // A segment whose cap is absent is dropped — the row never spells a key of its own.
   const bare = await diffFrame({ sections: [section], collapsed: new Set(), cursor: null, caps: {} });
-  expect(bare.frame).not.toContain('see all');
+  expect(bare.frame).not.toContain('? keys');
   expect(bare.frame).not.toContain('reviewed');
   expect(bare.frame).not.toContain('one file');
   expect(bare.frame).not.toContain('change ·');
@@ -4034,9 +4034,9 @@ test("the body scrolls on the caller's word", async () => {
   bodyRef.scrollPage(1);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const afterPage = seen();
-  // One page is one viewport — nine rows here: the box's twelve less its frame (the
-  // caps are empty, so the hint row is `? keys` alone and the list takes the rest).
-  expect(afterPage[0]).toBe(14);
+  // One page is one viewport — ten rows here: the box's twelve less its frame (the
+  // caps are empty, so no hint row stands and the list takes the rest).
+  expect(afterPage[0]).toBe(15);
   handle.unmount();
 });
 

@@ -63,3 +63,15 @@ test('keyHelpRows returns the whole table in order', () => {
   // Copies: the dialog never mutates the screen's table.
   expect(rows[0]).not.toBe(PICKER_TABLE[0]!);
 });
+
+test('fitHints draws a bound help key its own cap and drops an absent one', () => {
+  const bound: Hint = { cap: 'h', label: 'keys' };
+  const { row, shown } = fitHints(PICKER_TABLE, 200, bound);
+  expect(tokens(row).at(-1)).toBe('h keys');
+  expect(row).not.toContain(`${HELP_KEY} keys`);
+  expect(shown.at(-1)).toEqual(bound);
+  // No help token at all when nothing opens the dialog there.
+  const bare = fitHints(PICKER_TABLE.slice(0, 2), 200, null);
+  expect(bare.row).toBe(`${hintText(PICKER_TABLE[0]!)} · ${hintText(PICKER_TABLE[1]!)}`);
+  expect(bare.shown).toEqual(PICKER_TABLE.slice(0, 2));
+});

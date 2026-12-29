@@ -253,7 +253,7 @@ test("the log's hint fits the frame in whole tokens — the `? keys` token stays
   await wide.press('L');
   expect(wide.backend.lastFrame).toContain(`${CAP.upDown} a line · ${CAP.esc} close · ${CAP.page} a page · ${keyGlyph({ name: '?' })} keys`);
   wide.app.unmount();
-  // 60 cols: the page token no longer fits whole, so it is gone — and the row ends
+  // 60 cols: the page token does not fit whole, so it is gone — and the row ends
   // with `? keys`, never cut mid-token.
   const narrow = await bootApp(new ScriptedModel(), 60, 22);
   fillLog(narrow, 3);

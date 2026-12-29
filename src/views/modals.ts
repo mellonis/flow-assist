@@ -38,7 +38,7 @@ import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
 import { sessionWhen } from '../assistant/session-text.js';
-import { fitHints, keyHelpRows, type Hint } from './hints.js';
+import { KEY_HELP_HINT, fitHints, keyHelpRows, type Hint } from './hints.js';
 import { headLabel } from '../assistant/conversation-types.js';
 import type { QueuedData, SessionRow } from '../server/protocol.js';
 import type { InboxDrawn } from '../assistant/conversation-types.js';
@@ -3165,12 +3165,23 @@ export function renderChatModal({
   const composerHints: Hint[] = [
     { cap: CAP.upDown, label: 'history' },
     { cap: 'wheel', label: 'scroll' },
+    { cap: CAP.page, label: 'scroll' },
     ...(detailsKey ? [{ cap: detailsKey, label: 'details' }] : []),
     { cap: '/', label: 'commands' },
     ...(imagesOn ? [{ cap: CAP.image, label: 'image' }] : []),
     { cap: CAP.auto, label: 'auto' },
   ];
-  const hintKeys = fitHints(composerHints, wrap).row;
+  // The badges that stand to the right of the hint row take their cells from the same
+  // line: the tokens fit in what they leave, so a longer table never pushes a badge
+  // off the row.
+  const autoText = autoBadge(autoMode, autoRun);
+  const rowTail = (bgBadge ? cellWidth(` · ${bgBadge}`) : 0)
+    + (waitingElsewhere > 0 ? cellWidth(`  ⏸ ${waitingElsewhere}`) : 0)
+    + (unreadElsewhere > 0 ? cellWidth(`  ● ${unreadElsewhere}`) : 0)
+    + (btwPending > 0 ? cellWidth('  ‡ btw') : 0)
+    + (autoText ? cellWidth(`  ${autoText}`) : 0)
+    + (contextBadge ? cellWidth(`  ${contextBadge}`) : 0);
+  const hintKeys = fitHints(composerHints, Math.max(0, wrap - rowTail)).row;
   // The conversation and whatever stands in its place, in a column of their own: the
   // split stands beside them, and the pager keeps their half. One parent whether or not
   // the panel is open — a list moved to another parent is mounted anew, and `/diff`
@@ -3493,7 +3504,7 @@ export function renderChatModal({
                 // A y/n, a question or the `/context` panel takes the keys, and the
                 // panel's keys are not offered then.
                 : diffShown && !input && !pendingConfirm && !pendingQuestion && !askNotice && !contextPanel
-                ? fitHints(diffComposerHints(continueOffer), wrap).row
+                ? fitHints(diffComposerHints(continueOffer), Math.max(0, wrap - rowTail), diffHelpHint(diffPanel?.caps)).row
                 // The badge ends the row as a span, so the hint is ONE paragraph: measured
                 // and cut as a single line, the string around it untouched. With nothing
                 // to say the row is that string alone: a second child — even an empty
@@ -3507,7 +3518,7 @@ export function renderChatModal({
         btwPending > 0 ? h(ChatClock.Provider, { value: now }, h(PulseMark, { color: m.assistantAccent, glyph: '  ‡ btw' })) : null,
         // A sibling of the hint, not part of it: the left cell is the hint OR the status
         // of a running turn, and the mode has to stay on screen through both.
-        autoBadge(autoMode, autoRun) ? h(Text, { color: m.warn, bold: true }, `  ${autoBadge(autoMode, autoRun)}`) : null,
+        autoText ? h(Text, { color: m.warn, bold: true }, `  ${autoText}`) : null,
         contextBadge ? h(Text, contextWarn ? { color: m.warn } : { dim: true }, `  ${contextBadge}`) : null)
       ),
       // `/diff` on a terminal too narrow to stand beside the conversation: the panel
@@ -4396,8 +4407,9 @@ function DiffBody({ rows, cursorRow, cursor, isActive, bodyRef, scrollNonce }: {
 
 // The hint row's segments: the caps of one kind of move or action, then its plain
 // word. Every glyph is a cap the chat handed over — none is spelled here — and a
-// segment whose caps are all absent drops out of the row entirely. `? keys` is
-// appended by `fitHints`, so the help action is not a segment of its own.
+// segment whose caps are all absent drops out of the row entirely. The help action
+// is bound (`diffHelp`), so its row draws the cap the binding answers with; the
+// fixed `? keys` is never appended here.
 const DIFF_HINT: Array<{ actions: string[]; label: string }> = [
   { actions: ['diffPrevFile', 'diffNextFile'], label: 'file' },
   { actions: ['diffPrevHunk', 'diffNextHunk'], label: 'change' },
@@ -4416,10 +4428,18 @@ export function diffHintTable(caps: Record<string, string>): Hint[] {
     const cap = actions.map((a) => caps[a] ?? '').join('');
     if (cap) out.push({ cap, label });
   }
+  const help = diffHelpHint(caps);
+  if (help) out.push(help);
   return out;
 }
+// The viewer's help key is its own bound action (`diffHelp`): the row and the dialog
+// draw the cap the binding answers with, and no token sits there while it is unbound.
+function diffHelpHint(caps: Record<string, string> | undefined): Hint | null {
+  const cap = caps?.diffHelp ?? '';
+  return cap ? { cap, label: KEY_HELP_HINT.label } : null;
+}
 function diffHint(caps: Record<string, string>, inner: number): string {
-  return fitHints(diffHintTable(caps), inner).row;
+  return fitHints(diffHintTable(caps), inner, diffHelpHint(caps)).row;
 }
 
 // The panel's box. Without `scroll` every row is laid out at the box's natural height —
@@ -4785,7 +4805,7 @@ export function renderKeyHelp({
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true },
         rows.map((r, i) => h(Box, { key: `k${i}`, flexDirection: 'row', flexShrink: 0, selectable: false },
           h(Text, { bold: true, color: m.accent }, `${r.cap}${' '.repeat(Math.max(0, capW - cellWidth(r.cap)))}  `),
-          h(Text, null, r.label)))),
+          h(Text, { wrap: 'truncate' }, r.label)))),
       h(Text, { dim: true, selectable: false }, `${CAP.esc} close`)));
 }
 

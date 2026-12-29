@@ -100,3 +100,65 @@ test('? over the help modal opens the mini key dialog and Esc steps back', async
   expect(ui.backend.lastFrame).not.toContain('╭─ Help');
   ui.app.unmount();
 });
+
+// A guest screen: its keycaps stay non-empty while `on()` says so, which keeps the
+// terminal divided beside the chat, and its own keys component is a no-op for every
+// key. Used to open `:help` off the plugin side while the chat is open.
+function guestSurface(opts: { on: () => boolean }) {
+  let host: { notify: () => void } | null = null;
+  const make = (mk: (name: string, shape: Record<string, unknown>) => unknown) => [mk('boards', {
+    name: 'boards',
+    keycaps: () => (opts.on() ? ['c card'] : []),
+    components: {
+      keys: (api: { host: { notify: () => void; useInputHandler: (o: unknown) => void } }) => function Keys() {
+        host = api.host;
+        api.host.useInputHandler({ mode: 'consume', priority: () => 50, handler: (key: { name?: string }) => key.name === 'z' });
+        return null;
+      },
+      view: (api: { ui: { h: (...a: unknown[]) => unknown; Box: unknown; Text: unknown } }) => function View() {
+        return api.ui.h(api.ui.Box, { width: 10, height: 1 }, api.ui.h(api.ui.Text, null, 'BOARD-SURFACE'));
+      },
+    },
+  })];
+  return { make, host: () => host };
+}
+
+test('? with the chat open and holding keys over the help modal opens no hidden dialog', async () => {
+  let up = true;
+  const g = guestSurface({ on: () => up });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'full' });
+  await ui.press('F');
+  // The board divides the terminal: hand the keys to the plugin side, open `:help`
+  // there, then give them back to the chat.
+  const ctrlRight = async () => { ui.backend.press({ name: ']', ctrl: true }); await settle(); };
+  await ctrlRight();
+  await ui.press(':');
+  await ui.type('help');
+  await ui.press('return');
+  await settle();
+  await ctrlRight();
+  // The board goes down, the chat takes the terminal, the help stays up and the chat
+  // holds the keys.
+  up = false;
+  g.host()?.notify();
+  await settle();
+  expect(ui.backend.lastFrame).toContain('╭─ Help');
+
+  // `?` is a character of the field while the help reads on: no key dialog opens
+  // behind the help's copy of the frame.
+  await ui.press('?');
+  await settle();
+  expect(ui.backend.lastFrame).toContain('╭─ Help');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
+  // The next character reaches the field too — no swallow branch ate it.
+  await ui.type('x');
+  await settle();
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
+  // Esc closes the help; what was typed stays in the field, and no dialog appears.
+  await ui.press('escape');
+  await settle();
+  expect(ui.backend.lastFrame).not.toContain('╭─ Help');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
+  expect(ui.backend.lastFrame).toContain('❯ ?x');
+  ui.app.unmount();
+});

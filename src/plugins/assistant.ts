@@ -263,7 +263,7 @@ const DIFF_KEY_WORDS: Record<string, string> = {
   diffPageDown: 'page down', diffPageUp: 'page up',
   diffMarkReviewed: 'mark reviewed', diffSinglePatch: 'one file / all files',
   diffSource: 'diff source', diffFullscreen: 'full screen',
-  diffHelp: 'see all', diffClose: 'close the diff panel',
+  diffHelp: 'keys', diffClose: 'close the diff panel',
   toEnd: 'to the end of the conversation',
 };
 // What `d`'s dialog offers: the sources the walk reads — the three git modes and
@@ -4345,10 +4345,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const fieldEmpty = () => inputRef.current === '' && bangLevelRef.current === 0;
           // The `?` key: no chord, a character.
           const isHelpKey = (key: { name?: string; ctrl?: boolean; meta?: boolean }): boolean => key.name === HELP_KEY && !key.ctrl && !key.meta;
+          // Whether core's help modal is up: `?` opens the help's own key dialog there,
+          // so the chat's screens never open a second one that the help's copy of the
+          // frame would cover.
+          const helpModalUp = (): boolean => !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
           // `?` opens the question block's dialog only while its typing field is empty
           // (or absent: the option list, the submit page); with text there it types.
           const askHelpOpens = (state: AskState, key: { name?: string; ctrl?: boolean; meta?: boolean }): boolean => {
-            if (!isHelpKey(key)) return false;
+            if (!isHelpKey(key) || helpModalUp()) return false;
             const q = state.questions[state.index];
             const d = state.drafts[state.index];
             return !q || !d || !d.typing || d.text === '';
@@ -4738,6 +4742,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (panelRef.current) return 'kept';
                 return cancel ? 'kept' : 'closed';
               };
+              // The mini key dialog holds the keyboard over whatever it draws on — the
+              // pager and the watch included: Esc or `?` closes it, every other key is
+              // swallowed.
+              if (keyHelp) {
+                if (key.name === 'escape' || isHelpKey(key)) { setKeyHelp(false); return true; }
+                return true;
+              }
               // The pager is a reader: Esc brings the conversation back, and every other
               // key stops here — nothing reaches the field, the folds or the model.
               // PgUp/PgDn and the wheel are its own list's, which hears them first. A strip
@@ -4748,7 +4759,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (strip === 'closed') setPager(null);
                   return true;
                 }
-                if (isHelpKey(key)) { setKeyHelp(true); return true; }
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 if (key.name === 'escape') { setPager(null); host.notify(); }
                 return true;
               }
@@ -4839,12 +4850,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 return false;
               }
-              // The mini key dialog holds the keyboard: Esc or `?` closes it, every
-              // other key is swallowed.
-              if (keyHelp) {
-                if (key.name === 'escape' || isHelpKey(key)) { setKeyHelp(false); return true; }
-                return true;
-              }
               // While awaiting a write confirmation (y/n pause), the chat consumes ALL
               // keys: 'y'/⏎ — confirm, 'n'/Esc — decline; normal field input is paused.
               // An open question consumes every key too: arrows/digits/Space/⏎ answer it,
@@ -4876,7 +4881,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (snap.pendingConfirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
                 if (refusedGone()) return true;
-                if (isHelpKey(key)) { setKeyHelp(true); return true; }
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 const askId = snap.pendingConfirm.identity?.askId;
                 if (key.name === 'escape' && snap.pendingConfirm.name === 'skill') { answered(convId(), askId, client.answerConfirm(convId(), false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
                 if (key.name === 'escape' || key.name === 'n') { answered(convId(), askId, client.answerConfirm(convId(), false, { ...(askId ? { askId } : {}) })); return true; }
@@ -4929,7 +4934,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (!out.ok) setError(redactSecrets(out.error));
                   return true;
                 }
-                if (isHelpKey(key)) { setKeyHelp(true); return true; }
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 const closeKey = key.name === 'escape' || isKey(host.keys.back ?? [], key);
                 if (!closeKey) return true;
                 if (!(key.name === 'escape' && snap.canStop)) {
@@ -4941,7 +4946,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // A plugin's panel holds the keys while it is up, as the picker does: ↑/↓, Esc
               // and the plugin's own keys, nothing else — after a pending question or y/n.
               if (panelRef.current) {
-                if (isHelpKey(key)) { setKeyHelp(true); return true; }
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 setError(null);
                 panelStep(commandPanelKey(panelRef.current, key));
                 return true;
@@ -4952,8 +4957,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const p = pickerRef.current;
                 // `?` opens the key dialog while the filter (or the rename field) is
                 // empty; with text in it the character is the field's.
-                const fieldEmpty = p.mode === 'rename' ? p.name === '' : p.filter === '';
-                if (isHelpKey(key) && fieldEmpty) { setKeyHelp(true); return true; }
+                const pickerFieldEmpty = p.mode === 'rename' ? p.name === '' : p.filter === '';
+                if (isHelpKey(key) && pickerFieldEmpty && !helpModalUp()) { setKeyHelp(true); return true; }
                 setError(null); // a new key makes the last error stale; the action may set another
                 const step = pickerKey(p, key, chatWrapWidth(width));
                 setPicker(step.state);
@@ -5018,7 +5023,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (isKey(host.keys.diffFullscreen ?? [], key)) { toggleDiffFull(); return true; }
                   // `?` opens the viewer's mini key dialog — the same one the other
                   // screens open, over the modal whose keys it lists.
-                  if (isKey(host.keys.diffHelp ?? [], key)) { setKeyHelp(true); return true; }
+                  if (isKey(host.keys.diffHelp ?? [], key) && !helpModalUp()) { setKeyHelp(true); return true; }
                   // The mark is the panel's own: `m` marks the file the cursor rests in
                   // reviewed, on its binding alone.
                   if (isKey(host.keys.diffMarkReviewed ?? [], key)) { markDiffReviewed(); return true; }
@@ -5329,7 +5334,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // view's <ScrollBox> hears them itself).
               // `?` on an empty field opens the chat's mini key dialog; with a draft it
               // is the editor's own character.
-              if (isHelpKey(key) && inputRef.current === '' && bangLevelRef.current === 0) { setKeyHelp(true); return true; }
+              if (isHelpKey(key) && inputRef.current === '' && bangLevelRef.current === 0 && !helpModalUp()) { setKeyHelp(true); return true; }
               // ── Everything else is EDITING, and that is flowtty's editor reducer: caret
               // motion by character, word and visual row, Home/End and the kill bindings
               // per line, a paste going in as ONE key with its line breaks kept (so a
