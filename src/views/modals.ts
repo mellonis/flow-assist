@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { PICKER_ARMED_MS, formatBytes, pickerGroups, rowStatus, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -676,6 +676,7 @@ const CAP = {
   pickNew: keyGlyph({ name: 'n', ctrl: true }),
   pickRename: keyGlyph({ name: 'r', ctrl: true }),
   pickMove: keyGlyph({ name: 'p', ctrl: true }),
+  pickArchive: keyGlyph({ name: 'a', ctrl: true }),
   pickDelete: keyGlyph({ name: 'x', ctrl: true }),
 } as const;
 // The keys the hints name for a new line, Shift+Enter first. The TTY backend asks
@@ -3534,9 +3535,10 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   // rename field holds them.
   const pick = picker.mode === 'list' ? onPickRow : undefined;
   const shown = groups.flatMap((g) => g.rows);
-  const all = picker.scope === 'all';
-  // How many the scope holds before the filter: every session, or the project's.
-  const total = all ? picker.rows.length : pickerGroups({ ...picker, filter: '' })[0]!.rows.length;
+  const archived = picker.scope === 'archived';
+  const grouped = picker.scope !== 'project';
+  // How many the scope holds before the filter: its own rows, archived ones apart.
+  const total = pickerGroups({ ...picker, filter: '' }).reduce((n, g) => n + g.rows.length, 0);
   const inner = Math.max(1, boxW - 4);
   const projectName = (p: string | null) => (p ? tildePath(p) : 'no project');
   const message = error ? `⚠ ${error}` : picker.notice;
@@ -3559,9 +3561,9 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
     const active = i === picker.cursor;
     const meta = `${sessionWhen(r.updatedAt, today)} · ${formatBytes(r.bytes)} · ${r.turns} msg${r.turns === 1 ? '' : 's'}`;
     const title = r.title || '(untitled)';
-    // Whose it is and what it is doing, in a word: this chat's own (and what it is
-    // doing), one held here for its background tasks (and what it is doing), another
-    // process's, an answer not seen yet; nothing when it is idle.
+    // Whose it is and what it is doing, in a word: archived (and when), this chat's own
+    // (and what it is doing), one held here for its background tasks (and what it is
+    // doing), another process's, an answer not seen yet; nothing when it is idle.
     const status = rowStatus(r);
     // The declaration, as it is: the run's late stamps first (`recovered —`, `caught up
     // —`), then `done`/`failed` and the summary's first words. A declaration is not a
@@ -3573,7 +3575,8 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
           style: r.outcome.status === 'failed' ? { color: m.warn } : { color: m.assistantAccent },
         }
       : null;
-    const mark = status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
+    const mark = r.archived ? { text: `archived ${sessionWhen(r.archived, today)}`, style: { dim: true } }
+      : status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
       : r.lock === 'ours' ? { text: status === 'idle' ? 'this chat' : `this chat · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : status === 'done' ? { text: 'done', style: { color: m.assistantAccent } }
@@ -3600,7 +3603,7 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   let cursorLine = 0;
   let at = 0;
   for (const g of groups) {
-    if (all) lines.push(h(Text, { key: `project:${g.project ?? ''}`, dim: true, bold: true, selectable: false, wrap: 'truncate' }, cutLeft(projectName(g.project), inner)));
+    if (grouped) lines.push(h(Text, { key: `project:${g.project ?? ''}`, dim: true, bold: true, selectable: false, wrap: 'truncate' }, cutLeft(projectName(g.project), inner)));
     for (const r of g.rows) {
       if (at === picker.cursor) cursorLine = lines.length;
       lines.push(sessionRow(r, at++));
@@ -3611,10 +3614,13 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   // The project's path gives way first, from its start: its end names the project.
   const headRoom = Math.max(0, boxW - 4);
   const headStart = `${ASSISTANT_MARK} Flow Assist · Sessions · ${count} · `;
-  const heading = all ? `${ASSISTANT_MARK} Flow Assist · Sessions · all · ${count}`
-    : `${headStart}${cutLeft(projectName(picker.project), Math.max(8, headRoom - cellWidth(headStart)))}`;
+  const heading = picker.scope === 'project' ? `${headStart}${cutLeft(projectName(picker.project), Math.max(8, headRoom - cellWidth(headStart)))}`
+    : `${ASSISTANT_MARK} Flow Assist · Sessions · ${archived ? 'archived' : 'all'} · ${count}`;
+  // The rows the `all` scope holds — what the project scope's way out counts.
+  const live = picker.rows.filter((r) => !r.archived).length;
   const empty = picker.filter && total ? `Nothing matches «${picker.filter}»`
-    : !all && picker.rows.length ? `No sessions in this project yet — ${CAP.tab} shows all ${picker.rows.length}`
+    : archived ? 'No archived sessions.'
+    : picker.scope === 'project' && live ? `No sessions in this project yet — ${CAP.tab} shows all ${live}`
     : 'No saved sessions yet.';
   const field = picker.mode === 'rename'
     ? pickerField('title ❯ ', picker.name, picker.nameCaret, m)
@@ -3622,7 +3628,7 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   const hint = picker.mode === 'rename' ? `${CAP.enter} save · ${CAP.esc} back`
     // `Esc close` comes before the picker's own keys: the row is cut at the frame's
     // width, and the way out must not be what falls off in a narrow panel.
-    : [`${CAP.upDown} pick`, `${CAP.enter} open`, `${CAP.esc} close`, `${CAP.tab} ${all ? 'project' : 'all'}`, `${CAP.pickNew} new`, `${CAP.pickRename} rename`, `${CAP.pickMove} move`, `${CAP.pickDelete} delete`].join(' · ');
+    : [`${CAP.upDown} pick`, `${CAP.enter} open`, `${CAP.esc} close`, `${CAP.tab} ${nextScope(picker.scope)}`, `${CAP.pickNew} new`, `${CAP.pickRename} rename`, `${CAP.pickMove} move`, `${CAP.pickArchive} ${archived ? 'unarchive' : 'archive'}`, `${CAP.pickDelete} delete`].join(' · ');
   return h(Box, docked ? { width, height, flexDirection: 'column' } : overlay(width, height),
     h(Box, {
       border: 'round',

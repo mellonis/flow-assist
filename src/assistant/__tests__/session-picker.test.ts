@@ -171,7 +171,7 @@ const MIXED = [
   row({ id: 'o2', title: 'Other older', project: '/p/other', updatedAt: '2026-09-25T09:00:00.000Z', text: 'zebra' }),
 ];
 
-test('the picker opens on every session grouped by project, the current project first; Tab shows only this project; Tab again goes back', () => {
+test('the picker opens on every session grouped by project, the current project first; Tab walks all → project → archived → all', () => {
   const start = pickerStart(MIXED, '/p/app');
   expect(start.scope).toBe('all');
   expect(pickerMatches(start).map((r) => r.id)).toEqual(['a1', 'a2', 'o1', 'o2', 'n1']);
@@ -181,7 +181,86 @@ test('the picker opens on every session grouped by project, the current project 
   expect(project.cursor).toBe(0);
   expect(pickerMatches(project).map((r) => r.id)).toEqual(['a1', 'a2']);
   expect(pickerSelected(press(project, 'down').state)!.id).toBe('a2');
-  expect(press(project, 'tab').state.scope).toBe('all');
+  const archived = press(project, 'down', 'tab').state;
+  expect(archived.scope).toBe('archived');
+  expect(archived.cursor).toBe(0);
+  expect(press(archived, 'tab').state.scope).toBe('all');
+});
+
+// ─── the archived scope ────────────────────────────────────────────────────────
+
+const MIXED_ARCHIVED = [
+  row({ id: 'a1', title: 'App archived', project: '/p/app', updatedAt: '2026-09-25T11:00:00.000Z', archived: '2026-09-26T08:00:00.000Z', text: 'zebra' }),
+  row({ id: 'a2', title: 'App live', project: '/p/app', updatedAt: '2026-09-25T10:00:00.000Z', text: 'zebra' }),
+  row({ id: 'o1', title: 'Other archived', project: '/p/other', updatedAt: '2026-09-25T09:00:00.000Z', archived: '2026-09-26T09:00:00.000Z' }),
+  row({ id: 'n1', title: 'Loose archived', project: null, updatedAt: '2026-09-25T08:00:00.000Z', archived: '2026-09-26T10:00:00.000Z' }),
+];
+
+test('the archived scope holds the archived sessions alone, grouped by project as `all` groups them; no other scope shows them', () => {
+  const start = pickerStart(MIXED_ARCHIVED, '/p/app');
+  expect(pickerMatches(start).map((r) => r.id)).toEqual(['a2']);
+  const project = press(start, 'tab').state;
+  expect(project.scope).toBe('project');
+  expect(pickerMatches(project).map((r) => r.id)).toEqual(['a2']);
+  const archived = press(project, 'tab').state;
+  expect(pickerMatches(archived).map((r) => r.id)).toEqual(['a1', 'o1', 'n1']);
+  expect(pickerGroups(archived).map((g) => [g.project, g.rows.map((r) => r.id)])).toEqual([['/p/app', ['a1']], ['/p/other', ['o1']], [null, ['n1']]]);
+  // The filter runs over the scope's own rows: an archived session's words never match in `all`.
+  expect(pickerMatches({ ...start, filter: 'loose' })).toEqual([]);
+  expect(pickerMatches({ ...archived, filter: 'loose' }).map((r) => r.id)).toEqual(['n1']);
+  expect(pickerMatches({ ...archived, filter: 'zebra' }).map((r) => r.id)).toEqual(['a1']);
+});
+
+test('^a archives the row under the cursor in all and project, and unarchives it in the archived scope — with no arm', () => {
+  const start = pickerStart(MIXED_ARCHIVED, '/p/app');
+  expect(press(start, ctrl('a')).actions).toEqual([{ kind: 'archive', id: 'a2' }]);
+  expect(press(start, ctrl('a')).state.armed).toBeNull();
+  const project = press(start, 'tab').state;
+  expect(press(project, ctrl('a')).actions).toEqual([{ kind: 'archive', id: 'a2' }]);
+  const archived = press(project, 'tab').state;
+  expect(press(archived, ctrl('a')).actions).toEqual([{ kind: 'unarchive', id: 'a1' }]);
+  expect(press(archived, ctrl('a')).state.armed).toBeNull();
+  // A row under no cursor does nothing.
+  expect(press({ ...start, filter: 'nothing' }, ctrl('a')).actions).toEqual([]);
+});
+
+test('^a refuses a held row, this chat’s own and one still open here, in the verb\'s own words', () => {
+  const rows = [
+    row({ id: 'a', title: 'Current chat', lock: 'ours' }),
+    row({ id: 'b', title: 'Held one', lock: 'held' }),
+    row({ id: 'c', title: 'Here one', lock: 'here' }),
+  ];
+  const own = press(pickerStart(rows), ctrl('a'));
+  expect(own.actions).toEqual([]);
+  expect(own.state.notice).toBe('"Current chat" is the session in this chat — open another one or start a new one (^n) first');
+  const held = press(pickerStart(rows), 'down', ctrl('a'));
+  expect(held.actions).toEqual([]);
+  expect(held.state.notice).toBe('"Held one" is open in another flow-assist process — it cannot be archived');
+  const here = press(pickerStart(rows), 'down', 'down', ctrl('a'));
+  expect(here.actions).toEqual([]);
+  expect(here.state.notice).toBe('"Here one" is still open here — it cannot be archived until its work has ended');
+  // The archived scope refuses to unarchive it in the unarchive verb's words.
+  const put = rows.map((r) => ({ ...r, archived: '2026-09-26T08:00:00.000Z' }));
+  const unheld = press({ ...pickerStart(put), scope: 'archived' as const }, 'down', ctrl('a'));
+  expect(unheld.actions).toEqual([]);
+  expect(unheld.state.notice).toBe('"Held one" is open in another flow-assist process — it cannot be unarchived');
+  const unhere = press({ ...pickerStart(put), scope: 'archived' as const }, 'down', 'down', ctrl('a'));
+  expect(unhere.state.notice).toBe('"Here one" is still open here — it cannot be unarchived until its work has ended');
+});
+
+test('an archived row is neither opened nor moved: ⏎ and ^p say what stands in the way, while rename and ^x twice delete it', () => {
+  const put = row({ id: 'x', title: 'Put away', archived: '2026-09-26T08:00:00.000Z' });
+  const s = { ...pickerStart([put]), scope: 'archived' as const };
+  const opened = press(s, 'return');
+  expect(opened.actions).toEqual([]);
+  expect(opened.state.notice).toBe('"Put away" is archived — ^a unarchives it');
+  // The archived notice stands before the project one: an archived row stays where it is.
+  const moved = press(s, ctrl('p'));
+  expect(moved.actions).toEqual([]);
+  expect(moved.state.notice).toBe('"Put away" is archived — unarchive it first');
+  expect(press(s, ctrl('r')).state.mode).toBe('rename');
+  const deleted = press(s, ctrl('x'), ctrl('x'));
+  expect(deleted.actions).toEqual([{ kind: 'delete', id: 'x' }]);
 });
 
 test('the filter works in both scopes', () => {

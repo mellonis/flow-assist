@@ -1858,7 +1858,41 @@ test('the session picker draws one row per session — title, whose it is, size,
   expect(frame).toMatch(/Held elsewhere\s+in use elsewhere\s+.*500 B · 1 msg\b/);
   expect(frame).toContain('3.0 MB · 2 msgs');
   expect(frame).toContain('filter ❯');
-  expect(frame).toContain('↑↓ pick · ⏎ open · Esc close · ⇥ project · ^n new · ^r rename · ^p move · ^x delete');
+  // The hint row names each key; its fitting is the hint module's business.
+  for (const token of ['↑↓ pick', '⏎ open', 'Esc close', '⇥ project', '^n new', '^r rename', '^p move', '^a archive', '^x delete']) {
+    expect(frame).toContain(token);
+  }
+  handle.unmount();
+});
+
+// The archived scope is reached by Tab: its own heading, the archived rows' mark and
+// the one key that reverses the archive.
+test('the archived scope heads its count, marks each row with when it was archived, and names ^a unarchive', async () => {
+  const backend = new TestBackend(100, 24);
+  const rows: SessionRow[] = [
+    ...PICKER_ROWS,
+    { id: '2026-09-22T10-00-00-dddd', title: 'Put away one', updatedAt: '2026-09-22T10:00:00.000Z', turns: 2, bytes: 1024, lock: 'free', status: 'idle', text: '', dir: '/s', project: null, archived: '2026-09-26T08:00:00.000Z' },
+  ];
+  const archived = { ...pickerStart(rows), scope: 'archived' as const };
+  let handle = await render(h(renderChatModal, { ...baseChat, width: 100, now: Date.parse('2026-09-27T12:00:00.000Z'), picker: archived }), backend);
+  const frame = backend.lastFrame;
+  expect(frame).toContain('Sessions · archived · 1');
+  expect(frame).toContain('Put away one');
+  expect(frame).toMatch(/Put away one\s+archived 2026-09-26/);
+  expect(frame).not.toContain('The current one');
+  expect(frame).toContain('^a unarchive');
+  expect(frame).toMatch(/⇥ all/);
+  handle.unmount();
+  // Nothing archived yet: the scope says so, and the hint still offers the way back.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), scope: 'archived' } }), backend);
+  expect(backend.lastFrame).toContain('Sessions · archived · 0');
+  expect(backend.lastFrame).toContain('No archived sessions.');
+  handle.unmount();
+  // The `all` scope counts its own rows alone, and draws no archived row.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(rows) }), backend);
+  expect(backend.lastFrame).toContain('Sessions · all · 3');
+  expect(backend.lastFrame).not.toContain('Put away one');
+  expect(backend.lastFrame).toContain('^a archive');
   handle.unmount();
 });
 

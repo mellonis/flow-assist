@@ -968,8 +968,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // An open picker follows the brain: when a session held here is put away (or one
           // is left to run headless), the list is read again — in its list mode only,
-          // since a reload would drop a rename being typed or a delete being confirmed;
-          // the return to the list catches up (`setPicker`).
+          // since a reload would drop a rename being typed; the return to the list catches
+          // up (`setPicker`).
           ui.useEffect(() => client.subscribe(() => {
             const p = pickerRef.current;
             if (!p) return;
@@ -2642,6 +2642,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const dest = snap.project ?? null;
                 void client.moveToProject(a.id, dest).then(
                   (fate) => showWrite(fate, `Moved «${titleOf(a.id)}» to ${dest ? tildePath(dest) : 'no project'}`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
+                return;
+              }
+              case 'archive': {
+                // The picker refused a held row, this chat's own and one this process
+                // runs before the key became an action; the brain re-checks them with the
+                // lock and compresses the journals.
+                void client.archive(a.id).then(
+                  (fate) => showWrite(fate, `Archived «${titleOf(a.id)}»`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
+                return;
+              }
+              case 'unarchive': {
+                void client.unarchive(a.id).then(
+                  (fate) => showWrite(fate, `Unarchived «${titleOf(a.id)}»`, titleOf(a.id)),
                   pickerReadFailed,
                 );
                 return;

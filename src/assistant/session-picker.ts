@@ -1,7 +1,8 @@
-// The session picker (`/sessions`, the assistant's `sessions` key): every saved session,
-// grouped by project — the current project's group first, newest first inside each — as
-// it opens; Tab shows the current project's sessions only, and both views filter as the
-// person types. A pure state machine, as ./ask.ts is: the
+// The session picker (`/sessions`, the assistant's `sessions` key): every saved session
+// not archived, grouped by project — the current project's group first, newest first
+// inside each — as it opens; Tab walks the scopes (`all`, the current project's, the
+// archived ones), and every scope filters as the person types. A pure state machine, as
+// ./ask.ts is: the
 // brain owns the disk and the pause, this file only what a key does to what is shown and
 // which action the chat must carry out. The two one-line fields — the filter and a new
 // name — are flowtty's `editorReducer`, the chat's own field, so caret motion, the kill
@@ -13,9 +14,13 @@ import type { SessionRow, SessionStatus } from './sessions.js';
 
 export type PickerKey = { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; text?: string };
 export type PickerMode = 'list' | 'rename';
-// `all` — every session, grouped by project (what the picker opens on); `project` — the
-// current project's sessions (what Tab flips to).
-export type PickerScope = 'project' | 'all';
+// `all` — every session not archived, grouped by project (what the picker opens on);
+// `project` — the current project's unarchived sessions; `archived` — the archived ones,
+// grouped by project as `all` groups them. Tab cycles the three in that order.
+export type PickerScope = 'all' | 'project' | 'archived';
+const SCOPES: readonly PickerScope[] = ['all', 'project', 'archived'];
+// The scope a Tab press leads to: `all` → `project` → `archived` → `all`.
+export const nextScope = (scope: PickerScope): PickerScope => SCOPES[(SCOPES.indexOf(scope) + 1) % SCOPES.length]!;
 export interface PickerState {
   rows: SessionRow[];    // as the brain lists them, newest first
   project: string | null; // the current project (null — none: the sessions at the top level)
@@ -37,7 +42,9 @@ export type PickerAction =
   | { kind: 'new' }
   | { kind: 'rename'; id: string; title: string }
   | { kind: 'delete'; id: string }
-  | { kind: 'move'; id: string };
+  | { kind: 'move'; id: string }
+  | { kind: 'archive'; id: string }
+  | { kind: 'unarchive'; id: string };
 export interface PickerStep { state: PickerState; action?: PickerAction }
 
 export const pickerStart = (rows: SessionRow[], project: string | null = null): PickerState =>
@@ -56,11 +63,13 @@ export function sessionMatches(row: SessionRow, filter: string): boolean {
   return words.every((w) => hay.includes(w));
 }
 // What is shown, in the order it is drawn: in the project scope the current project's
-// sessions, newest first; in `all` every session in groups by project — the current
-// project first, then each other by its newest session — newest first inside each.
+// sessions, newest first; in `all` and in `archived` the scope's sessions in groups by
+// project — the current project first, then each other by its newest session — newest
+// first inside each. An archived session is shown by the archived scope alone.
 export interface PickerGroup { project: string | null; rows: SessionRow[] }
 export function pickerGroups(state: PickerState): PickerGroup[] {
-  const hits = state.rows.filter((r) => sessionMatches(r, state.filter));
+  const archived = state.scope === 'archived';
+  const hits = state.rows.filter((r) => !!r.archived === archived && sessionMatches(r, state.filter));
   const own = (r: SessionRow) => (r.project ?? null) === state.project;
   if (state.scope === 'project') return [{ project: state.project, rows: hits.filter(own) }];
   const groups = new Map<string | null, SessionRow[]>([[state.project, []]]);
@@ -123,6 +132,16 @@ export function formatBytes(n: number): string {
 const label = (r: SessionRow) => r.title || r.id;
 const held = (r: SessionRow, what: string) => `"${label(r)}" is open in another flow-assist process — it cannot be ${what}`;
 const NEW_CAP = keyGlyph({ name: 'n', ctrl: true });
+const ARCHIVE_CAP = keyGlyph({ name: 'a', ctrl: true });
+// The verbs that put a row away — delete, archive, unarchive — refuse it the same three
+// ways, off the row the list read: another process holds it, it is this chat's own
+// session, or this process still runs it. The brain re-checks all three with the lock,
+// since a row can be stale by the time a key lands.
+const putAwayRefusal = (r: SessionRow, verb: 'deleted' | 'archived' | 'unarchived'): string | null =>
+  r.lock === 'held' ? held(r, verb)
+  : r.lock === 'ours' ? `"${label(r)}" is the session in this chat — open another one or start a new one (${NEW_CAP}) first`
+  : r.lock === 'here' ? `"${label(r)}" is still open here — it cannot be ${verb} until its work has ended`
+  : null;
 type EditorKey = Parameters<typeof editorReducer>[1];
 // A paste into a one-line field goes in on one line.
 const oneLine = (key: PickerKey): PickerKey => (key.name === 'paste' ? { ...key, text: (key.text ?? '').replace(/\s+/g, ' ') } : key);
@@ -160,6 +179,9 @@ function pickerStep(state: PickerState, key: PickerKey, width: number, now: numb
   }
   if (name === 'return') {
     if (!row) return { state };
+    // An archived session is not opened: its journals are compressed, so unarchiving it
+    // is what stands between the row and the chat.
+    if (row.archived) return { state: { ...state, notice: `"${label(row)}" is archived — ${ARCHIVE_CAP} unarchives it` } };
     if (row.lock === 'held') return { state: { ...state, notice: held(row, 'opened here') } };
     if (row.lock === 'ours') return { state, action: { kind: 'close' } }; // already this chat's
     // A free row, and one held here for its background tasks (`here`): the chat takes that
@@ -167,7 +189,7 @@ function pickerStep(state: PickerState, key: PickerKey, width: number, now: numb
     return { state, action: { kind: 'open', id: row.id } };
   }
   if (name === 'tab' && !key.ctrl && !key.meta && !key.shift) {
-    return { state: { ...state, scope: state.scope === 'project' ? 'all' : 'project', cursor: 0, notice: '' } };
+    return { state: { ...state, scope: nextScope(state.scope), cursor: 0, notice: '' } };
   }
   if (key.ctrl && name === 'n') return { state, action: { kind: 'new' } };
   if (key.ctrl && name === 'r') {
@@ -175,11 +197,19 @@ function pickerStep(state: PickerState, key: PickerKey, width: number, now: numb
     if (row.lock === 'held') return { state: { ...state, notice: held(row, 'renamed here') } };
     return { state: { ...state, mode: 'rename', name: row.title, nameCaret: row.title.length, notice: '' } };
   }
+  if (key.ctrl && name === 'a') {
+    // Archive is reversible, so it takes one press: `all`/`project` archives the row and
+    // the archived scope unarchives it. The brain re-checks the locks with the disk.
+    if (!row) return { state };
+    const verb = state.scope === 'archived' ? 'unarchived' : 'archived';
+    const no = putAwayRefusal(row, verb);
+    if (no) return { state: { ...state, notice: no } };
+    return { state, action: { kind: state.scope === 'archived' ? 'unarchive' : 'archive', id: row.id } };
+  }
   if (key.ctrl && name === 'x') {
     if (!row) return { state };
-    if (row.lock === 'held') return { state: { ...state, notice: held(row, 'deleted') } };
-    if (row.lock === 'ours') return { state: { ...state, notice: `"${label(row)}" is the session in this chat — open another one or start a new one (${NEW_CAP}) first` } };
-    if (row.lock === 'here') return { state: { ...state, notice: `"${label(row)}" is still open here — it cannot be deleted until its work has ended` } };
+    const no = putAwayRefusal(row, 'deleted');
+    if (no) return { state: { ...state, notice: no } };
     // Two presses on the same row inside PICKER_ARMED_MS delete it; the first only
     // arms, and the renderer says so (`^x again to delete «title»`). An arm on another
     // row is not this row's, so its `^x` arms afresh.
@@ -195,6 +225,9 @@ function pickerStep(state: PickerState, key: PickerKey, width: number, now: numb
   // since a picker row can be stale by the time a key is pressed.
   if (key.ctrl && name === 'p') {
     if (!row) return { state };
+    // An archived session stays in the project it was archived under until it is
+    // unarchived, which puts its journals back on disk.
+    if (row.archived) return { state: { ...state, notice: `"${label(row)}" is archived — unarchive it first` } };
     if (row.lock === 'held') return { state: { ...state, notice: held(row, 'moved') } };
     if (row.lock === 'ours') return { state: { ...state, notice: `"${label(row)}" is the session in this chat — switch away first` } };
     if (row.lock === 'here') return { state: { ...state, notice: `"${label(row)}" is still open here — it cannot be moved until its work has ended` } };
