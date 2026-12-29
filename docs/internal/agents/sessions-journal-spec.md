@@ -332,10 +332,11 @@
   project instructions' "said once" check reads too. A
   write is temp file + rename; a file that does not parse is skipped. A fresh run's
   first chat starts a NEW session and never resumes one silently — continuation is
-  explicit: `/resume` and the picker (`/resume` numbers only the current project's
-  sessions, the top level's when there is no project — `projectSessions`;
-  `/resume <n>` opens one; the others are reached in the picker, which opens on every
-  session). `/clear`
+  explicit: `/resume` and the picker (`/resume` numbers only the current project's live
+  sessions, the top level's when there is no project — `projectSessions`, which leaves
+  out an archived row; `/resume <n>` opens one; the others are reached in the picker,
+  which opens on every live session and shows the archived ones under its own scope).
+  `/clear`
   starts a new one and keeps the old on `/resume`, and when other sessions exist and
   this project has none a start-up message says where they are
   (`No session in this project yet — ^s shows every session`).
@@ -603,7 +604,7 @@
   current project's live sessions, no project being the top level's; `archived` is the
   archived sessions grouped by project as `all` groups them).
   headers are drawn only, never a cursor stop, and the list's offset counts them
-  (`pickerGroups`). The title says the scope: `Sessions · <project> · N`,
+  (`pickerGroups`). The title says the scope: `Sessions · N · <project>`,
   `Sessions · all · N` or `Sessions · archived · N`, counting that scope's own rows.
   An archived row is shown by the `archived` scope alone and never matches a filter in
   the other two; each scope filters its own rows. A scope with nothing in it says where
@@ -698,7 +699,7 @@
   a session whose file went since the list was read is said to be gone.
   `^p` moves the row under the cursor into the
   CURRENT project (`state.project`, fixed for the picker's life, so a move mid-Tab
-  still targets where it opened on) — no y/n, unlike delete: it changes nothing a
+  still targets where it opened on) — no question and no armed press: it changes nothing a
   session held, only where its files live. Refused purely, off the row (no disk read),
   the same way `^r`/`^x` refuse: a HELD one (`it cannot be moved`), this chat's own
   (`switch away first` — its OWN files are not to be moved from under the very
@@ -740,8 +741,13 @@
   back byte for byte and drops the stamp. Every walker (`sessionDirs`, `orphanSubs`,
   `isSubDir`, `sweepJournals`, `moveSessionToProject`) recognises the `.gz` names.
   `listSessions`/`sessionRows` still list archived rows, flagged `archived`, but
-  attention (`unseen`/`waiting`), `peers()`, the start screen's continuation and
-  `pruneSessions` (`KEEP_SESSIONS`) ignore them; `/usage` is untouched (its own shard).
+  attention (`unseen`/`waiting`), `peers()`, the start screen's continuation, `/resume`
+  (`projectSessions`) and `pruneSessions` (`KEEP_SESSIONS`) ignore them; `/usage` is
+  untouched (its own shard). `openSession` refuses an archived session
+  (`openSession: «<title>» is archived — unarchive it in the picker (Tab to archived,
+  ^a)`): its journals are `.gz`, so there is nothing to restore until the picker
+  unarchives it — the picker's `⏎` refuses the row itself, the brain's check is the
+  backstop for every other door.
   On an archived row ⏎ refuses `"<name>" is archived — ^a unarchives it` and `^p` refuses
   `"<name>" is archived — unarchive it first`; `^r` rename and `^x` twice delete work.
   `^x` deletes on its second press: the first arms the row (`armed { id, at }`, the

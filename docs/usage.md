@@ -145,9 +145,9 @@ Archiving a session (`^a` in the picker) leaves its state file in place and patc
 `archivedAt` (every other field — `rev`, `updatedAt`, the messages — untouched), and
 compresses its journal and every subagent journal under `.sub` to `.gz`; unarchiving
 restores them byte for byte and drops the stamp. An archived session is not counted as
-`done` or waiting, is nobody's peer, is skipped by the start screen's continuation and by
-`sessions.keep` pruning, and `/usage` is unaffected — it reads its own usage log. It opens
-again exactly as it was left when it is unarchived.
+`done` or waiting, is nobody's peer, is skipped by the start screen's continuation, by
+`/resume`'s list and by `sessions.keep` pruning, and `/usage` is unaffected — it reads its
+own usage log. It opens again exactly as it was left when it is unarchived.
 
 `/export [path]` turns the journal into a markdown document you can read — the
 conversation, each tool call folded with its arguments and result, the `/compact`
@@ -938,10 +938,13 @@ fails, saying which and what to run, and nothing starts. The bodies together, fr
 
 ## The hint row, and the `? keys` dialog
 
-Every screen draws its hint row from its own table of `cap label` tokens — the keys that
+Every modal draws its hint row from its own table of `cap label` tokens — the keys that
 act there. A token is kept whole, never cut mid-token: when the row runs out of room the
-later tokens drop out, and `? keys` is always the last one that stays, so even a narrow
-panel shows the way to the full list.
+later tokens drop out, and `? keys` is the last one that stays, so even a narrow panel
+shows the way to the full list. Three rows stand outside those tables and carry no
+`? keys`: the watch box's state row (`x stop · Esc back`), the chat's row in shell mode
+(the directory, then `⇥ path · ↑↓ history`) and the `/context` panel's own line
+(`/compact summarises · … · Esc / ⏎ close`).
 
 `?` opens a mini key dialog over the screen: the screen's whole table, one `cap label`
 row each, scrolling when it is taller than the screen, with `Esc close` under it; `Esc` or

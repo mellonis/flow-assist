@@ -728,6 +728,24 @@ test("/resume numbers the newest session of the current project and never anothe
   expect(ids('/p/app')).toEqual([appOld.id]);
 });
 
+test("/resume and the start note skip an archived session of this project", () => {
+  const root = tmp();
+  const home = projectHome(root, '/p/app');
+  const live = session({ id: '2026-09-20T09-00-00-aaaa', updatedAt: '2026-09-20T09:00:00.000Z', project: '/p/app' });
+  const put = session({ id: '2026-09-22T09-00-00-bbbb', updatedAt: '2026-09-22T09:00:00.000Z', project: '/p/app' });
+  saveSession(home, live);
+  saveSession(home, put);
+  // The list carries `archived: true`, a row the moment it was archived: either way the
+  // session has no journals to resume into, so neither list offers it.
+  expect(archiveSession(home, put.id, 'tok-me', alive)).toBe('archived');
+  expect(projectSessions(listSessions(root), '/p/app').map((s) => s.id)).toEqual([live.id]);
+  expect(projectSessions(sessionRows(root, 'tok'), '/p/app').map((r) => r.id)).toEqual([live.id]);
+  // Unarchived, its journals are back and so is its place on both lists, newest first.
+  expect(unarchiveSession(home, put.id, 'tok-me', alive)).toBe('unarchived');
+  expect(projectSessions(listSessions(root), '/p/app').map((s) => s.id)).toEqual([put.id, live.id]);
+  expect(projectSessions(sessionRows(root, 'tok'), '/p/app').map((r) => r.id)).toEqual([put.id, live.id]);
+});
+
 test('a prune or a delete removes a mirror directory it leaves empty, never the sessions directory itself', () => {
   const root = tmp();
   const home = projectHome(root, '/p/app');

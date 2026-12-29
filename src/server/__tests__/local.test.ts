@@ -1582,6 +1582,33 @@ test('openSession restores a parked session on the local door, and a live one op
   expect(await client.openSession('no-such-session')).toEqual({ refused: 'openSession: no session no-such-session' });
 });
 
+test('openSession refuses an archived session: its journals are .gz until the picker unarchives it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the answer to keep' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'keep this');
+  await rig.until(() => !conv.busy);
+  const sid = conv.sessionId!;
+  const home = conv.homes.get(sid)!;
+  expect(await client.persist(id)).toEqual({ ok: true });
+  expect(await client.close(id, 'park')).toEqual({ ok: true });
+  expect(await client.archive(sid)).toEqual({ ok: true });
+  expect(fs.existsSync(journalPath(home, sid))).toBe(false);
+
+  // Nothing is read back, locked or restored: the archived session stays where its
+  // archive lies until the picker's archived scope unarchives it.
+  const name = `«${conv.title || sid}»`;
+  expect(await client.openSession(sid)).toEqual({ refused: `openSession: ${name} is archived — unarchive it in the picker (Tab to archived, ^a)` });
+  expect(brain.registry.bySession(sid)).toBeUndefined();
+  expect(acquireLock(home, sid, 'probe').status).toBe('acquired');
+  releaseLock(home, sid, 'probe');
+
+  // Unarchived, the same open restores it with its journal back in place.
+  expect(await client.unarchive(sid)).toEqual({ ok: true });
+  expect(await client.openSession(sid)).toEqual({ ok: true, draft: '' });
+  expect(brain.registry.bySession(sid)).toBeDefined();
+});
+
 test('the local client hands the screen the conversation an id pins, as its verbs find it', () => {
   const model = new ScriptedModel();
   const { brain, client } = clientOn(model);

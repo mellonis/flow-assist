@@ -256,7 +256,9 @@
   strip's first row ends the watch and closes the strip (Esc on the strip's own stop
   question drops that question and keeps the watch); the details key and
   End act on the watched rows; `x`,
-  on a live node, asks `stop <label> and N below it?` in the hint row, `y` calls
+  on a live node, asks `stop <label>[ and N below it]? y yes · n no` in the hint row
+  (`stopQuestionYesNo`: the `and N below it` part only when the node has live nodes
+  under it), `y` calls
   `stopSubtree` on the node (the pause — it sleeps with what it had said), `n` / Esc drop
   the question; every other key is swallowed, so
   nothing reaches the field, the model or the queue (⇧⇥ does nothing there). Ctrl+C is not

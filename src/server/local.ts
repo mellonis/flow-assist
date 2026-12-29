@@ -1167,6 +1167,13 @@ export class LocalBrainClient implements BrainClient {
       const fp = sessionFingerprint(info.dir, id);
       const s = loadSession(info.dir, id);
       if (!s) return { refused: `openSession: ${id} cannot be read` };
+      // An archived session's journals are `.gz` on disk: restoring it would come back
+      // with no history, so the open is refused until the picker unarchives it. The
+      // picker's `⏎` refuses an archived row itself; this is the brain's own backstop
+      // for every other door (`/resume <n>` among them).
+      if (info.archived || s.archivedAt) {
+        return { refused: `openSession: «${info.title || id}» is archived — unarchive it in the picker (Tab to archived, ^a)` };
+      }
       if (acquireLock(info.dir, id, this.brain.registry.lockToken).status === 'held') {
         return { refused: `openSession: «${s.title || id}» is open in another flow-assist process` };
       }

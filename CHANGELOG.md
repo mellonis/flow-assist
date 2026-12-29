@@ -15,8 +15,8 @@ What each version of flow-assist brought, newest first. The version is the one i
   (additive `archivedAt`, every other field untouched) and gzips the journal and every
   `.sub` journal in place; unarchiving restores them byte for byte and drops the stamp,
   so the session opens as it was left. Archived sessions do not count as done/waiting,
-  are nobody's peer, are skipped by the start screen's continuation and by
-  `sessions.keep` pruning; `/usage` is untouched. Archive/unarchive refuse a session
+  are nobody's peer, are skipped by the start screen's continuation, by `/resume`'s list
+  and by `sessions.keep` pruning; `/usage` is untouched. Archive/unarchive refuse a session
   another process holds, this chat's own, and one still open here, in the words
   delete/move use.
 - **Destructive keys take a second press.** The session picker's `^x` arms the row on

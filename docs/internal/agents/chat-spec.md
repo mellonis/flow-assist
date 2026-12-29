@@ -1345,7 +1345,10 @@ that the window is gone.
     the host's `quit` are the same word, and the described one wins. Each screen also
     fits its hint row from its own `Hint` table (`src/views/hints.ts`): whole tokens only,
     the help token (`? keys`) reserved first and drawn last, so a narrow row drops later
-    keys rather than cutting one. `?` opens the mini key dialog (`renderKeyHelp`, a
+    keys rather than cutting one. Three rows are hand-built strings outside those tables
+    and carry no `? keys`: the watch box's state row (`watchStateBox`), the chat's row in
+    shell mode (the shell's directory, then `⇥ path · ↑↓ history`) and the `/context`
+    panel's own line. `?` opens the mini key dialog (`renderKeyHelp`, a
     `Keys` frame over the screen, the screen's full table one `cap label` row each,
     scrolling, `Esc close` under it); Esc or `?` closes it and every other key is
     swallowed while it is up. It is wired on the chat (empty field), the session picker
