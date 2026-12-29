@@ -48,23 +48,39 @@ that declared an outcome shows it in the row's `outcome` column — `done` or `f
 the summary's first words. The declaration is not a terminal state: while the row's
 status is `working`, the cell says `working —` first, so `done` never reads as
 "finished now" over a run that still works. The column is what the session says, not an
-action: the picker's keys are unchanged. Tab shows
-the current project's sessions only, and Tab again brings every session back. The
-session you are in carries its own ground wherever its row sits. Type to filter by the title
+action: the picker's keys are unchanged. Tab walks the scopes: `all` (every live session,
+grouped by project — what the picker opens on), `project` (the current project's), and
+`archived` (the archived ones, grouped by project as `all` groups them), then back to
+`all`. Each scope counts and filters its own rows; an archived session never appears in
+`all` or `project` and matches no filter there. The session you are in carries its own
+ground wherever its row sits. Type to filter by the title
 or by any word of the conversation; ⏎ opens one (the session you are in is saved first;
 it comes back as you left it: its draft with the caret, its folds and notes mode, its place
 in the list and the `/diff` panel's view, by the session's own id whether the chat still
 holds it here or reads it from its file; a session this chat has never seen, and one
 started fresh by `/clear` or `/new`, opens folded, on the config's notes mode, at its end,
-and one left at its end opens at its end and follows what arrives), Ctrl+N starts a new one,
-Ctrl+R renames, Ctrl+P moves it into the current project (its file and journal with it),
-Ctrl+X deletes after a y/n.
-A session open in another process can be neither opened, renamed, moved nor deleted
-from here, and your own open session refuses a move too — switch away from it first. A
-`here` one can be opened and renamed, but not moved or deleted until it is put away (once
-nothing of its own runs or waits on you: its turn, its children's work and its background
-shells have ended, no y/n or question of it is open and nothing of yours is queued — a
-subagent left sleeping is put away with it and needs no stop first).
+and one left at its end opens at its end and follows what arrives), `^n` starts a new one,
+`^r` renames, `^p` moves it into the current project (its file and journal with it), `^a`
+archives the row under the cursor in `all`/`project` and unarchives it in the archived
+scope, and `^x` twice deletes it — the first `^x` arms the row, the notice row says
+`^x again to delete «title»`, and a second `^x` on the same row within two seconds deletes
+it (any other key, or a click that moves the cursor, takes the arm away; the picker's
+hint row names the keys that act, and `? keys` lists them all — see The hint row, and the
+`? keys` dialog). Archiving is reversible and takes one press: the row leaves
+`all`/`project` and is drawn only in the archived scope, marked `archived <when>`; the
+session's state file stays where it is, its journal and its subagents' journals are
+compressed (`<id>.log.jsonl` → `<id>.log.jsonl.gz`), and unarchiving restores them and
+drops the mark, opening the session as it was left (it is not sorted to the top). On an
+archived row ⏎ says `"<title>" is archived — ^a unarchives it` and `^p` says `"<title>" is
+archived — unarchive it first`; rename and delete still work there, and the hint row
+offers neither `⏎ open` nor `^p move`.
+A session open in another process can be neither opened, renamed, moved, archived nor
+deleted from here, and your own open session refuses a move, an archive and a delete too —
+switch away from it or start another one (`^n`) first. A `here` one can be opened and
+renamed, but not moved, archived or deleted until it is put away (once nothing of its own
+runs or waits on you: its turn, its children's work and its background shells have ended,
+no y/n or question of it is open and nothing of yours is queued — a subagent left sleeping
+is put away with it and needs no stop first).
 
 ### Naming, `/new`, `/fork`, `/clear` and `/resume`
 
@@ -124,6 +140,14 @@ A background task has no file of its own; its calls are in the journal of whoeve
 it. The `.sub` directory goes with the session — when it is deleted, pruned beyond
 `sessions.keep`, or has its journal removed by `sessions.journalDays` — and moves with it
 into another project.
+
+Archiving a session (`^a` in the picker) leaves its state file in place and patches it with
+`archivedAt` (every other field — `rev`, `updatedAt`, the messages — untouched), and
+compresses its journal and every subagent journal under `.sub` to `.gz`; unarchiving
+restores them byte for byte and drops the stamp. An archived session is not counted as
+`done` or waiting, is nobody's peer, is skipped by the start screen's continuation and by
+`sessions.keep` pruning, and `/usage` is unaffected — it reads its own usage log. It opens
+again exactly as it was left when it is unarchived.
 
 `/export [path]` turns the journal into a markdown document you can read — the
 conversation, each tool call folded with its arguments and result, the `/compact`
@@ -444,12 +468,12 @@ conversation above it stays on screen (see The work picker below for its rows an
 included; a deeper `↑` only moves the cursor. The strip's hint says which: `↑ close · ↓
 pick` on the first row, `↑↓ pick` below it, and `↑ close` alone on a list of one row (no
 move to pick from). `⏎` on a subagent's row watches it and leaves the strip up (see Watching
-a subagent or task), and on a shell's opens its kept output in the pager; `ctrl+d` stops a
-subagent with everything it started — the work pauses and sleeps with what it had said — or
-kills a shell, after the question that names its row. The strip stays while a child or a
-job is watched: its own keys act on the strip (↑/↓ move its cursor, `⏎` opens the row under
-it, ←/→ switch its tabs, `ctrl+d` asks to stop the row) and the keys it does not name — the
-details key, End, `x`, a child's `y`/`n`, the stop question's `y`/`n` — reach the watch.
+a subagent or task), and on a shell's opens its kept output in the pager; `ctrl+d` twice
+stops a subagent with everything it started — the work pauses and sleeps with what it had
+said — or kills a shell, after the question that names its row. The strip stays while a
+child or a job is watched: its own keys act on the strip (↑/↓ move its cursor, `⏎` opens
+the row under it, ←/→ switch its tabs, `ctrl+d` twice stops the row) and the keys it does
+not name — the details key, End, `x`, a child's `y`/`n` — reach the watch.
 `Esc`, and `↑` on the strip's first row, end the watch and close the strip; with no watch
 they only close it. With a stop question up, a closing `↑` drops the question with the
 strip, exactly as Esc does.
@@ -561,24 +585,25 @@ reads `↑ close · ↓ pick` on the first row of a list with rows to move betwe
 below it, and `↑ close` alone on a list of one row. ⏎ opens what is under the cursor: a
 subagent's conversation as the watch draws it, or a shell's kept output in the pager,
 growing while the job prints. The strip stays up under the watch or the pager — its own
-keys act on it first (↑/↓ its cursor, `⏎` its row, ←/→ its tabs, `ctrl+d` its stop) and the
-keys it does not name reach the watch — and Esc, or ↑ on its first row, closes it and
-whatever stands under it; with nothing under it they only close the strip. ⏎ on the row
-already watched (or the shell already open in the pager) does nothing. ⏎ on a subagent
-that waits on you just closes the strip: its request block takes the keyboard at once.
+keys act on it first (↑/↓ its cursor, `⏎` its row, ←/→ its tabs, `ctrl+d` twice its stop)
+and the keys it does not name reach the watch — and Esc, or ↑ on its first row, closes it
+and whatever stands under it; with nothing under it they only close the strip. ⏎ on the
+row already watched (or the shell already open in the pager) does nothing. ⏎ on a
+subagent that waits on you just closes the strip: its request block takes the keyboard at
+once.
 
-`ctrl+d` stops a subagent or kills a shell, after the question that names its row —
-`stop review and 2 below it? y yes · n no`, `kill sh-3? y yes · n no` — the same words and
-the same stop `/status` asks with `x`: a subagent and everything it started pause and sleep
-with what they had said. `y` answers the row the question names, wherever the cursor has moved to since,
-and nothing else; `n` leaves it as it was. While the question stands the keys are `y`, `n`
-and `^d cancel` — the tabs' arrows are not offered then — and `↑`/`↓` still move, `↑` on the
-first row closing the strip and dropping the question, as Esc does. The question stays on
-screen even when its work ends while it is up, and a `y` then stops nothing and says so.
-The counts beside the tabs are live work: `Subagents (0)` can sit beside a question still
-standing for a row that has ended. `ctrl+d` again drops the pending question and stops
-nothing. Esc closes the strip with its question — the watch beneath it stays — and `↑` on
-the first row closes the strip and everything under it.
+`ctrl+d` twice stops a subagent or kills a shell. The first press arms the row: its text
+becomes the question `stop review and 2 below it? ^d again` or `kill sh-3? ^d again`, and
+a second `^d` on that same row within two seconds stops the subagent — with everything it
+started, which pause and sleep with what they had said — or kills the shell: the same stop
+`/status` asks with `x` then `y`. A press past the two-second window arms the row again.
+Any other key of the strip — ↑/↓, ⏎, a tab arrow, `a` — takes the arm away, so the second
+`^d` acts on the row it armed and never on another; `↑` on the first row closes the strip
+and drops the question, as Esc does. The question stays on screen even when its work ends
+while it is up, and a second `^d` then stops nothing and says so. The counts beside the
+tabs are live work: `Subagents (0)` can sit beside a question still standing for a row
+that has ended. Esc closes the strip with its question — the watch beneath it stays — and
+`↑` on the first row closes the strip and everything under it.
 
 ## Agent files
 
@@ -910,6 +935,23 @@ that are loaded into the agent's first message when it starts, after its prompt.
 one the assistant may load, as above: a start that names a missing, ambiguous or untrusted skill
 fails, saying which and what to run, and nothing starts. The bodies together, framed, are limited to
 64 K characters. The agent keeps the `skill` tool. The start note and the journal list the skills.
+
+## The hint row, and the `? keys` dialog
+
+Every screen draws its hint row from its own table of `cap label` tokens — the keys that
+act there. A token is kept whole, never cut mid-token: when the row runs out of room the
+later tokens drop out, and `? keys` is always the last one that stays, so even a narrow
+panel shows the way to the full list.
+
+`?` opens a mini key dialog over the screen: the screen's whole table, one `cap label`
+row each, scrolling when it is taller than the screen, with `Esc close` under it; `Esc` or
+`?` closes it, and every other key — the mouse included — belongs to it while it is up.
+It opens on the chat (with an empty field), the session picker (with an empty filter or
+rename field), a command panel, the pager, the log, `:help`, a `/btw` dialog, and a
+question or y/n block — on any screen with a text field or filter it opens only while that
+field is empty; with text in it, `?` is a character you typed. The `/diff` viewer's help
+key — bound to `?` by default, `config set keys.diffHelp` moves it — opens this same
+dialog, and its hint row draws the binding's own cap.
 
 ## Clicks and folds
 
@@ -1494,10 +1536,11 @@ line count (`○ sh-3 · bun run dev`, `running 4m · 312 lines`), and among the
 state, time and line count (`exited 0 · 4m · 312 lines`). A running one counts as working.
 ⏎ on its row — in the strip or in `/status` — opens the output in the pager: the whole kept
 buffer (a first line says how many characters were dropped), growing while you look. Opening
-an ended job reads it, its live row giving way to the ended list. `ctrl+d` in the strip, or
-`x` in `/status`, asks `kill sh-3? y yes · n no` about a running shell, and `y`
-stops it: SIGTERM to the whole process group, SIGKILL after 2 seconds. On an ended shell `x`
-only says there is nothing to stop, and the job stays in `/status`. The last 20 ended shells
+an ended job reads it, its live row giving way to the ended list. `ctrl+d` twice in the
+strip stops a running shell: the first press arms the row with `kill sh-3? ^d again` and
+the second kills it; `/status` asks `kill sh-3? y yes · n no` on `x` and `y` stops it.
+Either way: SIGTERM to the whole process group, SIGKILL after 2 seconds. On an ended shell
+`x` only says there is nothing to stop, and the job stays in `/status`. The last 20 ended shells
 stay in `/status` with their state, time and line count, and ⏎ opens their output in the
 pager. The row of a shell the assistant started leaves `/status`'s live rows once a request
 to the assistant has carried its end (a held-back wake keeps it until your next message does); the

@@ -155,10 +155,13 @@
    twenty children
   that ended (`done`, `failed`, `stopped`, …, with the time and the tokens) and the ended
   shells (`exited 0 · 4m · 312 lines`). `stopQuestion` words the question that stands in a
-  row before a stop. `/status` is a command panel with `follow: true`: its
+  row before a stop in the work strip (`…? ^d again`); `stopQuestionYesNo` is the same
+  question where `y`/`n` answer it (`/status` and the watch's own stop ask). `/status` is a
+  command panel with `follow: true`: its
   cursor stays on its row by id while rows start and end under it, and no rule outside the
   panel keeps it. **The stop question and the cursor live in the panels that list the tree,
-  never in the chat:** `/status` puts `stop <label> and N below it?` or `kill sh-3?` in place
+  never in the chat:** `/status` puts `stop <label> and N below it? y yes · n no` or
+  `kill sh-3? y yes · n no` in place
   of the row on `x`, and `y` stops that node — the pause `stopSubtree` makes for a subagent
   (the stop `/subagent stop` makes, journaled as the person's; the node sleeps with what it
   had said), `killJob(job, 'person')` for a shell —
@@ -182,8 +185,13 @@
   +1)`); `a` shows every row and folds them back (`a all` while anything is hidden, `a work`
   while every row is up), and a row that waits on the person (`? waiting for you`, the warn
   tone) is never folded. `⏎` watches a subagent (the strip stays up) or opens a shell's
-  kept output in the pager, `ctrl+d` stops a subagent or kills a shell after the question
-  that names the row, `↑` on the first row closes the strip as Esc does (`upAtTopCloses`,
+  kept output in the pager, `ctrl+d` twice stops a subagent or kills a shell: the first
+  press arms the row with the question that names it (`stop a and 2 below it? ^d again` /
+  `kill sh-3? ^d again`, `stopQuestion`), and a second `^d` on that row inside `ARM_MS`
+  (2 s) stops or kills; a press past the window arms the row again, and a cursor move
+  (`onCursor`) or another panel key (`⏎`, `a`, a tab switch) disarms. The strip answers
+  no `y`/`n`; `PanelSpec.asking` carries the standing arm to Esc.
+  `↑` on the first row closes the strip as Esc does (`upAtTopCloses`,
   whatever the list holds — one row included), and deeper it only moves. The strip stays
   while a child or a job is watched: its own keys act on it first (↑/↓, `⏎`, `←`/`→`,
   `ctrl+d`, Esc and ↑ at the first row) and a key it does not declare reaches the watch;
@@ -451,8 +459,8 @@
   (`person` or `model`) instead. `/new` closes nothing: the
   chat leaves the session through the registry's `retire`, and its tasks run on.
   **`stopSubtree(glyph, by)` pauses one child and everything under it** — the person's
-  stop (`/subagent stop`, the panels' `x` then `y`, `ctrl+d`) and the model's (`op:
-  'stop'`) alike, `by` naming who made it on the rows. Every running turn of the subtree is
+  stop (`/subagent stop`, `/status`'s `x` then `y`, the work strip's `ctrl+d` twice) and
+  the model's (`op: 'stop'`) alike, `by` naming who made it on the rows. Every running turn of the subtree is
   aborted and its run reports once — each node's as `<label> stopped:` and the text it had
   written (the last answer text of its rows; the steps of its tool-calling rounds are not
   text it said), or `nothing said yet`, delivered quiet to its recipient (`quiet: true`: a
