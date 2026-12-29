@@ -3,11 +3,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { chatRows } from '../../views/modals.js';
 import {
-  KEEP_MESSAGES, KEEP_VIEWS, SEARCH_TEXT_MAX, SESSION_VERSION, TITLE_MAX, acquireLock, closeSession, cutTitle, journalPath, subJournalPath, listSessions, loadSession,
+  KEEP_MESSAGES, KEEP_VIEWS, SEARCH_TEXT_MAX, SESSION_VERSION, TITLE_MAX, acquireLock, archiveSession, closeSession, cutTitle, journalPath, journalGzPath,
+  subJournalPath, listSessions, loadSession,
   lockPath, lockState, makeLockToken, moveSessionToProject, newSessionId, normalizeViews, pruneSessions, releaseLock, sweepJournals, removeSession, renameSession,
-  deleteSession, saveSession, searchText, sessionFingerprint, sessionFingerprintsEqual, sessionRev, sessionRows, sessionTitle,
+  deleteSession, saveSession, searchText, sessionFingerprint, sessionFingerprintsEqual, sessionRev, sessionRows, sessionTitle, unarchiveSession,
   dropEmptyDirs, projectHome, projectOf, projectSessions, sessionsDir, trimHistory, trimScreen, unseenAnswer, type Session,
 } from '../sessions.ts';
 import { whereNote } from '../session-text.ts';
@@ -1151,4 +1153,226 @@ test('a saved and reopened session keeps when each turn ended, and its quiet lin
   expect(back.messages[1]!.endedAt).toBe(endedAt);
   const meta = chatRows(back.messages as never, { wrap: 60, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: new Date(2026, 10, 28, 18, 0).getTime(), palette: {} }).find((r) => r.meta)!;
   expect(meta.endedLabel).toBe('27 Nov 14:32');
+});
+
+// ─── archive ──────────────────────────────────────────────────────────────────
+
+test('archiveSession compresses the journal and the .sub journals in place, keeps rev/updatedAt/messages and adds archivedAt last', () => {
+  const dir = tmp();
+  const s = session({ id: '2026-09-21T09-00-00-aaaa', title: 'to archive' });
+  saveSession(dir, s);
+  const journal = '{"t":"start"}\n{"t":"user","text":"привет"}\n';
+  const childJournal = subStart(s.id);
+  fs.writeFileSync(journalPath(dir, s.id), journal);
+  fs.mkdirSync(path.join(dir, `${s.id}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl'), childJournal);
+  fs.writeFileSync(path.join(dir, `${s.id}.state.json`), '{"version":1}');
+  const before = JSON.parse(fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8'));
+
+  expect(archiveSession(dir, s.id, 'tok-me', alive)).toBe('archived');
+
+  // Each journal has left its plain name and is back, byte for byte, from the `.gz` beside it.
+  expect(fs.existsSync(journalPath(dir, s.id))).toBe(false);
+  expect(gunzipSync(fs.readFileSync(journalGzPath(dir, s.id))).toString('utf8')).toBe(journal);
+  const subGz = path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl.gz');
+  expect(fs.existsSync(path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl'))).toBe(false);
+  expect(gunzipSync(fs.readFileSync(subGz)).toString('utf8')).toBe(childJournal);
+  expect(fs.statSync(journalGzPath(dir, s.id)).mode & 0o777).toBe(0o600);
+  expect(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]); // no temp file left
+  // The state file keeps every field it held and gains the stamp, written last; the mirror a live chat left goes.
+  const after = JSON.parse(fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8'));
+  const { archivedAt, ...rest } = after;
+  expect(rest).toEqual(before);
+  expect(typeof archivedAt).toBe('string');
+  expect(Number.isNaN(Date.parse(archivedAt))).toBe(false);
+  expect(Object.keys(after).at(-1)).toBe('archivedAt');
+  expect(fs.statSync(path.join(dir, `${s.id}.json`)).mode & 0o777).toBe(0o600);
+  expect(fs.existsSync(path.join(dir, `${s.id}.state.json`))).toBe(false);
+  expect(fs.existsSync(lockPath(dir, s.id))).toBe(false);
+});
+
+test('unarchiveSession puts the journals back byte for byte and drops archivedAt; a session not archived reads not-archived', () => {
+  const dir = tmp();
+  const s = session({ id: '2026-09-21T09-00-01-aaaa' });
+  saveSession(dir, s);
+  const journal = '{"t":"start"}\n{"t":"user","text":"hello"}\n';
+  const childJournal = subStart(s.id);
+  fs.writeFileSync(journalPath(dir, s.id), journal);
+  fs.mkdirSync(path.join(dir, `${s.id}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-02-bbbb.log.jsonl'), childJournal);
+  expect(unarchiveSession(dir, s.id, 'tok-me', alive)).toBe('not-archived');
+  expect(archiveSession(dir, s.id, 'tok-me', alive)).toBe('archived');
+  const archived = JSON.parse(fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8'));
+
+  expect(unarchiveSession(dir, s.id, 'tok-me', alive)).toBe('unarchived');
+
+  expect(fs.readFileSync(journalPath(dir, s.id), 'utf8')).toBe(journal);
+  expect(fs.existsSync(journalGzPath(dir, s.id))).toBe(false);
+  expect(fs.readFileSync(path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-02-bbbb.log.jsonl'), 'utf8')).toBe(childJournal);
+  expect(fs.existsSync(path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-02-bbbb.log.jsonl.gz'))).toBe(false);
+  const back = JSON.parse(fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8'));
+  const { archivedAt: _stamp, ...rest } = archived;
+  expect(back).toEqual(rest);
+  expect(loadSession(dir, s.id)!.archivedAt).toBeUndefined();
+  expect(listSessions(dir).map((x) => ({ id: x.id, archived: x.archived }))).toEqual([{ id: s.id, archived: false }]);
+  expect(fs.existsSync(lockPath(dir, s.id))).toBe(false);
+  expect(unarchiveSession(dir, s.id, 'tok-me', alive)).toBe('not-archived');
+});
+
+test('listSessions and sessionRows say when a session is archived, and the row carries the moment', () => {
+  const dir = tmp();
+  const active = session({ id: '2026-09-21T09-00-00-aaaa', updatedAt: '2026-09-21T10:00:00.000Z' });
+  const archived = session({ id: '2026-09-20T09-00-00-bbbb', updatedAt: '2026-09-20T10:00:00.000Z' });
+  for (const s of [active, archived]) saveSession(dir, s);
+  expect(archiveSession(dir, archived.id, 'tok-me', alive)).toBe('archived');
+  const stamp = JSON.parse(fs.readFileSync(path.join(dir, `${archived.id}.json`), 'utf8')).archivedAt;
+  expect(listSessions(dir).map((x) => [x.id, x.archived])).toEqual([[active.id, false], [archived.id, true]]);
+  const rows = sessionRows(dir, 'tok-me', alive);
+  expect(rows.find((r) => r.id === archived.id)!.archived).toBe(stamp);
+  expect('archived' in rows.find((r) => r.id === active.id)!).toBe(false);
+  expect(loadSession(dir, archived.id)!.archivedAt).toBe(stamp);
+});
+
+test('archiveSession refuses a held session, this token\'s own and a missing one; a second archive writes nothing', () => {
+  const dir = tmp();
+  const held = session({ id: '2026-09-20T09-00-00-bbbb' });
+  const mine = session({ id: '2026-09-20T09-00-00-cccc' });
+  const idle = session({ id: '2026-09-20T09-00-00-dddd' });
+  for (const s of [held, mine, idle]) saveSession(dir, s);
+  fs.writeFileSync(journalPath(dir, held.id), '{"t":"start"}\n');
+  acquireLock(dir, held.id, 'tok-other', alive);
+  acquireLock(dir, mine.id, 'tok-me', alive);
+
+  expect(archiveSession(dir, held.id, 'tok-me', alive)).toBe('held');
+  expect(fs.existsSync(journalPath(dir, held.id))).toBe(true);
+  expect(loadSession(dir, held.id)!.archivedAt).toBeUndefined();
+  expect(JSON.parse(fs.readFileSync(lockPath(dir, held.id), 'utf8')).token).toBe('tok-other');
+
+  expect(archiveSession(dir, mine.id, 'tok-me', alive)).toBe('ours');
+  expect(loadSession(dir, mine.id)!.archivedAt).toBeUndefined();
+  expect(fs.existsSync(lockPath(dir, mine.id))).toBe(true); // the open chat stays protected
+
+  const gone = newSessionId();
+  expect(archiveSession(dir, gone, 'tok-me', alive)).toBe('missing');
+  expect(fs.existsSync(lockPath(dir, gone))).toBe(false);
+
+  expect(archiveSession(dir, idle.id, 'tok-me', alive)).toBe('archived');
+  const bytes = fs.readFileSync(path.join(dir, `${idle.id}.json`), 'utf8');
+  expect(archiveSession(dir, idle.id, 'tok-me', alive)).toBe('archived');
+  expect(fs.readFileSync(path.join(dir, `${idle.id}.json`), 'utf8')).toBe(bytes); // written not at all
+  expect(fs.existsSync(lockPath(dir, idle.id))).toBe(false);
+});
+
+test('unarchiveSession refuses a held session, this token\'s own and a missing one', () => {
+  const dir = tmp();
+  const held = session({ id: '2026-09-20T09-00-00-bbbb' });
+  const mine = session({ id: '2026-09-20T09-00-00-cccc' });
+  for (const s of [held, mine]) saveSession(dir, s);
+  acquireLock(dir, held.id, 'tok-other', alive);
+  acquireLock(dir, mine.id, 'tok-me', alive);
+  expect(unarchiveSession(dir, held.id, 'tok-me', alive)).toBe('held');
+  expect(unarchiveSession(dir, mine.id, 'tok-me', alive)).toBe('ours');
+  const gone = newSessionId();
+  expect(unarchiveSession(dir, gone, 'tok-me', alive)).toBe('missing');
+  expect(fs.existsSync(lockPath(dir, gone))).toBe(false);
+});
+
+test('archiveSession resumes an archive a crash left half-done: a journal already gzipped is skipped', () => {
+  const dir = tmp();
+  const s = session({ id: '2026-09-21T09-00-00-aaaa' });
+  saveSession(dir, s);
+  const journal = '{"t":"start"}\n';
+  // The crash: the `.gz` landed and the source went, before `archivedAt` was patched.
+  fs.writeFileSync(journalGzPath(dir, s.id), gzipSync(Buffer.from(journal)));
+  expect(archiveSession(dir, s.id, 'tok-me', alive)).toBe('archived');
+  expect(fs.existsSync(journalPath(dir, s.id))).toBe(false);
+  expect(gunzipSync(fs.readFileSync(journalGzPath(dir, s.id))).toString('utf8')).toBe(journal);
+  expect(typeof JSON.parse(fs.readFileSync(path.join(dir, `${s.id}.json`), 'utf8')).archivedAt).toBe('string');
+});
+
+test('pruneSessions never prunes an archived session and counts only active ones toward keep', () => {
+  const root = tmp();
+  const home = projectHome(root, '/p/app');
+  const active = session({ id: '2026-09-04T09-00-00-0001', updatedAt: '2026-09-04T09:00:00.000Z', project: '/p/app' });
+  const old1 = session({ id: '2026-09-01T09-00-00-0002', updatedAt: '2026-09-01T09:00:00.000Z', project: '/p/app' });
+  const old2 = session({ id: '2026-09-02T09-00-00-0003', updatedAt: '2026-09-02T09:00:00.000Z', project: '/p/app' });
+  for (const s of [active, old1, old2]) saveSession(home, s);
+  fs.writeFileSync(journalPath(home, old1.id), '{"t":"start"}\n');
+  for (const s of [old1, old2]) expect(archiveSession(home, s.id, 'tok-me', alive)).toBe('archived');
+
+  expect(pruneSessions(root, 1)).toBe(0); // one active (kept), two archived (never pruned, never counted)
+
+  const left = listSessions(root);
+  expect(left.map((s) => s.id).sort()).toEqual([active.id, old1.id, old2.id].sort());
+  expect(left.find((s) => s.id === active.id)!.archived).toBe(false);
+  expect(left.filter((s) => s.archived).map((s) => s.id).sort()).toEqual([old1.id, old2.id].sort());
+  expect(fs.existsSync(journalGzPath(home, old1.id))).toBe(true);
+});
+
+test('a .sub whose journals are archived .gz files is no orphan: pruneSessions leaves it', () => {
+  const root = subTmp();
+  const s = session({ id: '2026-09-21T09-00-00-aaaa' });
+  saveSession(root, s);
+  fs.writeFileSync(journalPath(root, s.id), '{"t":"start"}\n');
+  const sub = subOf(root, s.id);
+  expect(archiveSession(root, s.id, 'tok-me', alive)).toBe('archived');
+  expect(fs.existsSync(path.join(sub, '2026-09-21T09-00-01-bbbb.log.jsonl.gz'))).toBe(true);
+
+  expect(pruneSessions(root, 0)).toBe(0);
+  expect(fs.existsSync(sub)).toBe(true);
+  expect(fs.existsSync(path.join(sub, '2026-09-21T09-00-01-bbbb.log.jsonl.gz'))).toBe(true);
+  expect(loadSession(root, s.id)!.archivedAt).toBeDefined();
+});
+
+test('an orphan .sub holding only gzipped journals is still that session\'s, and goes', () => {
+  const root = subTmp();
+  const orphan = '2026-09-20T09-00-00-aaaa';
+  fs.mkdirSync(path.join(root, `${orphan}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(root, `${orphan}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl.gz'), gzipSync(Buffer.from(subStart(orphan))));
+  pruneSessions(root, 50);
+  expect(fs.existsSync(path.join(root, `${orphan}.sub`))).toBe(false);
+});
+
+test('moveSessionToProject refuses an archived session and leaves its files where they are', () => {
+  const root = tmp();
+  const fromHome = projectHome(root, '/Users/me/from');
+  const toHome = projectHome(root, '/Users/me/to');
+  const s = session({ id: '2026-09-21T09-00-00-aaaa', project: '/Users/me/from' });
+  saveSession(fromHome, s);
+  fs.writeFileSync(journalPath(fromHome, s.id), '{"t":"start"}\n');
+  expect(archiveSession(fromHome, s.id, 'tok-me', alive)).toBe('archived');
+
+  expect(moveSessionToProject(fromHome, s.id, root, '/Users/me/to', 'tok-me', alive)).toBe('archived');
+  expect(fs.existsSync(path.join(fromHome, `${s.id}.json`))).toBe(true);
+  expect(fs.existsSync(journalGzPath(fromHome, s.id))).toBe(true);
+  expect(fs.existsSync(toHome)).toBe(false);
+  expect(fs.existsSync(lockPath(fromHome, s.id))).toBe(false); // released after a refusal too
+});
+
+test('sweepJournals leaves an archived session\'s gzipped journals and its .sub alone', () => {
+  const root = subTmp();
+  const s = session({ id: '2026-09-21T09-00-00-aaaa' });
+  saveSession(root, s);
+  fs.writeFileSync(journalPath(root, s.id), '{"t":"start"}\n');
+  const sub = subOf(root, s.id);
+  expect(archiveSession(root, s.id, 'tok-me', alive)).toBe('archived');
+  const old = new Date(Date.now() - 100 * DAY);
+  fs.utimesSync(journalGzPath(root, s.id), old, old);
+  expect(sweepJournals(root, 30)).toBe(0);
+  expect(fs.existsSync(journalGzPath(root, s.id))).toBe(true);
+  expect(fs.existsSync(sub)).toBe(true);
+  expect(loadSession(root, s.id)!.archivedAt).toBeDefined();
+});
+
+test('removeSession takes an archived session\'s gz journal and its .sub with it', () => {
+  const dir = tmp();
+  const s = session({ id: '2026-09-21T09-00-00-aaaa' });
+  saveSession(dir, s);
+  fs.writeFileSync(journalPath(dir, s.id), '{"t":"start"}\n');
+  fs.mkdirSync(path.join(dir, `${s.id}.sub`), { recursive: true });
+  fs.writeFileSync(path.join(dir, `${s.id}.sub`, '2026-09-21T09-00-01-bbbb.log.jsonl'), subStart(s.id));
+  expect(archiveSession(dir, s.id, 'tok-me', alive)).toBe('archived');
+  expect(removeSession(dir, s.id, 'tok-me', alive)).toBe('deleted');
+  expect(fs.existsSync(journalGzPath(dir, s.id))).toBe(false);
+  expect(fs.readdirSync(dir)).toEqual([]);
 });
