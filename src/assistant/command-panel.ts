@@ -70,6 +70,10 @@ export type PanelSpec = {
   // screen is put back here. A key's `run` that closes the panel is a
   // decision and never calls it; Esc back to a panel underneath is not a drop either.
   onDrop?: () => void;
+  // Whether a question of the panel's own stands now — its rows show it (the work
+  // strip's armed stop row, the `/status` panel's stop row). Esc that closes a strip
+  // standing over a watch then closes the strip alone, and the watch stays.
+  asking?: () => boolean;
 };
 
 // `at`: the id of the row the cursor was last moved to, read when the top panel follows.

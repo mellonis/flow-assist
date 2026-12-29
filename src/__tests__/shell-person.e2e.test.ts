@@ -118,7 +118,7 @@ test('↓ opens the strip on Shells and ⏎ opens the row\'s output in the pager
   ui.app.unmount();
 });
 
-test('^d on the strip\'s row asks, y kills it (the end is a toast), n and Esc keep it', async () => {
+test('^d twice on the strip\'s row kills it (the end is a toast); Esc keeps it and closes the strip', async () => {
   const { ui } = await boot();
   await ui.type('!');
   await ui.type('sleep 60 &');
@@ -126,20 +126,23 @@ test('^d on the strip\'s row asks, y kills it (the end is a toast), n and Esc ke
   await started(ui, 'sh-1');
   await ui.press('down');
   await settleUntil(() => stripUp(ui));
-  // The strip opens on the Shells tab: the job's row, its kill the panel's own chord.
+  // The strip opens on the Shells tab: the job's row, its kill the panel's own chord. The
+  // first press arms the row — the question stands in its place and names the key that
+  // answers it — and the job runs on.
   await ui.backend.press({ name: 'd', ctrl: true });
-  expect(frameOf(ui)).toContain('kill sh-1? y yes · n no');
-  await ui.press('n');
+  await settleUntil(() => frameOf(ui).includes('kill sh-1? ^d again'));
+  // Esc closes the strip and the arm with it: the job is alive, and its row is its own
+  // again when the strip opens.
+  await ui.press('escape');
+  await settleUntil(() => !stripUp(ui));
   expect(frameOf(ui)).not.toContain('kill sh-1?');
+  await ui.press('down');
+  await settleUntil(() => stripUp(ui));
   expect(frameOf(ui)).toContain('sh-1 · sleep 60');
-  // The chord that asked drops the question again, and the job is alive.
+  // The chord is the panel's, not the exit arm's: the second press inside the window
+  // kills the job, and nothing exits.
   await ui.backend.press({ name: 'd', ctrl: true });
   await ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => !frameOf(ui).includes('kill sh-1?'));
-  expect(frameOf(ui)).not.toContain('kill sh-1?');
-  expect(frameOf(ui)).toContain('sh-1 · sleep 60');
-  await ui.backend.press({ name: 'd', ctrl: true });
-  await ui.press('y');
   await settleUntil(() => frameOf(ui).includes('sh-1 killed (person) after'));
   expect(frameOf(ui)).toContain('sh-1 killed (person) after');
   // The strip stays up and keeps the row with the words it ended in.
