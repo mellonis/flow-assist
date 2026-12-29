@@ -1485,7 +1485,7 @@ test('a malformed y/n answer is refused by name, and the call behind it never ru
   fs.rmSync(marker, { force: true });
 }, 30_000);
 
-test('a verb with no conversation names itself: stop, enqueue and askConfirm', async () => {
+test('a verb with no conversation names itself: stop, enqueue, askConfirm, archive and unarchive', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   const daemon = startDaemon(model);
@@ -1505,6 +1505,14 @@ test('a verb with no conversation names itself: stop, enqueue and askConfirm', a
     .toEqual({ n: 84, ok: false, error: 'stop: no live conversation nothing-here' });
   expect(await rawLine(daemon.socket, { n: 85, op: 'askConfirm', id: 'nothing-here', request }))
     .toEqual({ n: 85, ok: false, error: 'askConfirm: no live conversation nothing-here' });
+  // The picker's archive verbs want an id before any lookup, and refuse a session no file
+  // names in the verb's own words too.
+  expect(await rawLine(daemon.socket, { n: 86, op: 'archive' }))
+    .toEqual({ n: 86, ok: false, error: 'archive: an id is required' });
+  expect(await rawLine(daemon.socket, { n: 87, op: 'unarchive' }))
+    .toEqual({ n: 87, ok: false, error: 'unarchive: an id is required' });
+  expect(await rawLine(daemon.socket, { n: 88, op: 'archive', id: 'nothing-here' }))
+    .toEqual({ n: 88, ok: false, error: 'archive: no session nothing-here' });
 }, 30_000);
 
 test('mark read over the wire turns a done session idle and keeps its answer', async () => {

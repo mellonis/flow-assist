@@ -926,8 +926,17 @@ test('archive and unarchive go through the brain: a live session is refused, and
   expect(row.archived).toBeUndefined();
   expect(peerNames()).toContain(sid);
 
-  // A disk error in the store is the verb's refusal in its own message — never a throw,
-  // never a stack. The state file's temp file is a directory, so the patch cannot land.
+  // Archiving an archived session answers `{ ok: true }` as it stands (idempotent): the
+  // stamp is rewritten and the journals are the `.gz` already.
+  expect(await client.archive(sid)).toEqual({ ok: true });
+  expect(await client.archive(sid)).toEqual({ ok: true });
+  expect(fs.existsSync(journal)).toBe(false);
+  expect(fs.existsSync(`${journal}.gz`)).toBe(true);
+  expect(await client.unarchive(sid)).toEqual({ ok: true });
+
+  // A disk error in the store is the verb's refusal naming the session and the store's
+  // own message — never a throw, never a stack. The state file's temp file is a
+  // directory, so the patch cannot land.
   const tmp = path.join(home, `${sid}.json.${process.pid}.tmp`);
   fs.mkdirSync(tmp);
   let failed: WriteOutcome;
@@ -936,8 +945,9 @@ test('archive and unarchive go through the brain: a live session is refused, and
   } finally {
     fs.rmdirSync(tmp);
   }
-  expect('refused' in failed).toBe(true);
-  expect('refused' in failed ? failed.refused : '').toMatch(/EISDIR|illegal operation on a directory/);
+  const refused = 'refused' in failed ? failed.refused : '';
+  expect(refused).toContain(`"${row.title}" could not be archived — `);
+  expect(refused).toMatch(/EISDIR|illegal operation on a directory/);
 });
 
 // The engine state one conversation holds, as a screen reads it: the plan snapshot, the
