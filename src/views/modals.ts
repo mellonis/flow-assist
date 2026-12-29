@@ -33,11 +33,12 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, type PickerScope, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
 import { sessionWhen } from '../assistant/session-text.js';
+import { KEY_HELP_HINT, fitHints, keyHelpRows, type Hint } from './hints.js';
 import { headLabel } from '../assistant/conversation-types.js';
 import type { QueuedData, SessionRow } from '../server/protocol.js';
 import type { InboxDrawn } from '../assistant/conversation-types.js';
@@ -676,8 +677,22 @@ const CAP = {
   pickNew: keyGlyph({ name: 'n', ctrl: true }),
   pickRename: keyGlyph({ name: 'r', ctrl: true }),
   pickMove: keyGlyph({ name: 'p', ctrl: true }),
+  pickArchive: keyGlyph({ name: 'a', ctrl: true }),
   pickDelete: keyGlyph({ name: 'x', ctrl: true }),
 } as const;
+// The pager's own keys, shared by its hint row and its `?` key table.
+const PAGER_HINTS: readonly Hint[] = [
+  { cap: CAP.page, label: 'scroll' },
+  { cap: CAP.esc, label: 'close' },
+  { cap: 'the wheel', label: 'scrolls' },
+];
+// The chat's hint row while `/diff`'s panel takes the keys and the field is empty: the
+// panel's own keys, the fold and the way out.
+const diffComposerHints = (continueOffer: boolean): Hint[] => [
+  { cap: CAP.upDown, label: 'file' },
+  { cap: 'click', label: continueOffer ? 'fold' : `or ${CAP.enter} fold` },
+  { cap: CAP.esc, label: 'close' },
+];
 // The keys the hints name for a new line, Shift+Enter first. The TTY backend asks
 // the terminal for the kitty keyboard protocol, and a terminal that has it (kitty,
 // Ghostty, WezTerm, foot, Alacritty, iTerm2 3.5+) tells Shift+Enter from Enter. One
@@ -2859,6 +2874,7 @@ export function renderChatModal({
   hover = false,
   onPickRow,
   sessionKey,
+  keyHelp = false,
 }: {
   // The backend reports hover: what a click acts on is underlined under the pointer.
   hover?: boolean;
@@ -2867,6 +2883,8 @@ export function renderChatModal({
   // id itself is the key, so a render inside one session never mounts it again. Absent:
   // a view that names no session draws one list for its life.
   sessionKey?: string;
+  // The mini key dialog is up over the chat (or the picker, panel or viewer it draws).
+  keyHelp?: boolean;
   // A click on a row of the session picker or a command panel: the cursor goes there,
   // as ↑/↓ would take it — the index among the rows the list shows.
   onPickRow?: (index: number) => void;
@@ -3051,11 +3069,11 @@ export function renderChatModal({
 }) {
   // A y/n or a question that arrives while the picker is up wins: the chat is drawn with
   // it, and the picker comes back once it is answered. So for a plugin's panel.
-  if (picker && !pendingQuestion && !pendingConfirm) return renderSessionPicker({ width, height, theme, picker, now, error, docked, focused, hover, onPickRow });
+  if (picker && !pendingQuestion && !pendingConfirm) return renderSessionPicker({ width, height, theme, picker, now, error, docked, focused, hover, onPickRow, keyHelp });
   // A panel in the window look takes the conversation's place. A bottom look does not: it
   // is a sheet inside the chat's own box, in the field strip's place, so everything above
   // keeps drawing.
-  if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen: true, docked, focused, hover, onPickRow });
+  if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen: true, docked, focused, hover, onPickRow, keyHelp });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
   const props = { width, height, error, standing, where, input, cursor, queued, inboxDrawn, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel, imageBriefs, attachOpen, attachKey };
   const base = chatRoom(props);
@@ -3144,8 +3162,26 @@ export function renderChatModal({
   // The hint row's own keys, the badge appended to them as a span. Said apart from the
   // badge because the hint can stand for a status instead (`Esc stops`, a notice), and
   // neither of those ends with the badge.
-  const hintKeys = [`${CAP.upDown} history`, `wheel or ${CAP.page} scroll`, detailsKey && `${detailsKey} details`, '/ commands',
-    imagesOn && `${CAP.image} image`, `${CAP.auto} auto`].filter(Boolean).join(' · ');
+  const composerHints: Hint[] = [
+    { cap: CAP.upDown, label: 'history' },
+    { cap: 'wheel', label: 'scroll' },
+    { cap: CAP.page, label: 'scroll' },
+    ...(detailsKey ? [{ cap: detailsKey, label: 'details' }] : []),
+    { cap: '/', label: 'commands' },
+    ...(imagesOn ? [{ cap: CAP.image, label: 'image' }] : []),
+    { cap: CAP.auto, label: 'auto' },
+  ];
+  // The badges that stand to the right of the hint row take their cells from the same
+  // line: the tokens fit in what they leave, so a longer table never pushes a badge
+  // off the row.
+  const autoText = autoBadge(autoMode, autoRun);
+  const rowTail = (bgBadge ? cellWidth(` · ${bgBadge}`) : 0)
+    + (waitingElsewhere > 0 ? cellWidth(`  ⏸ ${waitingElsewhere}`) : 0)
+    + (unreadElsewhere > 0 ? cellWidth(`  ● ${unreadElsewhere}`) : 0)
+    + (btwPending > 0 ? cellWidth('  ‡ btw') : 0)
+    + (autoText ? cellWidth(`  ${autoText}`) : 0)
+    + (contextBadge ? cellWidth(`  ${contextBadge}`) : 0);
+  const hintKeys = fitHints(composerHints, Math.max(0, wrap - rowTail)).row;
   // The conversation and whatever stands in its place, in a column of their own: the
   // split stands beside them, and the pager keeps their half. One parent whether or not
   // the panel is open — a list moved to another parent is mounted anew, and `/diff`
@@ -3180,7 +3216,7 @@ export function renderChatModal({
       : null,
     // The pager's own hint, kept above a strip that takes the field strip's place: the
     // pager's keys are read here while the strip below names its own.
-    pager && strip ? h(Text, { key: 'pager-hint', dim: true, selectable: false, wrap: 'truncate' }, `${CAP.page} or the wheel scroll · ${CAP.esc} close`) : null,
+    pager && strip ? h(Text, { key: 'pager-hint', dim: true, selectable: false, wrap: 'truncate' }, fitHints(PAGER_HINTS, wrap).row) : null,
     // The strip below takes the field strip's place (a sheet in this frame); the watch's
     // own block (its y/n or question) and its state row stand above it, in the watch's
     // place, so a stop question or a request still shows while the strip is up. Esc there
@@ -3412,7 +3448,7 @@ export function renderChatModal({
         // The hint on the left, how full the model's context is on the right — it stays
         // put while the hint changes, and turns yellow when it is time to /compact.
         // Chrome, not conversation: out of every selection. The pager's keys, while it is up.
-        pager ? h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `${CAP.page} or the wheel scroll · ${CAP.esc} close`) :
+        pager ? h(Text, { dim: true, selectable: false, wrap: 'truncate' }, fitHints(PAGER_HINTS, wrap).row) :
         // A watched child: what it does (or the stop question) on the left, the keys on the
         // right; a y/n that waits elsewhere is one line above, and `x stop` is not offered
         // while a y/n of the node stands (a `y` means one thing).
@@ -3468,9 +3504,7 @@ export function renderChatModal({
                 // A y/n, a question or the `/context` panel takes the keys, and the
                 // panel's keys are not offered then.
                 : diffShown && !input && !pendingConfirm && !pendingQuestion && !askNotice && !contextPanel
-                ? (continueOffer
-                  ? `${CAP.upDown} file · click fold · ${CAP.esc} close`
-                  : `${CAP.upDown} file · click or ${CAP.enter} fold · ${CAP.esc} close`)
+                ? fitHints(diffComposerHints(continueOffer), Math.max(0, wrap - rowTail), diffHelpHint(diffPanel?.caps)).row
                 // The badge ends the row as a span, so the hint is ONE paragraph: measured
                 // and cut as a single line, the string around it untouched. With nothing
                 // to say the row is that string alone: a second child — even an empty
@@ -3484,7 +3518,7 @@ export function renderChatModal({
         btwPending > 0 ? h(ChatClock.Provider, { value: now }, h(PulseMark, { color: m.assistantAccent, glyph: '  ‡ btw' })) : null,
         // A sibling of the hint, not part of it: the left cell is the hint OR the status
         // of a running turn, and the mode has to stay on screen through both.
-        autoBadge(autoMode, autoRun) ? h(Text, { color: m.warn, bold: true }, `  ${autoBadge(autoMode, autoRun)}`) : null,
+        autoText ? h(Text, { color: m.warn, bold: true }, `  ${autoText}`) : null,
         contextBadge ? h(Text, contextWarn ? { color: m.warn } : { dim: true }, `  ${contextBadge}`) : null)
       ),
       // `/diff` on a terminal too narrow to stand beside the conversation: the panel
@@ -3493,7 +3527,16 @@ export function renderChatModal({
       split?.mode === 'stacked' ? panelBox : null,
     ),
   );
-  return chat;
+  if (!keyHelp) return chat;
+  // The mini key dialog lists the same screen's table the hint row is drawn from.
+  const keyHints: Hint[] = pendingQuestion ? askView(pendingQuestion, wrap).hints
+    : strip ? commandPanelHintTable(strip, true)
+    : pager ? [...PAGER_HINTS]
+    : confirmAsk ? confirmAsk.hints
+    : diffShown && !input && !pendingConfirm && !pendingQuestion && !askNotice && !contextPanel
+      ? (diffPanel ? diffHintTable(diffPanel.caps) : diffComposerHints(continueOffer))
+    : composerHints;
+  return h(Fragment, null, chat, renderKeyHelp({ width, height, theme, hints: keyHints, docked }));
 }
 
 // ─── The session picker (pure render) ─────────────────────────────────────────
@@ -3512,7 +3555,29 @@ const pickerField = (prompt: string, value: string, caret: number, m: Record<str
     h(Text, { wrap: 'truncate' }, value.slice(caret + at.length)));
 };
 
-export function renderSessionPicker({ width, height, theme, picker, now = Date.now(), error = null, docked = false, focused = true, hover = false, onPickRow }: {
+// The session picker's key table: the scope decides what acts. An archived row is
+// never opened or moved (both refuse there), so the archived scope's table names
+// neither. The drawn row is `fitHints(table, inner)`; the `?` dialog lists the table.
+export function pickerHintTable(picker: PickerState): Hint[] {
+  if (picker.mode === 'rename') return [
+    { cap: CAP.enter, label: 'save' },
+    { cap: CAP.esc, label: 'back' },
+  ];
+  const archived = picker.scope === 'archived';
+  return [
+    { cap: CAP.upDown, label: 'pick' },
+    ...(archived ? [] : [{ cap: CAP.enter, label: 'open' }]),
+    { cap: CAP.esc, label: 'close' },
+    { cap: CAP.tab, label: nextScope(picker.scope) },
+    { cap: CAP.pickNew, label: 'new' },
+    { cap: CAP.pickRename, label: 'rename' },
+    ...(archived ? [] : [{ cap: CAP.pickMove, label: 'move' }]),
+    { cap: CAP.pickArchive, label: archived ? 'unarchive' : 'archive' },
+    { cap: CAP.pickDelete, label: 'delete' },
+  ];
+}
+
+export function renderSessionPicker({ width, height, theme, picker, now = Date.now(), error = null, docked = false, focused = true, hover = false, onPickRow, keyHelp = false }: {
   width: number;
   height: number;
   theme: Theme | undefined;
@@ -3524,34 +3589,47 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   hover?: boolean;
   // A click on a row (list mode only): the cursor goes there.
   onPickRow?: (index: number) => void;
+  // The mini key dialog is up over the picker (`?` on an empty filter).
+  keyHelp?: boolean;
 }) {
   // The picker takes the conversation's place: the whole area it is given.
   const boxW = width;
   const boxH = height;
   const m = theme?.chat ?? {};
   const groups = pickerGroups(picker);
-  // A row takes a click only while the list is what the keys move — not while a
-  // rename or a delete asks about the row the cursor is on.
+  // A row takes a click only while the list is what the keys move — not while the
+  // rename field holds them.
   const pick = picker.mode === 'list' ? onPickRow : undefined;
   const shown = groups.flatMap((g) => g.rows);
-  const all = picker.scope === 'all';
-  // How many the scope holds before the filter: every session, or the project's.
-  const total = all ? picker.rows.length : pickerGroups({ ...picker, filter: '' })[0]!.rows.length;
+  const archived = picker.scope === 'archived';
+  const grouped = picker.scope !== 'project';
+  // How many the scope holds before the filter: its own rows, archived ones apart.
+  const total = pickerGroups({ ...picker, filter: '' }).reduce((n, g) => n + g.rows.length, 0);
   const inner = Math.max(1, boxW - 4);
   const projectName = (p: string | null) => (p ? tildePath(p) : 'no project');
   const message = error ? `⚠ ${error}` : picker.notice;
+  // The arm `^x` set, said in the notice's own row: which row the second `^x` deletes.
+  // The line is the renderer's — the state holds only the row's id and the time — and
+  // the notice, when there is one, speaks instead. The arm is drawn only inside its
+  // window: past it the second `^x` would only arm afresh, so the line is gone.
+  const armLive = !!picker.armed && now - picker.armed.at < PICKER_ARMED_MS;
+  const armedRow = !message && armLive ? picker.rows.find((r) => r.id === picker.armed!.id) : undefined;
+  const armedLine = armedRow
+    ? `${CAP.pickDelete} again to delete «${cutStep(armedRow.title || '(untitled)', Math.max(1, inner - cellWidth(`${CAP.pickDelete} again to delete «»`)))}»`
+    : null;
+  const line = message || armedLine;
   // The rows the list gets: the frame's border and padding (4), the field and the hint,
   // and the notice when there is one (as many rows as it wraps to) — each with the gap
   // above it. The list scrolls so the cursor stays in view; the bar says there is more.
-  const listRows = Math.max(1, boxH - 4 - 4 - (message ? 1 + textRows(message, inner) : 0));
+  const listRows = Math.max(1, boxH - 4 - 4 - (line ? 1 + textRows(line, inner) : 0));
   const today = new Date(now);
   const sessionRow = (r: SessionRow, i: number) => {
     const active = i === picker.cursor;
     const meta = `${sessionWhen(r.updatedAt, today)} · ${formatBytes(r.bytes)} · ${r.turns} msg${r.turns === 1 ? '' : 's'}`;
     const title = r.title || '(untitled)';
-    // Whose it is and what it is doing, in a word: this chat's own (and what it is
-    // doing), one held here for its background tasks (and what it is doing), another
-    // process's, an answer not seen yet; nothing when it is idle.
+    // Whose it is and what it is doing, in a word: archived (and when), this chat's own
+    // (and what it is doing), one held here for its background tasks (and what it is
+    // doing), another process's, an answer not seen yet; nothing when it is idle.
     const status = rowStatus(r);
     // The declaration, as it is: the run's late stamps first (`recovered —`, `caught up
     // —`), then `done`/`failed` and the summary's first words. A declaration is not a
@@ -3563,7 +3641,8 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
           style: r.outcome.status === 'failed' ? { color: m.warn } : { color: m.assistantAccent },
         }
       : null;
-    const mark = status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
+    const mark = r.archived ? { text: `archived ${sessionWhen(r.archived, today)}`, style: { dim: true } }
+      : status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
       : r.lock === 'ours' ? { text: status === 'idle' ? 'this chat' : `this chat · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : status === 'done' ? { text: 'done', style: { color: m.assistantAccent } }
@@ -3590,7 +3669,7 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   let cursorLine = 0;
   let at = 0;
   for (const g of groups) {
-    if (all) lines.push(h(Text, { key: `project:${g.project ?? ''}`, dim: true, bold: true, selectable: false, wrap: 'truncate' }, cutLeft(projectName(g.project), inner)));
+    if (grouped) lines.push(h(Text, { key: `project:${g.project ?? ''}`, dim: true, bold: true, selectable: false, wrap: 'truncate' }, cutLeft(projectName(g.project), inner)));
     for (const r of g.rows) {
       if (at === picker.cursor) cursorLine = lines.length;
       lines.push(sessionRow(r, at++));
@@ -3601,32 +3680,36 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   // The project's path gives way first, from its start: its end names the project.
   const headRoom = Math.max(0, boxW - 4);
   const headStart = `${ASSISTANT_MARK} Flow Assist · Sessions · ${count} · `;
-  const heading = all ? `${ASSISTANT_MARK} Flow Assist · Sessions · all · ${count}`
-    : `${headStart}${cutLeft(projectName(picker.project), Math.max(8, headRoom - cellWidth(headStart)))}`;
+  const heading = picker.scope === 'project' ? `${headStart}${cutLeft(projectName(picker.project), Math.max(8, headRoom - cellWidth(headStart)))}`
+    : `${ASSISTANT_MARK} Flow Assist · Sessions · ${archived ? 'archived' : 'all'} · ${count}`;
+  // The rows the `all` scope holds — what the project scope's way out counts.
+  const live = picker.rows.filter((r) => !r.archived).length;
+  const archivedCount = picker.rows.length - live;
+  // The Tab glyphs for walking the scope ring from one scope to another, so an empty
+  // scope's way out names the exact presses that lead there.
+  const tabSteps = (from: PickerScope, to: PickerScope): string => {
+    let steps = 0;
+    for (let s = from; s !== to; s = nextScope(s)) steps++;
+    return CAP.tab.repeat(steps);
+  };
+  // `No saved sessions yet.` only when there are none at all: a scope emptied by the
+  // archive says where its rows went instead of denying them.
   const empty = picker.filter && total ? `Nothing matches «${picker.filter}»`
-    : !all && picker.rows.length ? `No sessions in this project yet — ${CAP.tab} shows all ${picker.rows.length}`
-    : 'No saved sessions yet.';
-  // The y/n keys are named only here (delete mode has no hint row), so the title is
-  // what gets cut, never the keys; a frame too narrow for both on one line puts the keys
-  // on a line of their own.
-  const deleteKeys = 'y deletes it for good · n keeps it';
-  const doomed = pickerSelected(picker)?.title || '(untitled)';
-  const oneLine = inner - cellWidth(`Delete «»? ${deleteKeys}`) >= Math.min(8, cellWidth(doomed));
-  const field = picker.mode === 'delete'
-    ? oneLine
-      ? h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, `Delete «${cutStep(doomed, inner - cellWidth(`Delete «»? ${deleteKeys}`))}»? ${deleteKeys}`)
-      : h(Box, { flexDirection: 'column', width: '100%' },
-          h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, `Delete «${cutStep(doomed, Math.max(1, inner - cellWidth('Delete «»?')))}»?`),
-          h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, deleteKeys))
-    : picker.mode === 'rename'
+    : archived ? 'No archived sessions.'
+    : picker.scope === 'project'
+      ? live ? `No sessions in this project yet — ${tabSteps('project', 'all')} shows all ${live}`
+        : archivedCount ? `No sessions in this project yet — ${tabSteps('project', 'archived')} shows archived ${archivedCount}`
+        : 'No saved sessions yet.'
+      : archivedCount ? `No live sessions yet — ${tabSteps('all', 'archived')} shows archived ${archivedCount}`
+      : 'No saved sessions yet.';
+  const field = picker.mode === 'rename'
     ? pickerField('title ❯ ', picker.name, picker.nameCaret, m)
     : pickerField('filter ❯ ', picker.filter, picker.caret, m);
-  const hint = picker.mode === 'delete' ? ''
-    : picker.mode === 'rename' ? `${CAP.enter} save · ${CAP.esc} back`
-    // `Esc close` comes before the picker's own keys: the row is cut at the frame's
-    // width, and the way out must not be what falls off in a narrow panel.
-    : [`${CAP.upDown} pick`, `${CAP.enter} open`, `${CAP.esc} close`, `${CAP.tab} ${all ? 'project' : 'all'}`, `${CAP.pickNew} new`, `${CAP.pickRename} rename`, `${CAP.pickMove} move`, `${CAP.pickDelete} delete`].join(' · ');
-  return h(Box, docked ? { width, height, flexDirection: 'column' } : overlay(width, height),
+  // The drawn row keeps the tokens that fit whole; `Esc close` comes before the
+  // picker's own keys, so the way out is not what falls off in a narrow panel.
+  const hintTable = pickerHintTable(picker);
+  const hint = fitHints(hintTable, inner).row;
+  const pickerBox = h(Box, docked ? { width, height, flexDirection: 'column' } : overlay(width, height),
     h(Box, {
       border: 'round',
       backgroundColor: m.bg,
@@ -3645,9 +3728,12 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
       // Keys are the picker's (`isActive: false`): the offset follows the cursor.
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, isActive: false, offset },
         shown.length ? lines : h(Text, { dim: true }, empty)),
-      message ? h(Text, { color: error ? m.danger : m.warn, wrap: 'wrap' }, message) : null,
+      line ? h(Text, { color: error ? m.danger : m.warn, wrap: 'wrap' }, line) : null,
       h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, backgroundColor: m.fieldBg }, field),
       hint ? h(Text, { dim: true, wrap: 'truncate', selectable: false }, hint) : null));
+  return keyHelp
+    ? h(Fragment, null, pickerBox, renderKeyHelp({ width, height, theme, hints: hintTable, docked }))
+    : pickerBox;
 }
 
 // ─── A plugin command's panel (pure render) ────────────────────────────────────
@@ -3700,25 +3786,30 @@ function commandPanelLines(panel: CommandPanelView, m: Record<string, string | u
 // the word the panel's hint gives it, and the one a watch's foot above the sheet uses.
 const panelEscWord = (panel: CommandPanelView): string => (panel.nested ? 'back' : 'close');
 
-// The panel's keys as ONE hint row. A strip says `←→ tabs` when both arrows are declared
-// and folds them into that token; the tabs' arrows are said once, never twice. A panel
-// that closes on ↑ names the close on its first row, and the plain move everywhere else.
-function commandPanelHint(panel: CommandPanelView, strip: boolean): string {
+// The panel's key table. A strip says `←→ tabs` when both arrows are declared and
+// folds them into that token; the tabs' arrows are said once, never twice. A panel
+// that closes on ↑ names the close on its first row, and the plain move everywhere
+// else. The drawn row is `fitHints(table, inner)`; the `?` dialog lists the table.
+function commandPanelHintTable(panel: CommandPanelView, strip: boolean): Hint[] {
   const tabs = panel.tabs ?? [];
   const keys = panel.keys;
   const tabArrows = tabs.length > 0 && keys.some((k) => k.cap === keyGlyph('left')) && keys.some((k) => k.cap === keyGlyph('right'));
   const closes = !!panel.upAtTopCloses && panel.cursor === 0;
-  const pickToken = panel.rows.length === 0 ? null
-    : closes ? (panel.rows.length > 1 ? `${keyGlyph('up')} close · ${keyGlyph('down')} pick` : `${keyGlyph('up')} close`)
-    : panel.rows.length > 1 ? `${CAP.upDown} pick` : null;
-  return strip
-    ? [
-        `${CAP.esc} ${panelEscWord(panel)}`,
-        ...(tabArrows ? [`${CAP.leftRight} tabs`] : []),
-        ...(pickToken ? [pickToken] : []),
-        ...keys.filter((k) => !tabArrows || (k.cap !== keyGlyph('left') && k.cap !== keyGlyph('right'))).map((k) => `${k.cap} ${k.label}`),
-      ].join(' · ')
-    : [`${CAP.esc} ${panelEscWord(panel)}`, ...(pickToken ? [pickToken] : []), ...keys.map((k) => `${k.cap} ${k.label}`)].join(' · ');
+  const pickHints: Hint[] = panel.rows.length === 0 ? []
+    : closes ? (panel.rows.length > 1 ? [{ cap: keyGlyph('up'), label: 'close' }, { cap: keyGlyph('down'), label: 'pick' }] : [{ cap: keyGlyph('up'), label: 'close' }])
+    : panel.rows.length > 1 ? [{ cap: CAP.upDown, label: 'pick' }] : [];
+  const out: Hint[] = [{ cap: CAP.esc, label: panelEscWord(panel) }];
+  if (strip && tabArrows) out.push({ cap: CAP.leftRight, label: 'tabs' });
+  out.push(...pickHints);
+  for (const k of keys) {
+    if (strip && tabArrows && (k.cap === keyGlyph('left') || k.cap === keyGlyph('right'))) continue;
+    out.push({ cap: k.cap, label: k.label });
+  }
+  return out;
+}
+
+function commandPanelHint(panel: CommandPanelView, strip: boolean, inner: number): string {
+  return fitHints(commandPanelHintTable(panel, strip), inner).row;
 }
 
 // The bottom look's sheet: the panel drawn inside the chat's own box in the field strip's
@@ -3742,7 +3833,7 @@ function renderCommandStrip({ panel, error = null, m, inner, boxH, hover, onPick
   const message = error ? `⚠ ${error}` : panel.notice;
   const lines = commandPanelLines(panel, m, inner, hover, onPickRow);
   const offset = windowAround(lines, panel.cursor, Math.max(1, sheet.listRows)).start;
-  const hint = commandPanelHint(panel, true);
+  const hint = commandPanelHint(panel, true, inner);
   return h(Box, {
     key: 'command-strip',
     flexDirection: 'column',
@@ -3764,7 +3855,7 @@ function renderCommandStrip({ panel, error = null, m, inner, boxH, hover, onPick
   );
 }
 
-export function renderCommandPanel({ width, height, theme, panel, error = null, fullscreen = false, docked = false, focused = true, plain = false, hover = false, onPickRow }: {
+export function renderCommandPanel({ width, height, theme, panel, error = null, fullscreen = false, docked = false, focused = true, plain = false, hover = false, onPickRow, keyHelp = false }: {
   width: number;
   height: number;
   theme: Theme | undefined;
@@ -3779,6 +3870,8 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
   hover?: boolean;
   // A click on a row: the cursor goes there.
   onPickRow?: (index: number) => void;
+  // The mini key dialog is up over the panel.
+  keyHelp?: boolean;
 }) {
   const boxW = chatBoxWidth(width, fullscreen);
   const boxH = chatBoxHeight(height, fullscreen);
@@ -3793,7 +3886,8 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
   const listRows = Math.max(1, boxH - 4 - 2 - (message ? 1 + textRows(message, inner) : 0));
   const lines = commandPanelLines(panel, m, inner, hover, onPickRow);
   const offset = windowAround(lines, panel.cursor, listRows).start;
-  const hint = commandPanelHint(panel, false);
+  const hintTable = commandPanelHintTable(panel, false);
+  const hint = fitHints(hintTable, inner).row;
   // The window's frame: the chat box's frame, with the panel's own title on it.
   const framed = h(Box, {
     border: 'round',
@@ -3814,7 +3908,8 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
       lines.length ? lines : h(Text, { dim: true }, panel.empty || 'Nothing to show.')),
     message ? h(Text, { color: error || message.startsWith('⚠') ? m.danger : m.warn, wrap: 'wrap' }, message) : null,
     h(Text, { dim: true, wrap: 'truncate', selectable: false }, hint));
-  return h(Box, docked ? { width, height, flexDirection: 'column' as const } : overlay(width, height), framed);
+  const box = h(Box, docked ? { width, height, flexDirection: 'column' as const } : overlay(width, height), framed);
+  return keyHelp ? h(Fragment, null, box, renderKeyHelp({ width, height, theme, hints: hintTable, docked })) : box;
 }
 
 // ─── The chat, collapsed ──────────────────────────────────────────────────────
@@ -4312,7 +4407,9 @@ function DiffBody({ rows, cursorRow, cursor, isActive, bodyRef, scrollNonce }: {
 
 // The hint row's segments: the caps of one kind of move or action, then its plain
 // word. Every glyph is a cap the chat handed over — none is spelled here — and a
-// segment whose caps are all absent drops out of the row entirely.
+// segment whose caps are all absent drops out of the row entirely. The help action
+// is bound (`diffHelp`), so its row draws the cap the binding answers with; the
+// fixed `? keys` is never appended here.
 const DIFF_HINT: Array<{ actions: string[]; label: string }> = [
   { actions: ['diffPrevFile', 'diffNextFile'], label: 'file' },
   { actions: ['diffPrevHunk', 'diffNextHunk'], label: 'change' },
@@ -4320,19 +4417,29 @@ const DIFF_HINT: Array<{ actions: string[]; label: string }> = [
   { actions: ['diffSinglePatch'], label: 'one file' },
   { actions: ['diffSource'], label: 'source' },
   { actions: ['diffFullscreen'], label: 'full' },
-  { actions: ['diffHelp'], label: 'see all' },
   // The close names the FIXED key: `escape` shuts the viewer from an idle chat and is
   // no action of its own, so its glyph is the one handed over in `caps`, while `q`
   // (diffClose's binding) keeps working in every handler.
   { actions: ['escape'], label: 'close' },
 ];
-function diffHint(caps: Record<string, string>, inner: number): string {
-  const parts: string[] = [];
+export function diffHintTable(caps: Record<string, string>): Hint[] {
+  const out: Hint[] = [];
   for (const { actions, label } of DIFF_HINT) {
-    const glyphs = actions.map((a) => caps[a] ?? '').join('');
-    if (glyphs) parts.push(`${glyphs} ${label}`);
+    const cap = actions.map((a) => caps[a] ?? '').join('');
+    if (cap) out.push({ cap, label });
   }
-  return cutStep(parts.join(' · '), inner);
+  const help = diffHelpHint(caps);
+  if (help) out.push(help);
+  return out;
+}
+// The viewer's help key is its own bound action (`diffHelp`): the row and the dialog
+// draw the cap the binding answers with, and no token sits there while it is unbound.
+function diffHelpHint(caps: Record<string, string> | undefined): Hint | null {
+  const cap = caps?.diffHelp ?? '';
+  return cap ? { cap, label: KEY_HELP_HINT.label } : null;
+}
+function diffHint(caps: Record<string, string>, inner: number): string {
+  return fitHints(diffHintTable(caps), inner, diffHelpHint(caps)).row;
 }
 
 // The panel's box. Without `scroll` every row is laid out at the box's natural height —
@@ -4387,6 +4494,34 @@ export function renderDiffPanel(p: {
 const ASK_PROMPT = '     ❯ ';
 export const askFieldWidth = (wrap: number) => Math.max(10, wrap - ASK_PROMPT.length - 2);
 
+// The question block's key table: the hint row draws `fitHints(table, inner)` and the
+// mini key dialog lists the table. The hint says the rule the list itself cannot: the
+// digits pick, anything else typed starts an answer in the person's own words, and —
+// with several questions — the arrows walk the pages (inside the field they are the
+// caret's, so it is not said there).
+export function askHintTable(state: AskState): Hint[] {
+  const submitting = state.index >= state.questions.length;
+  const many = state.questions.length > 1;
+  const at = Math.min(state.index, state.questions.length - 1);
+  const q = state.questions[at]!;
+  const d = state.drafts[at]!;
+  const page: Hint[] = many ? [{ cap: CAP.leftRight, label: 'questions' }] : [];
+  if (submitting) return [...page, { cap: CAP.enter, label: 'submit' }, { cap: CAP.esc, label: 'dismiss' }];
+  if (d.typing) {
+    return [
+      { cap: CAP.enter, label: 'submit' },
+      { cap: NEWLINE_KEY, label: 'new line' },
+      { cap: CAP.esc, label: q.options.length === 0 ? 'dismiss' : 'back to the list' },
+    ];
+  }
+  if (q.multiSelect) {
+    return [...page, { cap: CAP.upDown, label: 'move' }, { cap: CAP.space, label: 'toggle' }, { cap: CAP.enter, label: 'confirm' },
+      { cap: 'type', label: 'your own words' }, { cap: CAP.esc, label: 'dismiss' }];
+  }
+  return [...page, { cap: CAP.upDown, label: 'move' }, { cap: CAP.enter, label: many ? 'answer' : 'or a digit to answer' },
+    { cap: 'type', label: 'your own words' }, { cap: CAP.esc, label: 'dismiss' }];
+}
+
 // The question block's pieces, shared by its render and by the count of its rows
 // (`pendingChatRows`), so the two cannot drift apart.
 function askView(state: AskState, wrap: number) {
@@ -4400,18 +4535,8 @@ function askView(state: AskState, wrap: number) {
   const q = state.questions[at]!;
   const d = state.drafts[at]!;
   const page = many ? `${at + 1}/${state.questions.length} · ` : '';
-  // The hint says the rule the list itself cannot: the digits pick, anything else typed
-  // starts an answer in the person's own words, and — with several questions — the
-  // arrows walk the pages (inside the field they are the caret's, so it is not said
-  // there).
-  const pageKeys = many ? `${CAP.leftRight} questions · ` : '';
-  const hint = submitting
-    ? `${pageKeys}${CAP.enter} submit · ${CAP.esc} dismiss`
-    : d.typing
-      ? `${CAP.enter} submit · ${NEWLINE_KEY} new line · ${CAP.esc} ${q.options.length === 0 ? 'dismiss' : 'back to the list'}`
-      : q.multiSelect
-        ? `${pageKeys}${CAP.upDown} move · ${CAP.space} toggle · ${CAP.enter} confirm · type your own words · ${CAP.esc} dismiss`
-        : `${pageKeys}${CAP.upDown} move · ${CAP.enter} ${many ? 'answer' : 'or a digit to answer'} · type your own words · ${CAP.esc} dismiss`;
+  const hints = askHintTable(state);
+  const hint = fitHints(hints, Math.max(1, wrap - 2)).row;
   return {
     q,
     d,
@@ -4422,6 +4547,7 @@ function askView(state: AskState, wrap: number) {
     submitRows: submitting ? askSubmitRows(state) : null,
     rows: submitting ? [] : askRows(state),
     hint,
+    hints,
     // The field is an editor, so it has a caret of its own to draw — wherever it is in
     // the text, not always at the end.
     fieldRows: !submitting && d.typing ? inputVisualRows(d.text, d.caret, askFieldWidth(wrap)) : [],
@@ -4462,8 +4588,21 @@ export interface ConfirmAsk { name: string; args?: string | unknown; command?: s
 // `run_command` reaches this block, and the model's own run is never interactive;
 // `line` is a line drawn as it is (the `config set` a `config_set` call stands for).
 // Either takes the arguments' place.
+// The y/n block's key table: a subagent's request names only y and n; the host's own
+// hints arrive as words (`y applies it now · n puts …`) and split at each ` · ` into a
+// cap and its label; the default is the three keys that answer.
+export function confirmHintTable(c: ConfirmAsk): Hint[] {
+  if (c.path?.length) return [{ cap: keyGlyph('y'), label: 'yes' }, { cap: keyGlyph('n'), label: 'no' }];
+  if (c.hint) return c.hint.split(' · ').filter(Boolean).map((t) => splitHint(t));
+  return [
+    { cap: `Press ${keyGlyph('y')}`, label: 'to confirm' },
+    { cap: keyGlyph('n'), label: 'to decline' },
+    { cap: CAP.esc, label: 'to cancel' },
+  ];
+}
 function confirmView(c: ConfirmAsk, wrap: number) {
   const cut = (t: string) => { const head = headClusters(t, 1000); return head !== t ? `${head}…` : t; };
+  const hints = confirmHintTable(c);
   return {
     title: c.path?.length ? cutStep(`⚠ ${c.path.join(' › ')} · Confirm write: ${c.name}`, Math.max(10, wrap - 4)) : c.title ?? `⚠ Confirm write: ${c.name}`,
     command: c.command != null ? `${runMark()} ${cut(c.command)}` : c.line != null ? (c.whole ? c.line : cut(c.line)) : null,
@@ -4473,7 +4612,8 @@ function confirmView(c: ConfirmAsk, wrap: number) {
     args: typeof c.args === 'string'
       ? (headClusters(c.args, 120) !== c.args ? `${headClusters(c.args, 120)}…` : c.args)
       : JSON.stringify(c.args ?? ''),
-    hint: c.path?.length ? 'y yes · n no' : c.hint ?? `Press y to confirm · n to decline · ${CAP.esc} to cancel`,
+    hint: fitHints(hints, Math.max(1, wrap - 2)).row,
+    hints,
   };
 }
 
@@ -4634,6 +4774,41 @@ const frame = (m: Record<string, string | undefined>, title: string, extra: Reco
   ...extra,
 });
 
+// The mini key dialog: the screen's full table, one `cap  label` row each (the cap
+// column padded to its widest cap) through a scroll box, with `Esc close` under it.
+// It draws over the modal whose keys it lists; Esc or `?` closes it in the owner.
+export function renderKeyHelp({
+  width,
+  height,
+  theme,
+  hints,
+  docked = false,
+}: {
+  width: number;
+  height: number;
+  theme: Theme | undefined;
+  hints: readonly Hint[];
+  docked?: boolean;
+}) {
+  const m = theme?.base ?? {};
+  const rows = keyHelpRows(hints);
+  const capW = Math.max(0, ...rows.map((r) => cellWidth(r.cap)));
+  const labelW = Math.max(0, ...rows.map((r) => cellWidth(r.label)));
+  const boxW = Math.min(Math.max(16, width - 4), capW + 2 + labelW + 4);
+  // Over its modal (zIndex 10): the same full-area layer, a step higher. Docked, the
+  // layer is the column it is laid out in, so it never leaves the chat's panel.
+  const layer = docked
+    ? { position: 'absolute' as const, top: 0, left: 0, width, height, zIndex: 16, flexDirection: 'column' as const, justifyContent: 'center' as const, alignItems: 'center' as const }
+    : overlay(width, height, 16);
+  return h(Box, layer,
+    h(Box, frame(m, 'Keys', { width: boxW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
+      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true },
+        rows.map((r, i) => h(Box, { key: `k${i}`, flexDirection: 'row', flexShrink: 0, selectable: false },
+          h(Text, { bold: true, color: m.accent }, `${r.cap}${' '.repeat(Math.max(0, capW - cellWidth(r.cap)))}  `),
+          h(Text, { wrap: 'truncate' }, r.label)))),
+      h(Text, { dim: true, selectable: false }, `${CAP.esc} close`)));
+}
+
 // ─── Log modal (pure render) ───────────────────────────────────────────────────
 // What a line is decides how loud it is: a failure is red, a background task's line
 // carries the background's colour, the model-round bookkeeping is dim, and the time
@@ -4671,6 +4846,7 @@ export function renderLogModal({
   theme,
   logs,
   revision,
+  keyHelp = false,
 }: {
   width: number;
   height: number;
@@ -4681,6 +4857,8 @@ export function renderLogModal({
   // from then on), and identical texts make a tail check guess — the counter counts
   // appends and never lies.
   revision: number;
+  // The mini key dialog is up over the log (`?`).
+  keyHelp?: boolean;
 }) {
   // The window is one ScrollBox: PgUp/PgDn and the wheel are the box's own, and
   // ↑/↓/Home/End are this view's (`useInput` below) — one scroll engine under every
@@ -4767,15 +4945,13 @@ export function renderLogModal({
   const top = view?.top ?? 0;
   const rows = view?.rows ?? 0;
   const title = logTitle(total, top, rows);
-  // Two hint widths, as the family trims its rows: the full line names every step of
-  // every key; on a frame too narrow for it the compact line names the keys still —
-  // minus the ends, which act at every width. The threshold is the full line's width
-  // in the frame's inner cells: a hint cut mid-promise says less than the short line
-  // whole.
+  // The log's key table: the drawn row keeps the tokens that fit whole, the `?` dialog
+  // lists the table. `Esc close` follows the arrows so the way out stays on a narrow
+  // frame; the page keys, the wheel and the ends live beside it.
   const frameW = Math.max(40, Math.floor(width * 0.7));
-  const hintFull = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
-  const hint = cellWidth(hintFull) <= frameW - 4 ? hintFull : `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
-  return h(Box, overlay(width, height),
+  const hintTable = logHintTable();
+  const hint = fitHints(hintTable, frameW - 4).row;
+  const logBox = h(Box, overlay(width, height),
     // As tall as what it holds: a fixed frame would leave two lines sitting in a box made for forty.
     h(Box, frame(m, title, { width: frameW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
       // The lines scroll inside the frame; the scrollbar is how a person learns the
@@ -4787,6 +4963,18 @@ export function renderLogModal({
       h(Text, { dim: true, selectable: false }, hint),
     ),
   );
+  return keyHelp ? h(Fragment, null, logBox, renderKeyHelp({ width, height, theme, hints: hintTable })) : logBox;
+}
+
+// The log window's keys, as a table the hint row and the `?` dialog share.
+export function logHintTable(): Hint[] {
+  return [
+    { cap: CAP.upDown, label: 'a line' },
+    { cap: CAP.esc, label: 'close' },
+    { cap: CAP.page, label: 'a page' },
+    { cap: 'the wheel', label: 'scrolls' },
+    { cap: `${keyGlyph('home')}/${keyGlyph('end')}`, label: 'the ends' },
+  ];
 }
 
 // ─── Help modal (pure render) ──────────────────────────────────────────────────
@@ -4831,6 +5019,16 @@ const ACTION_LABELS: Record<string, string> = {
 const HOST_ACTIONS = ['chat', 'work', 'sessions', 'commandLine', 'log', 'back', 'quit'];
 const actionLabel = (action: string) => ACTION_LABELS[action] ?? action.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
+// The help modal's own keys: the page keys and wheel scroll the list, `q` and Esc
+// close. The hint row draws `fitHints(table, inner)` and the `?` dialog lists it.
+export function helpHintTable(): Hint[] {
+  return [
+    { cap: CAP.page, label: 'or the wheel scroll' },
+    { cap: CAP.esc, label: 'close' },
+    { cap: keyGlyph('q'), label: 'close' },
+  ];
+}
+
 export function renderHelp({
   width,
   height,
@@ -4839,6 +5037,7 @@ export function renderHelp({
   commands = [],
   keys = {},
   keyHints = [],
+  keyHelp = false,
 }: {
   width: number;
   height: number;
@@ -4850,6 +5049,8 @@ export function renderHelp({
   // the footer composes (`src/loader/registry.ts`, `keycapHints`). The keys of the
   // screen beneath, one row per answer.
   keyHints?: string[];
+  // The mini key dialog is up over the help (`?`).
+  keyHelp?: boolean;
 }) {
   if (!helpOpen) return null;
   const m = theme?.base ?? {};
@@ -4890,7 +5091,8 @@ export function renderHelp({
   // −2: the scrollbar takes the last column, and a space keeps the text off it.
   const descW = Math.max(20, inner - usageW - 5);
   const heading = (text: string) => h(Text, { key: `h-${text}`, bold: true, color: m.border }, text);
-  return h(Box, overlay(width, height),
+  const hintTable = helpHintTable();
+  const helpBox = h(Box, overlay(width, height),
     h(Box, frame(m, 'Help', { width: boxW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
       // Everything scrolls as one page: PgUp/PgDn and the wheel are the scroll box's own.
       // The scrollbar is how a person learns the list goes on below the frame.
@@ -4916,9 +5118,10 @@ export function renderHelp({
           : h(Box, { key: `c-${e.usage}`, flexDirection: 'row', flexShrink: 0 },
               h(Text, { bold: true }, `  ${e.usage}${' '.repeat(Math.max(0, usageW - cellWidth(e.usage)))}  `),
               h(Box, { width: descW }, h(Text, { dim: true, wrap: 'wrap' }, e.description)))))),
-      h(Text, { dim: true, selectable: false }, `${CAP.page} or the wheel scroll · ${CAP.esc} close`),
+      h(Text, { dim: true, selectable: false }, fitHints(hintTable, inner).row),
     ),
   );
+  return keyHelp ? h(Fragment, null, helpBox, renderKeyHelp({ width, height, theme, hints: hintTable })) : helpBox;
 }
 
 // ─── The /btw dialog (pure render) ────────────────────────────────────────────
@@ -4928,6 +5131,15 @@ export function renderHelp({
 // (`host.keyCap`, handed in), never a key spelled here. One look — `frame`'s — and
 // what does not fit scrolls. A pending y/n or question draws over it at a higher
 // zIndex: what waits on the person is answered first while the dialog is up.
+// The dialog's key table: the actions' bound caps (`copyKey`, `forkKey`) and Esc.
+export function btwHintTable(copyKey: string, forkKey: string): Hint[] {
+  return [
+    ...(copyKey ? [{ cap: copyKey, label: 'copy' }] : []),
+    ...(forkKey ? [{ cap: forkKey, label: 'fork' }] : []),
+    { cap: CAP.esc, label: 'close' },
+  ];
+}
+
 export function renderBtwDialog({
   width,
   height,
@@ -4939,6 +5151,7 @@ export function renderBtwDialog({
   askQuestion = null,
   askConfirm = null,
   askWrap,
+  keyHelp = false,
 }: {
   width: number;
   height: number;
@@ -4955,15 +5168,14 @@ export function renderBtwDialog({
   askQuestion?: AskState | null;
   askConfirm?: ConfirmAsk | null;
   askWrap?: number;
+  // The mini key dialog is up over the dialog (`?`).
+  keyHelp?: boolean;
 }) {
   const m = theme?.chat ?? {};
   const boxW = Math.min(Math.max(40, Math.floor(width * 0.7)), Math.max(20, width - 4));
   const inner = Math.max(10, boxW - 4);
-  const hint = [
-    ...(copyKey ? [`${copyKey} copy`] : []),
-    ...(forkKey ? [`${forkKey} fork`] : []),
-    `${CAP.esc} close`,
-  ].join(' · ');
+  const hintTable = btwHintTable(copyKey, forkKey);
+  const hint = fitHints(hintTable, inner).row;
   return h(Fragment, null,
     h(Box, overlay(width, height),
       // The question is the title line; the answer scrolls under it as one page —
@@ -4988,7 +5200,8 @@ export function renderBtwDialog({
             askQuestion
               ? renderAsk(askQuestion, m, askWrap ?? boxW)
               : confirmBox(confirmView(askConfirm!, askWrap ?? boxW), m, theme?.base?.danger)))
-      : null);
+      : null,
+    keyHelp ? renderKeyHelp({ width, height, theme, hints: hintTable }) : null);
 }
 
 // ─── The diff viewer's fullscreen (pure render) ───────────────────────────────
@@ -5005,6 +5218,7 @@ export function renderDiffFull({
   question = null,
   confirm = null,
   askWrap,
+  keyHelp = false,
 }: {
   width: number;
   height: number;
@@ -5018,6 +5232,8 @@ export function renderDiffFull({
   question?: AskState | null;
   confirm?: ConfirmAsk | null;
   askWrap?: number;
+  // The mini key dialog is up over the viewer (`?`).
+  keyHelp?: boolean;
 }) {
   const m = theme?.chat ?? {};
   const items = diffPanelItems(view.sections, view.collapsed);
@@ -5036,7 +5252,8 @@ export function renderDiffFull({
             question
               ? renderAsk(question, m, askWrap ?? wrap)
               : confirmBox(confirmView(confirm!, askWrap ?? wrap), m, theme?.base?.danger)))
-      : null);
+      : null,
+    keyHelp ? renderKeyHelp({ width, height, theme, hints: diffHintTable(view.caps) }) : null);
 }
 
 // ─── Reminder banner (pure render) ─────────────────────────────────────────────

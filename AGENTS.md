@@ -703,14 +703,19 @@ past incident may motivate a rule; keep the rule, drop the incident.
   "Closing is not an answer" (above). The picker, the pager and a
   host panel hold every key while drawn and never reach the conversation
   beneath them.
-- **The session picker** opens on every project's sessions, grouped by
+- **The session picker** opens on every live session, grouped by
   project (the current project's group first) with this chat's own row on its
-  own ground; Tab shows the current project's only. The status comes from disk and this process:
+  own ground; Tab cycles `all → project → archived → all`. Archived rows live
+  in the archived scope only, marked `archived <when>`, and their journals are
+  `.gz` on disk; `^a` archives in `all`/`project` and unarchives in the
+  archived scope. The status comes from disk and this process:
   `working` / `waiting` / `held` (another process has the lock) / `done` (an
-  answer nobody read) / `idle`. ⏎ reopens; `^p` moves the row into the
-  current project (three steps, safe to kill at any point and retry); `^x`
-  deletes after the picker's own y/n; `^r` renames. A HELD session is never
-  written, moved or deleted by this process.
+  answer nobody read) / `idle`. ⏎ reopens (refused on an archived row);
+  `^p` moves the row into the current project (three steps, safe to kill at
+  any point and retry; refused on an archived row); `^x` twice deletes (the
+  first press arms the row, the second inside 2 s deletes; any other key or a
+  cursor-moving click disarms); `^r` renames. A HELD session is never
+  written, moved, archived or deleted by this process.
 - **Sessions survive a restart** (`sessions.ts`, files 600 / dirs 700): one object —
   the screen list, the model's `api`, summary, plan, usage, history, draft,
   tools, model, `shellCwd`, `recentCwd` — saved together or not at all. **A session belongs

@@ -1128,6 +1128,20 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'archive': {
+            if (!id) { refuse(peer, n, 'archive: an id is required'); return; }
+            const archived = await hub!.archive(id);
+            if ('refused' in archived) refuse(peer, n, redactSecrets(archived.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'unarchive': {
+            if (!id) { refuse(peer, n, 'unarchive: an id is required'); return; }
+            const unarchived = await hub!.unarchive(id);
+            if ('refused' in unarchived) refuse(peer, n, redactSecrets(unarchived.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'newSession': {
             // A fresh session of the brain's own, answered with the id the client names it
             // by. The carry is the chat the client left (its history, turn, verb and drawn

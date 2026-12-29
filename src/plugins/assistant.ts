@@ -41,8 +41,10 @@ import { editorReducer } from '@flowtty/core';
 import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
-import { agentsPanelRows, hiddenResting, stopQuestion } from '../assistant/agent-tree.js';
+import { agentsPanelRows, hiddenResting, stopQuestion, stopQuestionYesNo } from '../assistant/agent-tree.js';
+import { ARM_MS, armStep } from '../runtime/exit-keys.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { HELP_KEY } from '../views/hints.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, clickFold, openInFull, type FoldState } from '../assistant/folds.js';
@@ -261,7 +263,7 @@ const DIFF_KEY_WORDS: Record<string, string> = {
   diffPageDown: 'page down', diffPageUp: 'page up',
   diffMarkReviewed: 'mark reviewed', diffSinglePatch: 'one file / all files',
   diffSource: 'diff source', diffFullscreen: 'full screen',
-  diffHelp: 'see all', diffClose: 'close the diff panel',
+  diffHelp: 'keys', diffClose: 'close the diff panel',
   toEnd: 'to the end of the conversation',
 };
 // What `d`'s dialog offers: the sources the walk reads — the three git modes and
@@ -876,6 +878,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // state for the render; null — closed.
           const pickerRef = ui.useRef<PickerState | null>(null);
           const [picker, setPickerState] = ui.useState<PickerState | null>(null);
+          // The mini key dialog (`?`): one boolean for the screen that holds the keys
+          // (picker, panel, diff, btw dialog, ask/y-n block, chat field). Esc or `?`
+          // closes it; every other key is swallowed while it is up.
+          const [keyHelp, setKeyHelp] = ui.useState(false);
           // Closed, it gives the conversation back: an answer that came behind it is seen
           // (`markSeen`, through a ref — it is defined further down).
           const markSeenRef = ui.useRef<() => void>(() => {});
@@ -967,8 +973,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // An open picker follows the brain: when a session held here is put away (or one
           // is left to run headless), the list is read again — in its list mode only,
-          // since a reload would drop a rename being typed or a delete being confirmed;
-          // the return to the list catches up (`setPicker`).
+          // since a reload would drop a rename being typed; the return to the list catches
+          // up (`setPicker`).
           ui.useEffect(() => client.subscribe(() => {
             const p = pickerRef.current;
             if (!p) return;
@@ -2645,6 +2651,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 );
                 return;
               }
+              case 'archive': {
+                // The picker refuses a held row, this chat's own and one this process
+                // runs; the brain re-checks them with the lock and compresses the
+                // journals.
+                void client.archive(a.id).then(
+                  (fate) => showWrite(fate, `Archived «${titleOf(a.id)}»`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
+                return;
+              }
+              case 'unarchive': {
+                void client.unarchive(a.id).then(
+                  (fate) => showWrite(fate, `Unarchived «${titleOf(a.id)}»`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
+                return;
+              }
             }
           };
           // The caret with the text the chat keeps as the draft (nothing for a /command or
@@ -2949,8 +2972,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // each holds. The picker is ONE-SHOT: a key closes it and opens what is under
           // the cursor — Enter watches a subagent (a waiting one just closes: its request
           // block takes the keyboard), Enter opens a shell's output in the pager, and
-          // `ctrl+d` kills a shell or stops a subagent after the question that stands in
-          // its row's place (`stopQuestion`, the strip's own words and its own stop route).
+          // `ctrl+d` twice kills a shell or stops a subagent: the first press arms the row
+          // and the question stands in its place (`stopQuestion`, the strip's own words
+          // and its own stop route), the second press stops it.
           // The live tree's subagent rows, in the tree's own order: the listing, the work
           // strip and the agents panel all count the same nodes by the same node key.
           const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean; resting?: boolean; failed?: boolean }> =>
@@ -3059,14 +3083,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // The stop question up, naming the row it stands for: a background shell to
             // kill, or a subagent to stop with what it started. `label`/`below` are the
             // tree's own words, kept for a row that ends while its question is up.
+            // `armed` stands until a `^d` fires on it, Esc, or a key of the strip's that
+            // moves the cursor or the list; `armedAt` is when the key armed it, and
+            // `ARM_MS` decides whether a second `^d` on the same row fires or arms afresh.
             type Pending = { kind: 'shell'; id: string } | { kind: 'sub'; key: string; label: string; below: number };
-            let pending: Pending | null = null;
+            let armed: Pending | null = null;
+            let armedAt = 0;
             const shells = () => workShells(asked.id);
             const rowId = (p: Pending): string => (p.kind === 'shell' ? `shell:${p.id}` : `sub:${p.key}`);
-            // What the question says about the row below it: the tree's count as it is NOW,
-            // read off the live node — a child that ended under the question is not
-            // something `y` would stop. A node gone since keeps the count frozen when the
-            // question was asked.
+            // What the question says about the row below it: the tree's count as it is
+            // now, read off the live node — a child that ended under the question is not
+            // something the second `^d` would stop. A node gone since keeps the count
+            // frozen from when the key armed it.
             const belowNow = (p: Pending): number => (p.kind === 'sub'
               ? asked.tree.find((n) => n.key === p.key)?.below ?? p.below
               : 0);
@@ -3074,16 +3102,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               ? { label: p.id, below: 0, kind: 'shell' }
               : { label: p.label, below: belowNow(p) });
             // The open tab's rows, read at every draw. The question stands in place of the
-            // row it is about; a row that has gone since (a node ended by its own answer, a
-            // job the brain dropped) leaves its question standing on its own, so `y` is
-            // still answered — and finds nothing to stop.
+            // row it is about for as long as `armed` stands; the `ARM_MS` window belongs to
+            // the key (`armStep`), never to the draw — the strip has no timer at the
+            // window's end, and the question on screen and the arm a `^d` reads must agree.
+            // A press past the window arms again. A row that has gone since (a node ended
+            // by its own answer, a job the brain dropped) leaves its question standing on
+            // its own, so the second `^d` is still answered — and finds nothing to stop.
             const rows = (): PanelRow[] => {
-              const p = pending;
+              const p = armed;
               const out: PanelRow[] = workRowsOf(asked, activeOnly).rows.filter((r) => r.group === tab).map((r) => (p && rowId(p) === r.id
                 ? { id: r.id, text: question(p), tone: 'warn' as const }
                 : { id: r.id, text: r.text, ...(r.detail !== undefined ? { detail: r.detail } : {}), ...(r.tone ? { tone: r.tone } : {}) }));
               // A question stands for its row whatever the strip folds: the row it names
-              // has gone quiet since it was asked, and `y` is still answered.
+              // has gone quiet since the key armed it, and the second `^d` is still
+              // answered.
               if (p && !out.some((r) => r.id === rowId(p))) out.push({ id: rowId(p), text: question(p), tone: 'warn' });
               // An empty tab has no rows at all: the strip draws the panel's dim `none`
               // message in their place, and every key (the tabs' included) still runs, on
@@ -3111,6 +3143,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const openKey: PanelKeyDef = {
               key: 'return', label: 'open',
               run: (id) => {
+                armed = null;
                 if (!id) return undefined;
                 if (id.startsWith('sub:')) {
                   const key = id.slice('sub:'.length);
@@ -3130,32 +3163,65 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               },
             };
             // `ctrl+d`: a shell is killed, a subagent is stopped with what it started —
-            // the strip's own stop, its words in the row's place — and both after the
-            // question naming the row.
+            // the strip's own stop, its words in the row's place. The first press arms the
+            // row it names and the question stands there until the arm goes (a cursor
+            // move, Esc, another row, a key of the strip's); a second press on that row
+            // inside `ARM_MS` stops it, and one past the window arms it again.
             const stopKey: PanelKeyDef = {
               key: 'ctrl+d', label: 'stop/kill',
               run: (id) => {
                 const row = id ?? '';
                 if (!row) return undefined;
+                let next: Pending;
                 if (row.startsWith('shell:')) {
                   const found = shells().get(row.slice('shell:'.length));
-                  if (!found) return 'it is gone — nothing to kill';
-                  if (!found.running) return 'it has ended — nothing to kill';
-                  pending = { kind: 'shell', id: found.id };
+                  if (!found) { armed = null; return 'it is gone — nothing to kill'; }
+                  if (!found.running) { armed = null; return 'it has ended — nothing to kill'; }
+                  next = { kind: 'shell', id: found.id };
+                } else if (row.startsWith('sub:')) {
+                  const key = row.slice('sub:'.length);
+                  const node = asked.tree.find((n) => n.key === key);
+                  if (!node) { armed = null; return 'it has ended — nothing to stop'; }
+                  next = { kind: 'sub', key, label: node.label, below: node.below };
+                } else return undefined;
+                // The arm's key is the row it names: a press on another row arms that
+                // row, and an arm the window has passed arms again.
+                const step = armStep(armed ? { key: rowId(armed), at: armedAt } : null, rowId(next), askClock.now(), ARM_MS);
+                if (!step.fire) {
+                  armed = next;
+                  armedAt = step.arm!.at;
+                  host.notify();
                   return undefined;
                 }
-                if (!row.startsWith('sub:')) return undefined;
-                const key = row.slice('sub:'.length);
-                const node = asked.tree.find((n) => n.key === key);
-                if (!node) return 'it has ended — nothing to stop';
-                pending = { kind: 'sub', key, label: node.label, below: node.below };
+                const p = next;
+                armed = null;
+                if (p.kind === 'shell') {
+                  // The kill runs for the ASK's owner — one-off id, whatever the screen
+                  // shows (the owner is often a child, whose key is not the screen's).
+                  // What its answer touches is keyed to that owner: the rows it refreshes
+                  // and the brain's own words on the screen the person pressed the key on.
+                  void client.killJob(asked.id, p.id).then((fate) => {
+                    if ('refused' in fate) setError(fate.refused);
+                    fetchJobs(asked.id);
+                    host.notify();
+                  });
+                  host.notify();
+                  return undefined;
+                }
+                if (!asked.tree.some((n) => n.key === p.key)) return `${p.label} has ended — nothing to stop`;
+                void asked.stopChild(p.key).then((fate) => {
+                  if (fate && 'refused' in fate) setError(fate.refused);
+                  host.notify();
+                });
+                host.notify();
                 return undefined;
               },
             };
-            // The two tabs, both keys stepping to the other one.
+            // The two tabs, both keys stepping to the other one. A tab switch lands the
+            // cursor on another list of rows, so the arm goes with the move.
             const tabKeys: PanelKeyDef[] = (['left', 'right'] as const).map((key) => ({
               key, label: 'tabs', reset: true,
-              run: () => { tab = tab === 'subagents' ? 'shells' : 'subagents'; return undefined; },
+              run: () => { armed = null; tab = tab === 'subagents' ? 'shells' : 'subagents'; return undefined; },
             }));
             // `a` shows every row and folds the quiet ones back. The key exists only while
             // there is a row to fold (the keys getter), and its word says what pressing it
@@ -3163,48 +3229,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const allKey: PanelKeyDef = {
               key: 'a',
               get label() { return activeOnly ? 'all' : 'work'; },
-              run: () => { activeOnly = !activeOnly; host.notify(); return undefined; },
+              run: () => { armed = null; activeOnly = !activeOnly; host.notify(); return undefined; },
             };
-            // The question's keys. A `y` answers the question on screen — it names its row
-            // — wherever the cursor is; `n` or the `ctrl+d` that asked drops it, and that
-            // chord stays the panel's through the whole exchange. A row gone since leaves
-            // `y` nothing to stop, which it says.
-            const answerKeys: PanelKeyDef[] = [
-              {
-                key: 'y', label: 'yes',
-                run: () => {
-                  const p = pending;
-                  pending = null;
-                  if (!p) return undefined;
-                  if (p.kind === 'shell') {
-                    const found = shells().get(p.id);
-                    if (!found) return 'it is gone — nothing was killed';
-                    if (!found.running) return 'it has ended — nothing to kill';
-                    // The kill runs for the ASK's owner — one-off id, whatever the screen
-                    // shows (the owner is often a child, whose key is not the screen's).
-                    // What its answer touches is keyed to that owner: the rows it
-                    // refreshes and the brain's own words on the screen the person
-                    // pressed the key on.
-                    void client.killJob(asked.id, p.id).then((fate) => {
-                      if ('refused' in fate) setError(fate.refused);
-                      fetchJobs(asked.id);
-                      host.notify();
-                    });
-                    host.notify();
-                    return undefined;
-                  }
-                  if (!asked.tree.some((n) => n.key === p.key)) return `${p.label} has ended — nothing to stop`;
-                  void asked.stopChild(p.key).then((fate) => {
-                    if (fate && 'refused' in fate) setError(fate.refused);
-                    host.notify();
-                  });
-                  host.notify();
-                  return undefined;
-                },
-              },
-              { key: 'n', label: 'no', run: () => { pending = null; return undefined; } },
-              { key: 'ctrl+d', label: 'cancel', run: () => { pending = null; return undefined; } },
-            ];
             openPanel({
               title: 'Work',
               look: 'bottom',
@@ -3215,14 +3241,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               upAtTopCloses: true,
               rows,
               tabs,
+              // A cursor move takes the arm away: the second `^d` acts on the row it
+              // armed, never on another row the cursor walked to.
+              onCursor: () => { armed = null; },
+              // The armed row is the strip's question: Esc that closes the strip over a
+              // watch closes the strip alone.
+              asking: () => armed !== null,
               get keys() {
-                if (pending !== null) return answerKeys;
                 // `a` only while it would show something: a key on screen acts.
                 const showAll = foldsRows() ? [allKey] : [];
                 // A tab with no row has nothing to open and nothing to stop, so the two
-                // keys are withheld and the hint names only what acts. The question's
-                // row counts as the tab's own: it is drawn there, and its answer is
-                // the keys above.
+                // keys are withheld and the hint names only what acts. The armed row
+                // counts as the tab's own: it is drawn there.
                 return rows().length ? [openKey, stopKey, ...tabKeys, ...showAll] : [...tabKeys, ...showAll];
               },
             });
@@ -3832,6 +3862,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   follow: true,
                   empty: 'no subagents here',
                   rows: () => agentsPanelRows(asked.tree, endedChildRows(), Date.now(), pending(), endedChildrenRef.current.endedShells, snap.model, { all: showResting.current }),
+                  // The stop row stands: Esc that closes the panel over a watch closes
+                  // the panel alone.
+                  asking: () => pending() !== null,
                   get keys() {
                     if (pending() !== null) return answerKeys;
                     const keys = [...stopKeys, watchKey];
@@ -4310,6 +4343,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return snap.ask && snap.ask.path.length ? askFrom(snap.ask) : null;
           };
           const fieldEmpty = () => inputRef.current === '' && bangLevelRef.current === 0;
+          // The `?` key: no chord, a character.
+          const isHelpKey = (key: { name?: string; ctrl?: boolean; meta?: boolean }): boolean => key.name === HELP_KEY && !key.ctrl && !key.meta;
+          // Whether core's help modal is up: `?` opens the help's own key dialog there,
+          // so the chat's screens never open a second one that the help's copy of the
+          // frame would cover.
+          const helpModalUp = (): boolean => !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
+          // `?` opens the question block's dialog only while its typing field is empty
+          // (or absent: the option list, the submit page); with text there it types.
+          const askHelpOpens = (state: AskState, key: { name?: string; ctrl?: boolean; meta?: boolean }): boolean => {
+            if (!isHelpKey(key) || helpModalUp()) return false;
+            const q = state.questions[state.index];
+            const d = state.drafts[state.index];
+            return !q || !d || !d.typing || d.text === '';
+          };
           // Whether the diff panel takes the keyboard now — the ONE gate its keys share:
           // the viewer is drawn (its split, or its fullscreen shape) and nobody else wants
           // the keyboard — the field is empty (the fullscreen drops that clause: its frame
@@ -4635,6 +4682,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // The mount has not named a conversation yet: a key has nowhere to go, and
               // the screen says it is starting rather than throwing from the handle.
               if (!convRef.current) { setError('starting…'); host.notify(); return true; }
+              // The key dialog swallows every key, a mouse button included: a click on
+              // it must fold nothing in the conversation behind.
+              if (keyHelp && isMouseKey(key.name)) return true;
               // The picker or a window panel stands in the conversation's place: a button
               // or the wheel must not reach the list it hides. A bottom-look sheet takes
               // the field strip's place and leaves the conversation visible, so the
@@ -4681,9 +4731,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const move = key.name === 'up' || key.name === 'down' || key.name === 'left' || key.name === 'right';
                 const nav = nodeAsk === 'ask' ? move : move || key.name === 'escape';
                 if (!nav && (nodeAsk !== 'none' || !panelTakesKey(cur, key))) return null;
-                // The strip's own stop question stands while its keys offer the `y`
-                // answer.
-                const panelAsking = panelKeys(cur).some((k) => k.key === 'y');
+                // The strip's own stop question stands while its spec says so
+                // (`PanelSpec.asking`).
+                const panelAsking = panelTop(cur).asking?.() === true;
                 // Esc while it stands is the panel's Esc (the strip closes), and the watch
                 // beneath the strip stays — never both closed.
                 const cancel = key.name === 'escape' && panelAsking;
@@ -4692,6 +4742,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (panelRef.current) return 'kept';
                 return cancel ? 'kept' : 'closed';
               };
+              // The mini key dialog holds the keyboard over whatever it draws on — the
+              // pager and the watch included: Esc or `?` closes it, every other key is
+              // swallowed.
+              if (keyHelp) {
+                if (key.name === 'escape' || isHelpKey(key)) { setKeyHelp(false); return true; }
+                return true;
+              }
               // The pager is a reader: Esc brings the conversation back, and every other
               // key stops here — nothing reaches the field, the folds or the model.
               // PgUp/PgDn and the wheel are its own list's, which hears them first. A strip
@@ -4702,6 +4759,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (strip === 'closed') setPager(null);
                   return true;
                 }
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 if (key.name === 'escape') { setPager(null); host.notify(); }
                 return true;
               }
@@ -4722,10 +4780,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The strip stays while the watch is on, and its own keys act on it: its
                 // cursor, tabs, ⏎, ctrl+d and Esc — before the watch's own stop question.
                 // Esc and ↑ at the first row close the strip and end the watch; Esc on the
-                // strip's own stop question cancels that question and keeps the watch. The
-                // strip's pending question answers `y`/`n` over the watch's own stop
-                // question, which any strip key drops as the watch's other keys do. While
-                // the node's own request stands the strip claims only its movement keys.
+                // strip's own armed stop question closes the strip alone and keeps the
+                // watch. The strip's armed question is answered by its own keys over the
+                // watch's own stop question, and any strip key drops the watch's question
+                // as the watch's other keys do. While the node's own request stands the
+                // strip claims only its movement keys.
                 const strip = stripKey(asked?.kind === 'ask' ? 'ask' : asked ? 'confirm' : 'none');
                 if (strip) {
                   if (strip !== 'closed' && w.ask) setWatch({ ...w, ask: false });
@@ -4802,6 +4861,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // behind a block that just claimed the keys, and owes the pause itself.
                 if (questionArmedAt.current === null && questionOverHolder.current) questionArmedAt.current = askClock.now();
                 if (questionArmedAt.current !== null && askClock.now() - questionArmedAt.current < ASK_ARM_MS) return true;
+                if (askHelpOpens(snap.pendingQuestion, key)) { setKeyHelp(true); return true; }
                 // The same width the block draws its field in, so the caret moves the
                 // way it is shown to move.
                 const next = askKey(snap.pendingQuestion, key, askFieldWidth(chatWrapWidth(width)));
@@ -4822,6 +4882,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (snap.pendingConfirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
                 if (refusedGone()) return true;
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 const askId = snap.pendingConfirm.identity?.askId;
                 if (key.name === 'escape' && snap.pendingConfirm.name === 'skill') { answered(convId(), askId, client.answerConfirm(convId(), false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
                 if (key.name === 'escape' || key.name === 'n') { answered(convId(), askId, client.answerConfirm(convId(), false, { ...(askId ? { askId } : {}) })); return true; }
@@ -4847,6 +4908,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // the wait — through the client. A submit carries the person's own words,
                 // one line (`answerAsk`); a step or a dismissal carries the state itself.
                 if (refusedGone()) return true;
+                if (askHelpOpens(childAsk.request.state, key)) { setKeyHelp(true); return true; }
                 const next = askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width)));
                 const askId = offeredAskId(childAsk);
                 if (next.done && !next.cancelled) answered(convId(), askId, client.answerAsk(convId(), (next.answers[0]?.other ?? '').trim(), { ...(askId ? { askId } : {}) }));
@@ -4873,6 +4935,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (!out.ok) setError(redactSecrets(out.error));
                   return true;
                 }
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 const closeKey = key.name === 'escape' || isKey(host.keys.back ?? [], key);
                 if (!closeKey) return true;
                 if (!(key.name === 'escape' && snap.canStop)) {
@@ -4884,6 +4947,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // A plugin's panel holds the keys while it is up, as the picker does: ↑/↓, Esc
               // and the plugin's own keys, nothing else — after a pending question or y/n.
               if (panelRef.current) {
+                if (isHelpKey(key) && !helpModalUp()) { setKeyHelp(true); return true; }
                 setError(null);
                 panelStep(commandPanelKey(panelRef.current, key));
                 return true;
@@ -4891,8 +4955,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // The picker holds the keys while it is up — after a pending question or
               // y/n, which are drawn over it and answered first.
               if (pickerRef.current) {
+                const p = pickerRef.current;
+                // `?` opens the key dialog while the filter (or the rename field) is
+                // empty; with text in it the character is the field's.
+                const pickerFieldEmpty = p.mode === 'rename' ? p.name === '' : p.filter === '';
+                if (isHelpKey(key) && pickerFieldEmpty && !helpModalUp()) { setKeyHelp(true); return true; }
                 setError(null); // a new key makes the last error stale; the action may set another
-                const step = pickerKey(pickerRef.current, key, chatWrapWidth(width));
+                const step = pickerKey(p, key, chatWrapWidth(width));
                 setPicker(step.state);
                 if (step.action) pickerAction(step.action);
                 return true;
@@ -4953,13 +5022,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // `f` grows the panel over the chat's whole area and back — the
                   // fullscreen holds these keys whatever the draft holds.
                   if (isKey(host.keys.diffFullscreen ?? [], key)) { toggleDiffFull(); return true; }
-                  // `?` opens the help of the keys that act here — the host's own help
-                  // modal, over its keys and the commands. The chat draws it over
-                  // itself while it is open (the chat's return, below).
-                  if (isKey(host.keys.diffHelp ?? [], key)) {
-                    (host.store as { help?: { setHelpModal?: (o: boolean) => void } }).help?.setHelpModal?.(true);
-                    return true;
-                  }
+                  // `?` opens the viewer's mini key dialog — the same one the other
+                  // screens open, over the modal whose keys it lists.
+                  if (isKey(host.keys.diffHelp ?? [], key) && !helpModalUp()) { setKeyHelp(true); return true; }
                   // The mark is the panel's own: `m` marks the file the cursor rests in
                   // reviewed, on its binding alone.
                   if (isKey(host.keys.diffMarkReviewed ?? [], key)) { markDiffReviewed(); return true; }
@@ -5268,6 +5333,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               // PgUp/PgDn and the wheel belong to the conversation's own scroll box (the
               // view's <ScrollBox> hears them itself).
+              // `?` on an empty field opens the chat's mini key dialog; with a draft it
+              // is the editor's own character.
+              if (isHelpKey(key) && inputRef.current === '' && bangLevelRef.current === 0 && !helpModalUp()) { setKeyHelp(true); return true; }
               // ── Everything else is EDITING, and that is flowtty's editor reducer: caret
               // motion by character, word and visual row, Home/End and the kill bindings
               // per line, a paste going in as ONE key with its line breaks kept (so a
@@ -5415,7 +5483,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             state: watchState(watchedNode, watching.ended),
             ended: watching.ended !== null,
             working: watchedNode?.status === 'working',
-            ask: watching.ask ? stopQuestion({ label: watching.label, below: watchedNode?.below ?? 0 }) : null,
+            ask: watching.ask ? stopQuestionYesNo({ label: watching.label, below: watchedNode?.below ?? 0 }) : null,
             request: watchAsk?.kind === 'confirm' && watchAskIsBlock ? { ...watchAsk.request, path: watchAsk.path } : null,
             question: watchAsk?.kind === 'ask' && watchAskIsBlock ? watchAsk.request.state : null,
             notice: watchAsk && !watchAskIsBlock ? `⏸ ${tooSmall(watchAsk)}` : elsewhere ? waitsText(offeredNow!, keyGlyph('escape')) : null,
@@ -5444,8 +5512,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // line the chat draws from something outside.
           const whereRow = badgeRowsRef.current.find((r) => r.id === (snap.sessionId ?? convId())) ?? null;
           const where = redactSecrets(whereNote(snap.project ?? cwdNow() ?? null, cwdNow() ?? null, whereRow?.title ?? '', whereRow ? sessionWhen(whereRow.updatedAt) : ''));
+          // The mini key dialog draws over the screen that holds the keys: the btw
+          // dialog and the fullscreen viewer draw their own copy over it instead.
+          const keyHelpOnChat = keyHelp
+            && !(snap.btwDialog && snap.btwDialog.btwId !== btwDismissed)
+            && !(diffOpenRef.current && diffFullRef.current)
+            && !(layout !== 'panel' && !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal);
           const chatProps: Record<string, unknown> = {
-            width, height, theme: host.config.theme, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
+            width, height, theme: host.config.theme, keyHelp: keyHelpOnChat, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
             // where `Esc again to exit` is.
             armedHint: (host.services as { armedHint?: string }).armedHint ?? '',
@@ -5564,10 +5638,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // reports hover (`ui.mouse` and `ui.hover`, read at start like the backend).
             hover: hoverEnabled(host.config as Record<string, unknown>),
             // A click on a row of the picker or a panel puts the cursor there, as ↑/↓
-            // would; ⏎ still opens.
+            // would; ⏎ still opens. A click that moves the cursor takes an armed `^x`
+            // away with it, as ↑/↓ do: the arm names the row it was set on.
             onPickRow: (index: number) => {
               const p = pickerRef.current;
-              if (p) { if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '' }); return; }
+              if (p) { if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '', armed: null }); return; }
               const q = panelRef.current;
               if (!q) return;
               const top = panelTop(q);
@@ -5737,6 +5812,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               question: chatProps.pendingQuestion as AskState | null,
               confirm: chatProps.pendingConfirm as ConfirmAsk | null,
               askWrap: room.wrap,
+              keyHelp,
             }) : null,
             btwDialog
               ? renderBtwDialog({
@@ -5750,6 +5826,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   askQuestion: chatProps.pendingQuestion as AskState | null,
                   askConfirm: chatProps.pendingConfirm as ConfirmAsk | null,
                   askWrap: room.wrap,
+                  keyHelp,
                 })
               : null,
             helpOpen
@@ -5757,7 +5834,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // The key rows: the SAME snapshot the modal took at open (`store.help`,
                   // set by core's help component) — one open, one list, however many
                   // copies of the frame draw it.
-                  (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: true, commands: host.commandRegistry, keys: host.keys, keyHints: (host.store as { help?: { keyHints?: string[] } }).help?.keyHints ?? [] }))
+                  (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: true, commands: host.commandRegistry, keys: host.keys, keyHints: (host.store as { help?: { keyHints?: string[] } }).help?.keyHints ?? [], keyHelp: !!(host.store as { help?: { keyHelp?: boolean } }).help?.keyHelp }))
               : null);
         };
       },

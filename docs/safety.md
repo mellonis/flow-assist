@@ -136,8 +136,9 @@ A shell that ends on its own while a program of its group is still running (one 
 output and went on) has that group ended too, and the journal's end line says `leftover`.
 
 A shell ends with its conversation: `/clear` and the close of the subagent that started it stop it
-(SIGTERM, SIGKILL after 2 seconds), and quitting kills it at once. Leaving a session with shells
-running asks whether to stop or keep them. If flow-assist is killed, its shells are not: the next start
+(SIGTERM, SIGKILL after 2 seconds), and quitting kills it at once. Leaving a session (`/new`, a picker
+switch, `/resume`, `/fork`) is silent and kills nothing: its shells keep running in the session left,
+which stays live and headless until that work is done. If flow-assist is killed, its shells are not: the next start
 lists the ones still alive with their pids and never stops them, since a pid may have been reused.
 
 ## Settings changed behind the app's back

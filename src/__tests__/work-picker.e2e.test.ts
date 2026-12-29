@@ -1,10 +1,10 @@
 // The work picker (`/work`, its `work` key and `↓` on an empty field): the session's live
 // subagents and background shells as a bottom strip, one tab each (docs/usage.md). Enter
 // opens what is under the cursor — a subagent's watch, a shell's output in the pager —
-// and ctrl+d stops a subagent or kills a shell after the picker's own y/n. The picker is
-// one-shot: Esc closes it back to the chat. The real app on the scripted model; the pause
-// before a parked request takes the keyboard is read from `askClock`, which the tests
-// move.
+// and ctrl+d twice stops a subagent or kills a shell: the first press arms the row and
+// the question stands in its place. The picker is one-shot: Esc closes it back to the
+// chat. The real app on the scripted model; the pause before a parked request takes the
+// keyboard is read from `askClock`, which the tests move.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -538,17 +538,18 @@ test('the strip stays while a watch is up: ↑↓ move its cursor, ⏎ switches 
   await rig.ui.press('left');
   await settle();
   expect(stripText(rig.ui)).toContain('hyn-go');
-  // ctrl+d is the strip's: it asks about the watched row and keeps both up.
+  // ctrl+d is the strip's: it arms the row under the cursor and keeps both up.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? y yes · n no'));
-  await rig.ui.press('n');
-  await settleUntil(() => !frameOf(rig.ui).includes('stop hyn-go?'));
+  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? ^d again'));
   expect(stripUp(rig.ui)).toBe(true);
   expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
-  // ↓ moves the strip's cursor without switching the watch.
+  // ↓ moves the strip's cursor without switching the watch, and takes the arm away: the
+  // question names the row it was asked for.
   await rig.ui.press('down');
   await settle();
   expect(marked(rig.ui, 'alk-go')).toBe(true);
+  expect(stripText(rig.ui)).toContain('hyn-go');
+  expect(stripText(rig.ui)).not.toContain('stop hyn-go?');
   expect(frameOf(rig.ui)).toContain('Flow Assist (scripted) · hyn-go');
   // ⏎ on the row already watched does nothing: no fresh watch, the watch stays.
   await rig.ui.press('up');
@@ -595,38 +596,39 @@ test('⏎ on another row switches the watch while the strip stays; x still asks 
   rig.ui.app.unmount();
 }, 20_000);
 
-test('with the watch\'s stop question and the strip\'s stop question both pending, y answers the strip\'s row and ↑↓ still move its cursor', async () => {
+test('the strip\'s armed row and the watch\'s stop question stand together; ↑↓ take the arm away and drop the watch\'s question', async () => {
   const rig = await boot([{ mark: 'HYN', kind: 'run' }, { mark: 'ALK', kind: 'run' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
   await spawn(rig, 1);
   await openByKey(rig.ui);
-  // Watch hyn-go; walk the strip's cursor to alk-go and ask the strip's stop question for
-  // it, then `x` asks the watch's own stop question for hyn-go: both stand.
+  // Watch hyn-go; walk the strip's cursor to alk-go and arm its stop question, then `x`
+  // asks the watch's own stop question for hyn-go: both stand.
   await rig.ui.press('return');
   await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
   await rig.ui.press('down');
   await settle();
   expect(marked(rig.ui, 'alk-go')).toBe(true);
   await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => stripText(rig.ui).includes('stop alk-go? y yes · n no'));
+  await settleUntil(() => stripText(rig.ui).includes('stop alk-go? ^d again'));
   await rig.ui.press('x');
   await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? y yes · n no'));
   expect(frameOf(rig.ui)).toContain('stop hyn-go? y yes · n no');
-  expect(stripText(rig.ui)).toContain('stop alk-go? y yes · n no');
-  // ↑↓ move the strip's cursor while both questions stand; the watch's stop question is
-  // dropped by the strip's key, the strip's question stays for its row.
+  expect(stripText(rig.ui)).toContain('stop alk-go? ^d again');
+  // ↑ moves the strip's cursor: the arm names its row, so it goes with the move, and the
+  // watch's stop question is dropped by the strip's own key.
   await rig.ui.press('up');
   await settle();
   expect(marked(rig.ui, 'hyn-go')).toBe(true);
-  expect(stripText(rig.ui)).toContain('stop alk-go? y yes · n no');
+  expect(stripText(rig.ui)).not.toContain('stop alk-go?');
+  expect(frameOf(rig.ui)).not.toContain('stop hyn-go?');
   await rig.ui.press('down');
   await settle();
-  // The pending question's row is the one under the cursor (it stands in alk-go's place).
-  expect(stripText(rig.ui).split('\n').some((r) => r.includes('› stop alk-go?'))).toBe(true);
-  // `y` answers the strip's pending question — its row (alk-go) is paused, the watched
-  // hyn-go is not stopped.
-  await rig.ui.press('y');
+  // The row the arm names is the one under the cursor: ^d twice pauses alk-go alone —
+  // the watched hyn-go is not stopped.
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => stripText(rig.ui).split('\n').some((r) => r.includes('› stop alk-go?')));
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle(10);
   expect(frameOf(rig.ui)).not.toContain('stop alk-go?');
   expect(frameOf(rig.ui)).not.toContain('◆ hyn-go stopped');
@@ -659,9 +661,16 @@ test('with both questions pending, Esc closes the strip with its question and ke
   await rig.ui.press('return');
   await settleUntil(() => frameOf(rig.ui).includes('Flow Assist (scripted) · hyn-go'));
   await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => stripText(rig.ui).includes('stop hyn-go? y yes · n no'));
+  await settleUntil(() => stripText(rig.ui).includes('stop hyn-go? ^d again'));
   await rig.ui.press('x');
-  await settleUntil(() => (frameOf(rig.ui).match(/stop hyn-go\? y yes · n no/g) ?? []).length >= 2);
+  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go? y yes · n no'));
+  expect(stripText(rig.ui)).toContain('stop hyn-go? ^d again');
+  expect(frameOf(rig.ui)).toContain('stop hyn-go? y yes · n no');
+  // The window passes while the strip is up: the question still stands, and Esc is the
+  // strip's still — the strip closes and the watch stays.
+  clock.t += 2000;
+  await settle(2);
+  expect(stripText(rig.ui)).toContain('stop hyn-go? ^d again');
   await rig.ui.press('escape');
   await settle();
   // The panel's own Esc closed the strip; the watch stays and both questions are gone.
@@ -679,35 +688,36 @@ test('with both questions pending, Esc closes the strip with its question and ke
   rig.ui.app.unmount();
 }, 20_000);
 
-test('ctrl+d kills a shell after its own y/n', async () => {
+test('ctrl+d twice kills a shell, and the arm is the row it names', async () => {
   const rig = await boot();
   await rig.ui.press('F');
   await shell(rig.ui, 'sleep 60 &', 'sh-1');
   await shell(rig.ui, 'sleep 60 &', 'sh-2');
   await openByKey(rig.ui);
-  // The cursor starts on the first row a key runs — sh-1; ctrl+d asks in its row's place.
+  // The cursor starts on the first row a key runs — sh-1; the first ctrl+d arms its row
+  // and the question says what the second one does. The job runs on meanwhile.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
-  expect(frameOf(rig.ui)).toMatch(/kill sh-1\? y yes · n no/);
-  // `n` cancels: the job is alive and the row is back to its state.
-  await rig.ui.press('n');
-  await settleUntil(() => !frameOf(rig.ui).includes('kill sh-1'));
-  expect(frameOf(rig.ui)).toContain('sh-1 · sleep 60');
-  expect(frameOf(rig.ui)).toContain('running — this chat');
-  // ctrl+d again asks, and ctrl+d drops the question the same key asked: the chord
-  // stays the panel's through the whole exchange — nothing arms the exit, and the job
-  // is alive.
-  await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => frameOf(rig.ui).includes('kill sh-1'));
-  await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => !frameOf(rig.ui).includes('kill sh-1'));
-  expect(frameOf(rig.ui)).toContain('sh-1 · sleep 60');
-  // ctrl+d, a row away, `y`: the question is answered for the job it NAMES — sh-1 dies
-  // and sh-2 goes on (a cursor moved elsewhere never kills the wrong job).
-  await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => frameOf(rig.ui).includes('kill sh-1'));
+  expect(frameOf(rig.ui)).toMatch(/kill sh-1\? \^d again/);
+  expect(stripText(rig.ui)).toContain('Shells (2)');
+  // ↓ moves the cursor to sh-2 and takes the arm away: sh-1's row is its own state again
+  // and the job is alive.
   await rig.ui.press('down');
-  await rig.ui.press('y');
+  await settleUntil(() => !frameOf(rig.ui).includes('kill sh-1'));
+  expect(marked(rig.ui, 'sh-2')).toBe(true);
+  expect(stripText(rig.ui)).toContain('sh-1 · sleep 60');
+  // ctrl+d on another row arms THAT row: the question names the job it would kill, and
+  // sh-1 is still running.
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => frameOf(rig.ui).includes('kill sh-2? ^d again'));
+  expect(stripText(rig.ui)).toContain('Shells (2)');
+  // ↑ back to sh-1 takes sh-2's arm away with the cursor, and ctrl+d, ctrl+d kills sh-1:
+  // a cursor moved elsewhere never kills the wrong job.
+  await rig.ui.press('up');
+  await settleUntil(() => !frameOf(rig.ui).includes('kill sh-2?'));
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => frameOf(rig.ui).includes('kill sh-1? ^d again'));
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
   // The kill ends sh-1, and the person's own kill is read at once: the row leaves the
   // tree and the strip, the tab counts what is left and sh-2 works on.
   await settleUntil(() => stripText(rig.ui).includes('Shells (1)') && !stripText(rig.ui).includes('sh-1'));
@@ -724,16 +734,16 @@ test('a shell that ended under the question is not killed twice', async () => {
   await rig.ui.press('F');
   await shell(rig.ui, 'sleep 2 &', 'sh-1');
   await openByKey(rig.ui);
-  // ctrl+d asks for the running job, in its row's place.
+  // ctrl+d arms the running job's row, in its place.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => frameOf(rig.ui).includes('kill sh-1? y yes · n no'));
+  await settleUntil(() => frameOf(rig.ui).includes('kill sh-1? ^d again'));
   // The job ends by itself while its question is up; the end is told (the toast), and the
   // question still stands for the row it names.
   await settleUntil(() => frameOf(rig.ui).includes('sh-1 exited 0'), 900);
-  expect(stripText(rig.ui)).toContain('kill sh-1? y yes · n no');
-  // `y` answers the question, finds the job ended, and says so: nothing is killed and
-  // the row keeps the state it ended in.
-  await rig.ui.press('y');
+  expect(stripText(rig.ui)).toContain('kill sh-1? ^d again');
+  // The second ctrl+d answers the question, finds the job ended, and says so: nothing is
+  // killed and the row keeps the state it ended in.
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
   expect(frameOf(rig.ui)).toContain('it has ended — nothing to kill');
   expect(frameOf(rig.ui)).not.toContain('kill sh-1?');
@@ -746,35 +756,34 @@ test('a shell that ended under the question is not killed twice', async () => {
   rig.ui.app.unmount();
 }, 20_000);
 
-test('ctrl+d stops a subagent after its question, and y names it', async () => {
+test('ctrl+d twice stops a subagent inside the window, and a press past it arms again', async () => {
   const rig = await boot([{ mark: 'HYN', kind: 'run' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
   await openByKey(rig.ui);
-  // The cursor starts on the tab's first row; ctrl+d asks in that row's place, naming it.
+  // The cursor starts on the tab's first row; the first ctrl+d arms it in its place and
+  // the node is still at work.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
-  expect(frameOf(rig.ui)).toContain('stop hyn-go? y yes · n no');
+  expect(frameOf(rig.ui)).toContain('stop hyn-go? ^d again');
   expect(stripText(rig.ui)).not.toContain('running —');
-  // `n` cancels: the subagent is still at work and the row is back to its state.
-  await rig.ui.press('n');
-  await settleUntil(() => !frameOf(rig.ui).includes('stop hyn-go'));
-  expect(frameOf(rig.ui)).toContain('hyn-go');
   expect(rig.children[0]!.held).toBe(true);
-  // ctrl+d again asks, and the ctrl+d that asked drops the question: the chord stays the
-  // panel's through the whole exchange, and nothing arms the exit.
+  // The window passes while nothing is pressed: the question still stands — the arm is
+  // the draw's, the window the key's — and the press after it arms afresh instead of
+  // firing (the chord stays the panel's through the whole exchange and nothing arms the
+  // exit).
+  clock.t += 2000;
+  await settle(2);
+  expect(frameOf(rig.ui)).toContain('stop hyn-go? ^d again');
+  expect(rig.children[0]!.held).toBe(true);
   await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go'));
+  await settle();
+  expect(frameOf(rig.ui)).toContain('stop hyn-go? ^d again');
+  expect(rig.children[0]!.held).toBe(true);
+  // The second press inside the window: the node is paused with what it started; its
+  // row goes on being a live one — asleep, which the strip folds and counts beside the
+  // tab while the panel stays up and follows the work.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => !frameOf(rig.ui).includes('stop hyn-go'));
-  expect(frameOf(rig.ui)).toContain('hyn-go');
-  expect(frameOf(rig.ui)).not.toContain('^d again');
-  // ctrl+d, then `y`: the node is paused with what it started; its row goes on being a
-  // live one — asleep, which the strip folds and counts beside the tab while the panel
-  // stays up and follows the work.
-  await rig.ui.backend.press({ name: 'd', ctrl: true });
-  await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go'));
-  await rig.ui.press('y');
   await settle(6);
   expect(frameOf(rig.ui)).toContain('◆ hyn-go stopped:');
   await settleUntil(() => stripText(rig.ui).includes('Subagents (0 +1)'));
@@ -790,7 +799,7 @@ test('ctrl+d stops a subagent after its question, and y names it', async () => {
   rig.ui.app.unmount();
 }, 20_000);
 
-test('the strip\'s stop names what the node started, and y pauses the whole subtree as the person', async () => {
+test('the strip\'s stop names what the node started, and ^d twice pauses the whole subtree as the person', async () => {
   const rig = await boot([{ mark: 'TREE', kind: 'tree' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
@@ -804,12 +813,12 @@ test('the strip\'s stop names what the node started, and y pauses the whole subt
   // ctrl+d on the subagent's row asks for it AND the work it started.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
-  expect(stripText(rig.ui)).toContain('stop tree-go and 1 below it? y yes · n no');
+  expect(stripText(rig.ui)).toContain('stop tree-go and 1 below it? ^d again');
   expect(stripText(rig.ui)).not.toContain('tree-go · ');
-  // `y` pauses the subtree as the person: both rows sleep where they stood, and the
-  // child's journal says so — a stopped child's chat row is read with the person's next
-  // message, so the transcript has the parent's row only.
-  await rig.ui.press('y');
+  // The second ctrl+d pauses the subtree as the person: both rows sleep where they stood,
+  // and the child's journal says so — a stopped child's chat row is read with the
+  // person's next message, so the transcript has the parent's row only.
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settleUntil(() => frameOf(rig.ui).includes('◆ tree-go stopped:'));
   expect(frameOf(rig.ui)).toContain('◆ tree-go stopped:');
   await settleUntil(() => stripText(rig.ui).includes('Subagents (0 +2)'));
@@ -824,7 +833,7 @@ test('the strip\'s stop names what the node started, and y pauses the whole subt
   rig.ui.app.unmount();
 }, 20_000);
 
-test('a task that sleeps under its question is not stopped twice', async () => {
+test('a task that sleeps under its armed row keeps its question, and a cursor move takes the arm away', async () => {
   const rig = await boot([{ mark: 'QUIET', kind: 'quiet' }, { mark: 'HYN', kind: 'run' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
@@ -843,30 +852,39 @@ test('a task that sleeps under its question is not stopped twice', async () => {
   expect(marked(rig.ui, 'quiet-go › gamma one')).toBe(true);
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
-  expect(frameOf(rig.ui)).toContain('stop gamma one? y yes · n no');
+  expect(frameOf(rig.ui)).toContain('stop gamma one? ^d again');
   // The task answers and sleeps while its question is up: the tab counts the rows it
   // shows and the two it folds, and the question stands for the row it names.
   task.release();
   await settle(6);
   await settleUntil(() => stripText(rig.ui).includes('Subagents (1 +2)'));
-  expect(stripText(rig.ui)).toContain('stop gamma one? y yes · n no');
+  expect(stripText(rig.ui)).toContain('stop gamma one? ^d again');
   expect(stripText(rig.ui)).not.toContain('gamma one ·');
   // The question's row stands where the row it names was folded from — the tab's second
   // row — and the cursor followed its row there.
   expect(marked(rig.ui, 'stop gamma one?')).toBe(true);
-  // The counts are live work and the question stands beside what is left. While the
-  // question stands the tabs' arrows are not offered — the hint says the question's keys
-  // and the rows' move, never `←→ tabs`, which would do nothing.
+  // The counts are live work and the question stands beside what is left; the strip's
+  // keys act on the row under the cursor as they always do.
   expect(stripText(rig.ui)).toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
-  expect(stripText(rig.ui)).toContain(`${keyGlyph('ctrl+d')} cancel`);
-  expect(stripText(rig.ui)).not.toContain('tabs');
-  // `y` answers the row the question NAMES: the sleeping task is paused where it is, and
-  // the live subagent the cursor moves to is not the one touched. (The `has ended —
-  // nothing to stop` refusal is the close lifecycle's, for a row of a node that ended.)
+  expect(stripText(rig.ui)).toContain(`${keyGlyph('ctrl+d')} stop/kill`);
+  expect(stripText(rig.ui)).toContain(`${keyGlyph('left')}${keyGlyph('right')} tabs`);
+  // ↑ moves the cursor to the live subagent: the arm names its row, so it goes with the
+  // move — the sleeping task is left as it is.
   await rig.ui.press('up');
   await settle();
   expect(marked(rig.ui, 'hyn-go')).toBe(true);
-  await rig.ui.press('y');
+  expect(frameOf(rig.ui)).not.toContain('stop gamma one');
+  // `a` shows the quiet rows again and ↑ walks to the sleeping task: ^d twice pauses it
+  // where it is, and the live subagent beside it is not the one touched.
+  await rig.ui.press('a');
+  await settleUntil(() => stripText(rig.ui).includes('gamma one'));
+  expect(marked(rig.ui, 'hyn-go')).toBe(true);
+  await rig.ui.press('up');
+  await settle();
+  expect(marked(rig.ui, 'quiet-go › gamma one')).toBe(true);
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
+  await settleUntil(() => stripText(rig.ui).includes('stop gamma one? ^d again'));
+  await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle(6);
   expect(frameOf(rig.ui)).not.toContain('stop gamma one');
   expect(frameOf(rig.ui)).toContain('hyn-go');

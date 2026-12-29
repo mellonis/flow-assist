@@ -230,9 +230,9 @@ test('a session deleted from the picker is no longer counted', async () => {
   ui.backend.press({ name: 's', ctrl: true });
   await settle(4);
   await ui.press('down');
-  ui.backend.press({ name: 'x', ctrl: true });
+  ui.backend.press({ name: 'x', ctrl: true }); // the first press arms the row
   await settle(4);
-  await ui.press('y');
+  ui.backend.press({ name: 'x', ctrl: true }); // the second, inside the window, deletes it
   await settle(4);
   expect(frameOf(ui)).toContain('Deleted «session A question»');
   await ui.press('escape');

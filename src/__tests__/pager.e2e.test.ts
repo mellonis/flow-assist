@@ -34,7 +34,7 @@ const click = async (ui: Ui, y: number, x = 12) => {
   await settle(6);
 };
 // The pager's own hint line — what says it is on screen.
-const PAGER_HINT = 'the wheel scroll · Esc close';
+const PAGER_HINT = 'PgUp/PgDn scroll · Esc close';
 const pagerUp = (ui: Ui) => ui.backend.lastFrame.includes(PAGER_HINT);
 // Where the chat's frame starts: the row and column of its top-left corner.
 function corner(frame: string): { row: number; col: number } {

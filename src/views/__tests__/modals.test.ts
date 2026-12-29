@@ -12,9 +12,10 @@ import { diffFileKey, type DiffSection, type FileDiff } from '../../assistant/wo
 import { lastTurnChanges } from '../../assistant/turn-diff.js';
 import { askKey, askStart, type AskState } from '../../assistant/ask.js';
 import { keyGlyph } from '../../playback/keys.js';
+import { HELP_KEY } from '../hints.js';
 import { bumpViewRevision } from '../../assistant/views.js';
 import { cellWidth, cutLeft, headClusters } from '../../cells.js';
-import { pickerStart } from '../../assistant/session-picker.js';
+import { PICKER_ARMED_MS, pickerStart } from '../../assistant/session-picker.js';
 import type { SessionRow } from '../../assistant/sessions.js';
 import type { ChatMsg } from '../../assistant/conversation-types.js';
 
@@ -1222,7 +1223,9 @@ test('a long log says where you are and how to move', async () => {
   // The title counts exactly the rows the window shows, over the whole log.
   expect(backend.lastFrame).toContain(`Log · ${first}–${last} of 40`);
   expect(nums.length).toBe(last - first + 1); // one line per row, none hidden
-  expect(backend.lastFrame).toContain(`${keyGlyph('up')}${keyGlyph('down')} a line · ${keyGlyph('pageup')}/${keyGlyph('pagedown')} a page · the wheel · Home/End · ${keyGlyph('escape')} close`);
+  // The row keeps the tokens that fit whole at this width — the way out next to the
+  // arrows — and ends with `? keys`; the rest of the table lives in the dialog.
+  expect(backend.lastFrame).toContain(`${keyGlyph('up')}${keyGlyph('down')} a line · ${keyGlyph('escape')} close · ${keyGlyph('pageup')}/${keyGlyph('pagedown')} a page · ${HELP_KEY} keys`);
   handle.unmount();
 });
 
@@ -1858,7 +1861,79 @@ test('the session picker draws one row per session — title, whose it is, size,
   expect(frame).toMatch(/Held elsewhere\s+in use elsewhere\s+.*500 B · 1 msg\b/);
   expect(frame).toContain('3.0 MB · 2 msgs');
   expect(frame).toContain('filter ❯');
-  expect(frame).toContain('↑↓ pick · ⏎ open · Esc close · ⇥ project · ^n new · ^r rename · ^p move · ^x delete');
+  // The drawn row is the tokens that fit whole at this width; the rest of the
+  // picker's table lives in the `?` dialog.
+  for (const token of ['↑↓ pick', '⏎ open', 'Esc close', '⇥ project', '^n new', '^r rename', '^p move', '^a archive', '? keys']) {
+    expect(frame).toContain(token);
+  }
+  expect(frame).not.toContain('^x delete');
+  handle.unmount();
+  // The mini key dialog lists the whole table, `^x delete` included.
+  const opened = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(PICKER_ROWS), keyHelp: true }), backend);
+  expect(backend.lastFrame).toContain('Keys');
+  for (const token of ['↑↓', 'pick', '⏎', 'open', 'Esc', 'close', '⇥', 'project', '^n', 'new', '^r', 'rename', '^p', 'move', '^a', 'archive', '^x', 'delete']) {
+    expect(backend.lastFrame).toContain(token);
+  }
+  expect(backend.lastFrame).toMatch(/\^x\s+delete/);
+  expect(backend.lastFrame).toMatch(/\^a\s+archive/);
+  opened.unmount();
+});
+
+// The archived scope is reached by Tab: its own heading, the archived rows' mark and
+// the one key that reverses the archive.
+test('the archived scope heads its count, marks each row with when it was archived, and names ^a unarchive', async () => {
+  const backend = new TestBackend(100, 24);
+  const rows: SessionRow[] = [
+    ...PICKER_ROWS,
+    { id: '2026-09-22T10-00-00-dddd', title: 'Put away one', updatedAt: '2026-09-22T10:00:00.000Z', turns: 2, bytes: 1024, lock: 'free', status: 'idle', text: '', dir: '/s', project: null, archived: '2026-09-26T08:00:00.000Z' },
+  ];
+  const archived = { ...pickerStart(rows), scope: 'archived' as const };
+  let handle = await render(h(renderChatModal, { ...baseChat, width: 100, now: Date.parse('2026-09-27T12:00:00.000Z'), picker: archived }), backend);
+  const frame = backend.lastFrame;
+  expect(frame).toContain('Sessions · archived · 1');
+  expect(frame).toContain('Put away one');
+  expect(frame).toMatch(/Put away one\s+archived 2026-09-26/);
+  expect(frame).not.toContain('The current one');
+  expect(frame).toContain('^a unarchive');
+  expect(frame).toMatch(/⇥ all/);
+  // The archived scope offers neither `⏎ open` nor `^p move`: both refuse there.
+  expect(frame).not.toContain('⏎ open');
+  expect(frame).not.toContain('^p move');
+  handle.unmount();
+  // Nothing archived yet: the scope says so, and the hint still offers the way back.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), scope: 'archived' } }), backend);
+  expect(backend.lastFrame).toContain('Sessions · archived · 0');
+  expect(backend.lastFrame).toContain('No archived sessions.');
+  handle.unmount();
+  // The `all` scope counts its own rows alone, and draws no archived row.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(rows) }), backend);
+  expect(backend.lastFrame).toContain('Sessions · all · 3');
+  expect(backend.lastFrame).not.toContain('Put away one');
+  expect(backend.lastFrame).toContain('^a archive');
+  handle.unmount();
+});
+
+// Every session archived and nothing live: neither `all` nor `project` claims there are
+// no saved sessions — each names the archived scope and the Tab presses that reach it.
+test('when every session is archived, the all and project scopes point at the archived scope', async () => {
+  const backend = new TestBackend(100, 24);
+  const rows: SessionRow[] = [
+    { id: '2026-09-22T10-00-00-dddd', title: 'Put away one', updatedAt: '2026-09-22T10:00:00.000Z', turns: 2, bytes: 1024, lock: 'free', status: 'idle', text: '', dir: '/s', project: '/p/app', archived: '2026-09-26T08:00:00.000Z' },
+  ];
+  let handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(rows, '/p/app') }), backend);
+  let frame = backend.lastFrame;
+  expect(frame).toContain('Sessions · all · 0');
+  expect(frame).not.toContain('No saved sessions yet.');
+  expect(frame).toContain('No live sessions yet — ⇥⇥ shows archived 1');
+  handle.unmount();
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(rows, '/p/app'), scope: 'project' as const } }), backend);
+  frame = backend.lastFrame;
+  expect(frame).not.toContain('No saved sessions yet.');
+  expect(frame).toContain('No sessions in this project yet — ⇥ shows archived 1');
+  handle.unmount();
+  // No sessions at all still says so.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart([], '/p/app') }), backend);
+  expect(backend.lastFrame).toContain('No saved sessions yet.');
   handle.unmount();
 });
 
@@ -1918,7 +1993,7 @@ test("each row says its status in a word: this chat's while it works or waits, d
   h2.unmount();
 });
 
-test('the picker counts what the filter shows, says when nothing matches, and asks y/n before a delete', async () => {
+test('the picker counts what the filter shows, says when nothing matches, and says which row a second ^x deletes', async () => {
   const backend = new TestBackend(100, 24);
   const filtered = { ...pickerStart(PICKER_ROWS), filter: 'zebra', caret: 5 };
   let handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: filtered }), backend);
@@ -1929,15 +2004,32 @@ test('the picker counts what the filter shows, says when nothing matches, and as
   handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...filtered, filter: 'nothing-here' } }), backend);
   expect(backend.lastFrame).toContain('Nothing matches «nothing-here»');
   handle.unmount();
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, mode: 'delete' as const } }), backend);
-  expect(backend.lastFrame).toContain('Delete «An idle one»? y deletes it for good · n keeps it');
+  // An armed `^x` names the row it would delete, and the hint row stands — the list's
+  // keys are on it in every list view. The line lasts while the arm does: at the window's
+  // end the redraw has nothing to say.
+  const now = 1000;
+  const armed = { id: '2026-09-23T10-00-00-cccc', at: now };
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed } }), backend);
+  expect(backend.lastFrame).toContain('^x again to delete «An idle one»');
+  expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
+  handle.unmount();
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now: now + PICKER_ARMED_MS, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed } }), backend);
+  expect(backend.lastFrame).not.toContain('again to delete');
+  handle.unmount();
+  // A notice speaks instead of the arm, and an arm whose row is gone draws nothing.
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed, notice: 'Deleted «An idle one»' } }), backend);
+  expect(backend.lastFrame).toContain('Deleted «An idle one»');
+  expect(backend.lastFrame).not.toContain('again to delete');
+  handle.unmount();
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: 'gone', at: now } } }), backend);
+  expect(backend.lastFrame).not.toContain('again to delete');
   handle.unmount();
 });
 
 // A docked panel is as narrow as 42 columns (the default right panel on a 120-column
 // terminal): the title still shows on a row older than today, the way out stays on the
-// hint row, and a long title never pushes the y/n keys off the delete line.
-test('the picker keeps the title, Esc and the y/n keys in a 42-column docked panel', async () => {
+// hint row, and a long title is cut so the armed `^x` line keeps its key and its row.
+test('the picker keeps the title, Esc and the armed line in a 42-column docked panel', async () => {
   const now = Date.parse('2026-09-25T12:00:00.000Z');
   const backend = new TestBackend(42, 24);
   let handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2 } }), backend);
@@ -1946,13 +2038,15 @@ test('the picker keeps the title, Esc and the y/n keys in a 42-column docked pan
   expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
   handle.unmount();
   const long = PICKER_ROWS.map((r, i) => (i === 2 ? { ...r, title: 'A very long session title that would never fit in a narrow docked panel at all' } : r));
-  handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(long), cursor: 2, mode: 'delete' as const } }), backend);
-  expect(backend.lastFrame).toMatch(/Delete «A very.*…»\?/);
-  expect(backend.lastFrame).toContain('y deletes it for good · n keeps it');
+  const armed = { id: '2026-09-23T10-00-00-cccc', at: now };
+  handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(long), cursor: 2, armed } }), backend);
+  expect(backend.lastFrame).toContain('^x again to delete «A very');
+  expect(backend.lastFrame).toMatch(/again to delete «A very.*…»/);
+  for (const line of backend.lastFrame!.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(42);
   handle.unmount();
   const wide = new TestBackend(100, 24);
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(long), cursor: 2, mode: 'delete' as const } }), wide);
-  expect(wide.lastFrame).toMatch(/Delete «A very.*…»\? y deletes it for good · n keeps it/);
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(long), cursor: 2, armed } }), wide);
+  expect(wide.lastFrame).toMatch(/\^x again to delete «A very.*…»/);
   handle.unmount();
 });
 
@@ -3803,13 +3897,13 @@ test('the hint row carries the caps', async () => {
   // the FIXED key's (`esc close`, as the design draws it); the action's binding keeps
   // working but is not what this row names.
   expect(drawn.frame).toContain('↑↓ file');
-  expect(drawn.frame).toContain('? see all');
+  expect(drawn.frame).toContain('? keys');
   expect(drawn.frame.toLowerCase()).toContain('esc close');
   expect(drawn.frame).not.toContain('q close');
   drawn.handle.unmount();
   // A segment whose cap is absent is dropped — the row never spells a key of its own.
   const bare = await diffFrame({ sections: [section], collapsed: new Set(), cursor: null, caps: {} });
-  expect(bare.frame).not.toContain('see all');
+  expect(bare.frame).not.toContain('? keys');
   expect(bare.frame).not.toContain('reviewed');
   expect(bare.frame).not.toContain('one file');
   expect(bare.frame).not.toContain('change ·');
@@ -3941,7 +4035,7 @@ test("the body scrolls on the caller's word", async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   const afterPage = seen();
   // One page is one viewport — ten rows here: the box's twelve less its frame (the
-  // caps are empty, so the hint row draws nothing and the list takes the height).
+  // caps are empty, so no hint row stands and the list takes the rest).
   expect(afterPage[0]).toBe(15);
   handle.unmount();
 });

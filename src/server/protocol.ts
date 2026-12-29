@@ -1106,12 +1106,16 @@ export interface BrainClient {
   // brain still runs (or one of its own locks) is never renamed away from under it.
   // `rename` sets a live conversation's title through the conversation, so its own saves
   // keep it; `moveToProject` moves a parked session into `project`'s mirror (`null` — the
-  // top level); `remove` deletes a parked session and its journal. Each answers the write
-  // family's fate — `{ ok: true }` or `{ refused }` in the brain's own words — so a lost
-  // brain reads differently from a held session.
+  // top level); `remove` deletes a parked session and its journal; `archive` compresses a
+  // parked session's journals and stamps its state file archived, and `unarchive` puts the
+  // journals back and drops the stamp. Each answers the write family's fate —
+  // `{ ok: true }` or `{ refused }` in the brain's own words — so a lost brain reads
+  // differently from a held session.
   rename(id: string, title: string): Promise<WriteOutcome>;
   moveToProject(id: string, project: string | null): Promise<WriteOutcome>;
   remove(id: string): Promise<WriteOutcome>;
+  archive(id: string): Promise<WriteOutcome>;
+  unarchive(id: string): Promise<WriteOutcome>;
   // A fresh session of the brain's own, named by the id this client uses for it: the first
   // message, the first save and the close all name that id. The session starts on its
   // fresh rows (what the memory keeps across a clear), declared nothing, and carries what

@@ -359,7 +359,7 @@ test('a pager open when the settings y/n is asked is still open under it', async
   // The shell has ended, so the strip folds its row until `a` shows every row.
   await ui.press('a');
   await ui.press('return');
-  const hint = 'the wheel scroll · Esc close';
+  const hint = 'PgUp/PgDn scroll · Esc close';
   await settleUntil(() => frameOf(ui).includes(hint));
   expect(frameOf(ui)).toContain(hint);
   // The file changes outside the app; the held round goes on and the next request is

@@ -3,6 +3,42 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+- **Archive sessions: `^a` in the picker and a third Tab scope.** `^a` archives the row
+  under the cursor in `all`/`project` on one press (no confirmation — it is reversible)
+  and unarchives it in the archived scope. Tab cycles `all → project → archived → all`;
+  each scope counts and filters its own rows, and an archived row never appears in the
+  other two. An archived row is marked `archived <when>`, refuses `⏎` (`"<title>" is
+  archived — ^a unarchives it`) and `^p` (`"<title>" is archived — unarchive it first`),
+  while rename and delete still work on it. Archiving leaves the state file in place
+  (additive `archivedAt`, every other field untouched) and gzips the journal and every
+  `.sub` journal in place; unarchiving restores them byte for byte and drops the stamp,
+  so the session opens as it was left. Archived sessions do not count as done/waiting,
+  are nobody's peer, are skipped by the start screen's continuation, by `/resume`'s list
+  and by `sessions.keep` pruning; `/usage` is untouched. Archive/unarchive refuse a session
+  another process holds, this chat's own, and one still open here, in the words
+  delete/move use.
+- **Destructive keys take a second press.** The session picker's `^x` arms the row on
+  the first press — the notice row says `^x again to delete «title»` — and a second `^x`
+  on the same row within 2 s deletes it; any other key, or a click that moves the
+  cursor, takes the arm away, and a press past the window arms afresh. In the work strip
+  `^d` arms the row (`stop review and 2 below it? ^d again`, `kill sh-3? ^d again`) and a
+  second `^d` on that row within 2 s stops the subagent with what it started or kills
+  the shell; the `y`/`n` answer there is gone, and a cursor move, `⏎`, `a` or a tab
+  switch disarms. `/status`'s `x` then `y` and the watch's own stop ask keep
+  `y yes · n no`; a y/n the model asks is unchanged.
+- **Hint rows fit whole tokens and `? keys` opens a mini key dialog.** Each screen's
+  hint row is built from its own `cap label` table and keeps only whole tokens that fit
+  in the row width, with `? keys` always last and reserved; a narrow panel drops later
+  keys instead of cutting a token. `?` opens a small `Keys` dialog listing that screen's
+  full table, one `cap label` row each (scrolling when tall, `Esc close` at the bottom);
+  `Esc` or `?` closes it and every other key, the mouse included, belongs to it while it
+  is up. On a screen with a text field or filter (`/sessions` filter/rename field, a
+  question's typing field, the chat field) `?` opens the dialog only while the field is
+  empty, otherwise it types. The `/diff` viewer's help key (bound to `?` by default,
+  `config set keys.diffHelp`) opens the same dialog instead of the big help modal and
+  its hint row draws the binding's cap.
 ## 0.2.5 — 2026-12-28
 
 - **A repeated tool call ends the turn instead of running to `ai.maxRounds`.**

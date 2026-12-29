@@ -196,14 +196,18 @@
   conversation's label>` (`this chat` for the session's own), ended rows sinking below the
   running ones and folded by default (`a` shows every row and folds them back). Its ⏎
   opens the kept output in that same pager — the read that marks an ended job read, so its
-  live `/status` row gives way to the ended list — and its `ctrl+d` asks `kill sh-N?
-  y yes · n no` in the row's place and `y` is `killJob(job, 'person')` through the
-  registry's own path, never a shell string on a command line. The rows are read at
+  live `/status` row gives way to the ended list — and its `ctrl+d` takes two presses:
+  the first replaces the row with `kill sh-N? ^d again` (`stopQuestion`), and a second
+  `^d` on that row inside `ARM_MS` (2 s) is `killJob(job, 'person')` through the
+  registry's own path, never a shell string on a command line; a press past the window
+  arms the row again, and a cursor move (or `⏎`, `a`, a tab switch) disarms. The same
+  `^d` twice stops a subagent with everything it started (the stop `/status` asks with
+  `x` then `y`, and the watch's own stop ask, keep `y yes · n no`). The rows are read at
   every draw, so a state follows the job. `↑` on its first row closes the strip as Esc does,
   whatever the list holds (deeper it only moves); the strip stays while the job's output or
   a watched child is on screen, its own keys acting on it first, and Esc or ↑ on its first
   row closes the strip and the view under it (Esc on the strip's own stop question closes
-  the strip and keeps the view).
+  the strip and keeps the view — `PanelSpec.asking`).
   Leaving a session (`/new`, a picker switch, `/resume n`, `/fork`) never asks and never
   kills: the switch is taken at once, and the shells run on in the session left. A left
   session with running jobs — its own or a subagent's — stays live and headless, shown
