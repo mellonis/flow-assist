@@ -5,6 +5,7 @@
 
 import { addTrigger, chatHoldsKeys } from '../loader/registry.js';
 import { keyId } from '../playback/keys.js';
+import { HELP_KEY } from '../views/hints.js';
 import type { Make } from '../loader/plugin.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
@@ -50,6 +51,9 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
           // the log-tick re-render channel lives on the host side — here we keep only
           // the modal state.
           const [logModal, setLogModalState] = ui.useState(false);
+          // The mini key dialog over the log: `?` opens it, Esc or `?` closes it and
+          // every other key is swallowed while it is up.
+          const [keyHelp, setKeyHelp] = ui.useState(false);
           // What the footer reads (`store.log.open`) is patched HERE, synchronously: the
           // host draws its footer before this component re-renders, so a value assigned
           // during render is one frame stale — `l log` would stay up over the open log.
@@ -57,6 +61,7 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
             const store = host.store as Record<string, any>;
             store.log = { ...(store.log ?? {}), open };
             setLogModalState(open);
+            if (!open) setKeyHelp(false);
             // …and the host is told, or its footer keeps the hint of the state before.
             host.notify();
           };
@@ -69,6 +74,12 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
               // (`keyId` folds Shift into a character — `L` is Shift+l — and keeps it on
               // a named key — `shift+up` is not `up`).
               const plain = keyId({ name: key.name, ctrl: key.ctrl, meta: key.meta, shift: key.shift }) === key.name;
+              // The key dialog holds the keyboard: Esc or `?` closes it, every other key
+              // is swallowed.
+              if (keyHelp) {
+                if (plain && (key.name === 'escape' || key.name === HELP_KEY)) { setKeyHelp(false); host.notify(); }
+                return true;
+              }
               // Esc is the log's over the typing: it closes it wherever the keyboard is,
               // and the keyboard stays with its holder.
               if (plain && key.name === 'escape') { setLogModal(false); return true; }
@@ -79,6 +90,8 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
               // into the field and the log reads on beside it — the designed
               // coexistence, `L` included.
               if (chatHoldsKeys(host.store)) return false;
+              // `?` opens the log's own mini key dialog.
+              if (plain && key.name === HELP_KEY) { setKeyHelp(true); host.notify(); return true; }
               // At its own door the log closes by the key that opened it — whatever
               // `log` is bound to now, not a letter written here — and by q; every
               // other key is swallowed with it. A chord is a different key: while the
@@ -110,6 +123,7 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
             theme: host.config.theme,
             logs: (host.services as Record<string, unknown>).logs,
             revision: (host.services as { log: { revision(): number } }).log.revision(),
+            keyHelp,
           });
           return logModal ? tree : null;
         };

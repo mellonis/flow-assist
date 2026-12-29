@@ -119,10 +119,11 @@ test('the wheel scrolls the log window, a flick runs its count', async () => {
 });
 
 test("every key the log's hint row advertises acts", async () => {
-  // The hint is an exact string; every key it names does what its label says — and
-  // at the STEP the label names: the arrows a line, the page keys a page.
+  // The hint row drawn at this width keeps the tokens that fit whole; every key it
+  // names does what its label says — and at the STEP the label names: the arrows a
+  // line, the page keys a page.
   const CAP = { upDown: `${keyGlyph('up')}${keyGlyph('down')}`, page: `${keyGlyph('pageup')}/${keyGlyph('pagedown')}`, esc: keyGlyph('escape') };
-  const hint = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const hint = `${CAP.upDown} a line · ${CAP.esc} close · ${CAP.page} a page · ${keyGlyph({ name: '?' })} keys`;
   const ui = await bootApp(new ScriptedModel(), 100, 22);
   fillLog(ui);
   await ui.press('L');
@@ -145,6 +146,14 @@ test("every key the log's hint row advertises acts", async () => {
   await ui.press('end');
   expect(topLine(ui.backend.lastFrame)).toBe(start); // End — the newest line, at the bottom
   expect(bottomLine(ui.backend.lastFrame)).toBe(39);
+  // `?` opens the mini key dialog over the log; Esc closes it and leaves the log up.
+  await ui.press('?');
+  expect(ui.backend.lastFrame).toContain('╭─ Keys');
+  expect(ui.backend.lastFrame).toMatch(/PgUp\/PgDn\s+a page/);
+  expect(ui.backend.lastFrame).toMatch(/Home\/End\s+the ends/);
+  await ui.press('escape');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
   await ui.press('escape');
   expect(ui.backend.lastFrame).not.toContain('╭─ Log'); // Esc closes
   ui.app.unmount();
@@ -234,26 +243,24 @@ test('an open log holds the keyboard', async () => {
   ui.app.unmount();
 });
 
-test("the log's hint fits its frame — the full line where it fits, the compact below", async () => {
+test("the log's hint fits the frame in whole tokens — the `? keys` token stays", async () => {
   const CAP = { upDown: `${keyGlyph('up')}${keyGlyph('down')}`, page: `${keyGlyph('pageup')}/${keyGlyph('pagedown')}`, esc: keyGlyph('escape') };
-  const full = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
-  const compact = `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
-  // The threshold is the full line's own width, in the frame's inner cells (the
-  // frame is 7/10 of the terminal, less the border and the padding around the rows).
-  const fullCells = cellWidth(full);
-  expect(fullCells).toBe(63);
-  expect(Math.floor(96 * 0.7) - 4).toBe(fullCells); // the last width that shows it whole
+  // 96 cols: the frame is 7/10 of the terminal, less border and padding (63 inner
+  // cells) — arrows, close and a page fit whole; the wheel and the ends live in the
+  // `?` dialog.
   const wide = await bootApp(new ScriptedModel(), 96, 22);
   fillLog(wide, 3);
   await wide.press('L');
-  expect(wide.backend.lastFrame).toContain(full);
-  expect(wide.backend.lastFrame).not.toContain(compact);
+  expect(wide.backend.lastFrame).toContain(`${CAP.upDown} a line · ${CAP.esc} close · ${CAP.page} a page · ${keyGlyph({ name: '?' })} keys`);
   wide.app.unmount();
-  const narrow = await bootApp(new ScriptedModel(), 95, 22);
+  // 60 cols: the page token no longer fits whole, so it is gone — and the row ends
+  // with `? keys`, never cut mid-token.
+  const narrow = await bootApp(new ScriptedModel(), 60, 22);
   fillLog(narrow, 3);
   await narrow.press('L');
-  expect(narrow.backend.lastFrame).toContain(compact);
-  expect(narrow.backend.lastFrame).not.toContain(full);
+  expect(narrow.backend.lastFrame).toContain(`${CAP.upDown} a line · ${CAP.esc} close · ${keyGlyph({ name: '?' })} keys`);
+  expect(narrow.backend.lastFrame).not.toContain('a page');
+  expect(narrow.backend.lastFrame).not.toContain('the wheel');
   narrow.app.unmount();
 });
 
@@ -712,7 +719,7 @@ const scratchTree = () => {
   return root;
 };
 
-test('over the diff, the help names the keys that act there', async () => {
+test('over the diff, `?` opens the viewer\'s mini key dialog with its whole table', async () => {
   const root = scratchTree();
   const width = 160;
   const ui = await bootApp(new ScriptedModel(), width, 46, undefined, { shell: { roots: [root] } }, { startDir: root });
@@ -720,23 +727,25 @@ test('over the diff, the help names the keys that act there', async () => {
   await ui.type('/diff');
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('diff · 1 file'));
-  // `?` is the viewer's own door to the help ("see all") — the help of the keys that
-  // act here. Not doors alone: the viewer's vocabulary, each key named beside the act
-  // that wins it (`End` walks to the last change while the viewer holds it). The chat
-  // draws its own copy of the frame over itself — the rows are the same in both, and
-  // the assertions read the whole frame either way.
+  // `?` is the viewer's own door: the mini key dialog over the panel, listing the
+  // viewer's table — one `cap  label` row each, its fixed close spelled `Esc`.
   await ui.press('?');
   await settle();
   const frame = ui.backend.lastFrame;
-  expect(frame).toMatch(/\]\s+next change/);
-  expect(frame).toMatch(/\[\s+previous change/);
-  expect(frame).toMatch(/Home\s+to the first change/);
-  expect(frame).toMatch(/End\s+to the last change/);
-  expect(frame).toMatch(/m\s+mark reviewed/);
-  expect(frame).toMatch(/s\s+one file \/ all files/);
-  expect(frame).toMatch(/q\s+close the diff panel/);
-  expect(frame).toContain('more keys appear on their own screens · these are from the screen beneath');
+  expect(frame).toContain('╭─ Keys');
+  expect(frame).toMatch(/↑↓\s+file/);
+  expect(frame).toMatch(/\[\]\s+change/);
+  expect(frame).toMatch(/m\s+reviewed/);
+  expect(frame).toMatch(/s\s+one file/);
+  expect(frame).toMatch(/d\s+source/);
+  expect(frame).toMatch(/f\s+full/);
+  expect(frame).toMatch(/Esc\s+close/);
+  expect(frame).not.toContain('more keys appear on their own screens');
+  // Esc closes the dialog; the viewer stays on screen.
   await ui.press('escape');
+  await settle();
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
+  expect(ui.backend.lastFrame).toContain('diff · 1 file');
   ui.app.unmount();
 });
 

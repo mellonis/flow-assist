@@ -78,6 +78,7 @@ import { binaryNote, daemonNote, expectedPlugins, type ExpectedPlugin } from './
 import type { DaemonReport } from '../server/protocol.js';
 import { panelKey as commandPanelKey, panelAnswer, panelKeys, panelRows, panelStart, panelTop, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
 import { renderCommandPanel, renderCompletionList } from '../views/modals.js';
+import { HELP_KEY } from '../views/hints.js';
 import { redactDeep } from '../assistant/secrets.js';
 import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
@@ -807,6 +808,8 @@ export async function renderApp(
     const armRef = useRef<Arm>(null);
     const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [, setTick] = useState(0);
+    // The runtime panel's mini key dialog (`?`): its own state, over the panel.
+    const [hostKeyHelp, setHostKeyHelp] = useState(false);
     const toast = useToast(toastMs);
     const app = useApp();
     // A redraw is asked from inside a turn too — a conversation's, a tool's — and what
@@ -1038,6 +1041,7 @@ export async function renderApp(
     const setHostPanel = (next: PanelState | null) => {
       hostPanel.current = next;
       ui.hostPanel = !!next;
+      if (!next) setHostKeyHelp(false);
       notify();
     };
     const hostPanelUp = !!hostPanel.current;
@@ -1516,6 +1520,13 @@ export async function renderApp(
       // selects). While the chat waits for an answer (a y/n, a question) none of its own
       // keys acts: a `y` meant for the chat must never trust a plugin here.
       if (hostPanel.current && !ui.cmdOpen && !isMouseKey(k.name)) {
+        const helpKey = k.name === HELP_KEY && !k.ctrl && !k.meta;
+        // The key dialog holds the keyboard: Esc or `?` closes it, every other key is
+        // swallowed.
+        if (hostKeyHelp) {
+          if (k.name === 'escape' || helpKey) { setHostKeyHelp(false); notify(); }
+          return true;
+        }
         // What the chat needs rows for is what it shows: its own question or y/n, or
         // a subagent's y/n drawn at the keys it has. A subagent's y/n is not drawn
         // under this panel, so it does not hold the panel's keys.
@@ -1525,6 +1536,7 @@ export async function renderApp(
           setHostPanel({ ...hostPanel.current, notice: `⚠ the chat waits for your answer${cap ? ` — ${cap} to answer it` : ''}; nothing here acts until then` });
           return true;
         }
+        if (helpKey) { setHostKeyHelp(true); notify(); return true; }
         hostPanelKey(k);
         return true;
       }
@@ -1762,7 +1774,7 @@ export async function renderApp(
         h(Box, panelBox, chatComp ? h(chatComp.Comp as any, { key: chatComp.key }) : null)),
       // The runtime's panel, over the plugin's side — above the chat's window, which the
       // `:` line it was opened from could not have been typed into.
-      hostView ? renderCommandPanel({ width: region.width, height: region.height, theme: config.theme as ResolvedTheme, panel: hostView, plain: true }) : null,
+      hostView ? renderCommandPanel({ width: region.width, height: region.height, theme: config.theme as ResolvedTheme, panel: hostView, plain: true, keyHelp: hostKeyHelp }) : null,
       h(AreaContext.Provider, { value: { width: termWidth, height: termHeight } }, layer('topLeft'), layer('bottomRight')),
     );
   }

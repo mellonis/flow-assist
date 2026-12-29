@@ -12,6 +12,7 @@ import { diffFileKey, type DiffSection, type FileDiff } from '../../assistant/wo
 import { lastTurnChanges } from '../../assistant/turn-diff.js';
 import { askKey, askStart, type AskState } from '../../assistant/ask.js';
 import { keyGlyph } from '../../playback/keys.js';
+import { HELP_KEY } from '../hints.js';
 import { bumpViewRevision } from '../../assistant/views.js';
 import { cellWidth, cutLeft, headClusters } from '../../cells.js';
 import { PICKER_ARMED_MS, pickerStart } from '../../assistant/session-picker.js';
@@ -1222,7 +1223,9 @@ test('a long log says where you are and how to move', async () => {
   // The title counts exactly the rows the window shows, over the whole log.
   expect(backend.lastFrame).toContain(`Log · ${first}–${last} of 40`);
   expect(nums.length).toBe(last - first + 1); // one line per row, none hidden
-  expect(backend.lastFrame).toContain(`${keyGlyph('up')}${keyGlyph('down')} a line · ${keyGlyph('pageup')}/${keyGlyph('pagedown')} a page · the wheel · Home/End · ${keyGlyph('escape')} close`);
+  // The row keeps the tokens that fit whole at this width — the way out next to the
+  // arrows — and ends with `? keys`; the rest of the table lives in the dialog.
+  expect(backend.lastFrame).toContain(`${keyGlyph('up')}${keyGlyph('down')} a line · ${keyGlyph('escape')} close · ${keyGlyph('pageup')}/${keyGlyph('pagedown')} a page · ${HELP_KEY} keys`);
   handle.unmount();
 });
 
@@ -1858,11 +1861,22 @@ test('the session picker draws one row per session — title, whose it is, size,
   expect(frame).toMatch(/Held elsewhere\s+in use elsewhere\s+.*500 B · 1 msg\b/);
   expect(frame).toContain('3.0 MB · 2 msgs');
   expect(frame).toContain('filter ❯');
-  // The hint row names each key; its fitting is the hint module's business.
-  for (const token of ['↑↓ pick', '⏎ open', 'Esc close', '⇥ project', '^n new', '^r rename', '^p move', '^a archive', '^x delete']) {
+  // The drawn row is the tokens that fit whole at this width; the rest of the
+  // picker's table lives in the `?` dialog.
+  for (const token of ['↑↓ pick', '⏎ open', 'Esc close', '⇥ project', '^n new', '^r rename', '^p move', '^a archive', '? keys']) {
     expect(frame).toContain(token);
   }
+  expect(frame).not.toContain('^x delete');
   handle.unmount();
+  // The mini key dialog lists the whole table, `^x delete` included.
+  const opened = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(PICKER_ROWS), keyHelp: true }), backend);
+  expect(backend.lastFrame).toContain('Keys');
+  for (const token of ['↑↓', 'pick', '⏎', 'open', 'Esc', 'close', '⇥', 'project', '^n', 'new', '^r', 'rename', '^p', 'move', '^a', 'archive', '^x', 'delete']) {
+    expect(backend.lastFrame).toContain(token);
+  }
+  expect(backend.lastFrame).toMatch(/\^x\s+delete/);
+  expect(backend.lastFrame).toMatch(/\^a\s+archive/);
+  opened.unmount();
 });
 
 // The archived scope is reached by Tab: its own heading, the archived rows' mark and
@@ -1882,6 +1896,9 @@ test('the archived scope heads its count, marks each row with when it was archiv
   expect(frame).not.toContain('The current one');
   expect(frame).toContain('^a unarchive');
   expect(frame).toMatch(/⇥ all/);
+  // The archived scope offers neither `⏎ open` nor `^p move`: both refuse there.
+  expect(frame).not.toContain('⏎ open');
+  expect(frame).not.toContain('^p move');
   handle.unmount();
   // Nothing archived yet: the scope says so, and the hint still offers the way back.
   handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), scope: 'archived' } }), backend);
@@ -3880,7 +3897,7 @@ test('the hint row carries the caps', async () => {
   // the FIXED key's (`esc close`, as the design draws it); the action's binding keeps
   // working but is not what this row names.
   expect(drawn.frame).toContain('↑↓ file');
-  expect(drawn.frame).toContain('? see all');
+  expect(drawn.frame).toContain('? keys');
   expect(drawn.frame.toLowerCase()).toContain('esc close');
   expect(drawn.frame).not.toContain('q close');
   drawn.handle.unmount();
@@ -4017,9 +4034,9 @@ test("the body scrolls on the caller's word", async () => {
   bodyRef.scrollPage(1);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const afterPage = seen();
-  // One page is one viewport — ten rows here: the box's twelve less its frame (the
-  // caps are empty, so the hint row draws nothing and the list takes the height).
-  expect(afterPage[0]).toBe(15);
+  // One page is one viewport — nine rows here: the box's twelve less its frame (the
+  // caps are empty, so the hint row is `? keys` alone and the list takes the rest).
+  expect(afterPage[0]).toBe(14);
   handle.unmount();
 });
 

@@ -330,7 +330,7 @@ const clickRow = async (ui: Awaited<ReturnType<typeof bootApp>>, text: string) =
   await settle(6);
   return y;
 };
-const PAGER_HINT = 'the wheel scroll · Esc close';
+const PAGER_HINT = 'PgUp/PgDn scroll · Esc close';
 
 test('a click over the picker reaches nothing it hides: no pager opens over it, and none is waiting once it closes', async () => {
   const dir = dirOf();

@@ -175,7 +175,7 @@ test('a job that ends on its own tells the person, and the strip keeps its row w
   expect(frameOf(ui)).toContain('│ bye');
   // The pager closes on its key; the chat holds the job's end as one line, its output folded.
   await ui.press('escape');
-  await settleUntil(() => !frameOf(ui).includes('PgUp/PgDn or the wheel scroll'));
+  await settleUntil(() => !frameOf(ui).includes('the wheel scrolls'));
   expect(frameOf(ui)).toContain('exited 5 after <1s · 1 line');
   expect(frameOf(ui)).not.toContain('│ bye');
   ui.app.unmount();

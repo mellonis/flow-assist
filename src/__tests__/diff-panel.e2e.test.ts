@@ -1301,17 +1301,17 @@ test('a /btw dialog answer arriving over the fullscreen takes the screen alone',
   ui.app.unmount();
 }, 20_000);
 
-test('? opens the help and q closes the viewer', async () => {
+test('? opens the mini key dialog and q closes the viewer', async () => {
   const root = scratchTree();
   const ui = await bootApp(new ScriptedModel(), 160, 40, undefined, { shell: { roots: [root] } }, { startDir: root });
   await openDiff(ui);
   await ui.press('?');
   await settle(4);
-  expect(ui.backend.lastFrame).toContain('╭─ Help');
-  // Esc closes the help and leaves the viewer standing.
+  expect(ui.backend.lastFrame).toContain('╭─ Keys');
+  // Esc closes the dialog and leaves the viewer standing.
   await ui.press('escape');
   await settle(4);
-  expect(ui.backend.lastFrame).not.toContain('╭─ Help');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
   expect(ui.backend.lastFrame).toContain('diff · 1 file');
   // `q` is the viewer's door — it closes the viewer, and the chat is back.
   await ui.press('q');
@@ -1400,10 +1400,10 @@ test('a click over the help folds nothing in the conversation behind it', async 
   const lines = frameLines(ui);
   const foldY = lines.findIndex((l) => l.includes('▸ + 1 tool'));
   expect(foldY).toBeGreaterThanOrEqual(0);
-  // `?` opens the host's help over everything the chat draws.
+  // `?` opens the mini key dialog over everything the chat draws.
   await ui.press('?');
   await settle(6);
-  expect(ui.backend.lastFrame).toContain('╭─ Help');
+  expect(ui.backend.lastFrame).toContain('╭─ Keys');
   // A click on the trail row's own cell — on the help that covers it — folds nothing
   // in the conversation behind, as under the pager and the fullscreen viewer.
   const foldX = lines[foldY]!.indexOf('▸');
@@ -1425,9 +1425,9 @@ test('every key the hint row advertises acts', async () => {
   // Grown to the terminal the hint draws whole; in the narrow split it is cut.
   await ui.press('f');
   await settle(4);
-  const hint = frameLines(ui).find((l) => l.includes('see all'));
+  const hint = frameLines(ui).find((l) => l.includes('m reviewed') && l.includes('? keys'));
   expect(hint).toBeDefined();
-  for (const words of ['m reviewed', 's one file', 'd source', 'f full', '? see all']) expect(hint).toContain(words);
+  for (const words of ['m reviewed', 's one file', 'd source', 'f full', '? keys']) expect(hint).toContain(words);
   expect(hint!.toLowerCase()).toContain('esc close');
   await ui.press('f');
   await settle(4);
@@ -1451,12 +1451,12 @@ test('every key the hint row advertises acts', async () => {
   expect(ui.backend.lastFrame).toContain('╭─ Diff');
   await ui.press('f');
   expect(ui.backend.lastFrame).not.toContain('╭─ Diff');
-  // `?` opens the help and Esc closes it.
+  // `?` opens the mini key dialog and Esc closes it.
   await ui.press('?');
-  expect(ui.backend.lastFrame).toContain('╭─ Help');
+  expect(ui.backend.lastFrame).toContain('╭─ Keys');
   await ui.press('escape');
   await settle(4);
-  expect(ui.backend.lastFrame).not.toContain('╭─ Help');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Keys');
   // `q` closes the viewer from the docked shape too.
   await ui.press('q');
   await settle(4);

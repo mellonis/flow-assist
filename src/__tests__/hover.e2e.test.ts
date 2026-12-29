@@ -133,7 +133,7 @@ test('a command block\'s line is a fold line too; the rows of its opened body ar
   ui.backend.mouse('down', block.x, block.y);
   ui.backend.mouse('up', block.x, block.y);
   await settle(6);
-  expect(ui.backend.lastFrame).not.toContain('PgUp/PgDn or the wheel scroll');
+  expect(ui.backend.lastFrame).not.toContain('the wheel scrolls');
   const output = at(ui, '281');
   await move(ui, output);
   expect(style(ui, output).underline).toBeFalsy();
