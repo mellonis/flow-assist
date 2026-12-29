@@ -4780,10 +4780,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The strip stays while the watch is on, and its own keys act on it: its
                 // cursor, tabs, ⏎, ctrl+d and Esc — before the watch's own stop question.
                 // Esc and ↑ at the first row close the strip and end the watch; Esc on the
-                // strip's own stop question cancels that question and keeps the watch. The
-                // strip's pending question answers `y`/`n` over the watch's own stop
-                // question, which any strip key drops as the watch's other keys do. While
-                // the node's own request stands the strip claims only its movement keys.
+                // strip's own armed stop question closes the strip alone and keeps the
+                // watch. The strip's armed question is answered by its own keys over the
+                // watch's own stop question, and any strip key drops the watch's question
+                // as the watch's other keys do. While the node's own request stands the
+                // strip claims only its movement keys.
                 const strip = stripKey(asked?.kind === 'ask' ? 'ask' : asked ? 'confirm' : 'none');
                 if (strip) {
                   if (strip !== 'closed' && w.ask) setWatch({ ...w, ask: false });

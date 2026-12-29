@@ -13,7 +13,7 @@ import { askClock } from '../assistant/child-ask-guard.ts';
 import { closeInterruptedAsk } from '../assistant/pipeline-recovery.ts';
 import { pipelineClock } from '../assistant/pipeline-runs.ts';
 import { appendRun, forgetDedupe, pipelinesDir, readDedupe, readRuns, recordDedupe } from '../assistant/runs-ledger.ts';
-import { acquireLock, listSessions, releaseLock } from '../assistant/sessions.ts';
+import { acquireLock, archiveSession, listSessions, releaseLock } from '../assistant/sessions.ts';
 import { hostStateDir } from '../config/load.ts';
 import { LocalBrainClient } from '../server/local.ts';
 import type { PipelineLaunchSpec } from '../server/protocol.ts';
@@ -41,7 +41,7 @@ afterEach(() => {
       'recover-rolled-1', 'recover-cover-1', 'recover-lock-1', 'recover-chain-1', 'recover-mixed-a-1',
       'recover-mixed-b-1', 'recover-role-1', 'recover-rolled-later', 'recover-cover-older',
       'recover-covered-1', 'recover-covered-long', 'recover-bad-a-1', 'recover-bad-b-1',
-      'recover-undated-1', 'recover-undated-older',
+      'recover-undated-1', 'recover-undated-older', 'recover-archived-1',
     ]);
   } catch { /* no registry */ }
   // The agents directory is the process's host state and outlives this file: leave no
@@ -181,6 +181,39 @@ test('a parked session is never resumed', async () => {
   expect(model.requests).toHaveLength(requests);
   expect(rowOf('recover-park-1')!.verdict).toBe('cancelled');
   expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-park-1')).toHaveLength(1);
+});
+
+test('an archived session is never resumed', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'should never run' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-archived');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-archived', rig.root, 'recover-archived-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-archived-1');
+  const requests = model.requests.length;
+
+  // The person archives the session before the next sweep: the archive is their word.
+  const info = listSessions(rig.sessionsDir!).find((s) => s.id === out.sessionId);
+  if (!info) throw new Error('the session is listed');
+  expect(archiveSession(info.dir, out.sessionId, 'tok-test')).toBe('archived');
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toMatchObject({ ok: true, recovered: [] });
+  await settle();
+  // No turn was started and no plain journal was written beside the archive.
+  expect(model.requests).toHaveLength(requests);
+  expect(rowOf('recover-archived-1')?.verdict).toBe('cancelled');
+  expect(fs.existsSync(path.join(info.dir, `${out.sessionId}.log.jsonl.gz`))).toBe(true);
+  expect(fs.existsSync(path.join(info.dir, `${out.sessionId}.log.jsonl`))).toBe(false);
 });
 
 test('recovery never twins a run that is alive', async () => {

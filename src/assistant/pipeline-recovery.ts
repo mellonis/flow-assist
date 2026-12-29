@@ -335,6 +335,12 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       named(claim, prior, 'cancelled: the session was cleared before the run declared its outcome', 'cancelled');
       continue;
     }
+    // An archived session is put away by the person: the archive keeps its record, and
+    // a resumed turn would write a plain journal beside the compressed one.
+    if (info.archived || session.archivedAt) {
+      named(claim, prior, 'cancelled: the session was archived before the run declared its outcome', 'cancelled');
+      continue;
+    }
     // The work declared before its row landed: the declaration is the verdict, not a turn.
     if (session.outcome) {
       const at = new Date().toISOString();
