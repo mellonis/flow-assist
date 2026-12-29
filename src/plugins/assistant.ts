@@ -5564,10 +5564,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // reports hover (`ui.mouse` and `ui.hover`, read at start like the backend).
             hover: hoverEnabled(host.config as Record<string, unknown>),
             // A click on a row of the picker or a panel puts the cursor there, as ↑/↓
-            // would; ⏎ still opens.
+            // would; ⏎ still opens. A click that moves the cursor takes an armed `^x`
+            // away with it, as ↑/↓ do: the arm names the row it was set on.
             onPickRow: (index: number) => {
               const p = pickerRef.current;
-              if (p) { if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '' }); return; }
+              if (p) { if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '', armed: null }); return; }
               const q = panelRef.current;
               if (!q) return;
               const top = panelTop(q);

@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { formatBytes, pickerGroups, rowStatus, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, formatBytes, pickerGroups, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -3542,8 +3542,10 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   const message = error ? `⚠ ${error}` : picker.notice;
   // The arm `^x` set, said in the notice's own row: which row the second `^x` deletes.
   // The line is the renderer's — the state holds only the row's id and the time — and
-  // the notice, when there is one, speaks instead.
-  const armedRow = !message && picker.armed ? picker.rows.find((r) => r.id === picker.armed!.id) : undefined;
+  // the notice, when there is one, speaks instead. The arm is drawn only inside its
+  // window: past it the second `^x` would only arm afresh, so the line is gone.
+  const armLive = !!picker.armed && now - picker.armed.at < PICKER_ARMED_MS;
+  const armedRow = !message && armLive ? picker.rows.find((r) => r.id === picker.armed!.id) : undefined;
   const armedLine = armedRow
     ? `${CAP.pickDelete} again to delete «${cutStep(armedRow.title || '(untitled)', Math.max(1, inner - cellWidth(`${CAP.pickDelete} again to delete «»`)))}»`
     : null;

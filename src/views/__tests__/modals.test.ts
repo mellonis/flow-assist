@@ -14,7 +14,7 @@ import { askKey, askStart, type AskState } from '../../assistant/ask.js';
 import { keyGlyph } from '../../playback/keys.js';
 import { bumpViewRevision } from '../../assistant/views.js';
 import { cellWidth, cutLeft, headClusters } from '../../cells.js';
-import { pickerStart } from '../../assistant/session-picker.js';
+import { PICKER_ARMED_MS, pickerStart } from '../../assistant/session-picker.js';
 import type { SessionRow } from '../../assistant/sessions.js';
 import type { ChatMsg } from '../../assistant/conversation-types.js';
 
@@ -1930,17 +1930,23 @@ test('the picker counts what the filter shows, says when nothing matches, and sa
   expect(backend.lastFrame).toContain('Nothing matches «nothing-here»');
   handle.unmount();
   // An armed `^x` names the row it would delete, and the hint row stands — the list's
-  // keys are on it in every list view.
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: '2026-09-23T10-00-00-cccc', at: 0 } } }), backend);
+  // keys are on it in every list view. The line lasts while the arm does: at the window's
+  // end the redraw has nothing to say.
+  const now = 1000;
+  const armed = { id: '2026-09-23T10-00-00-cccc', at: now };
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed } }), backend);
   expect(backend.lastFrame).toContain('^x again to delete «An idle one»');
   expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
   handle.unmount();
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now: now + PICKER_ARMED_MS, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed } }), backend);
+  expect(backend.lastFrame).not.toContain('again to delete');
+  handle.unmount();
   // A notice speaks instead of the arm, and an arm whose row is gone draws nothing.
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: '2026-09-23T10-00-00-cccc', at: 0 }, notice: 'Deleted «An idle one»' } }), backend);
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed, notice: 'Deleted «An idle one»' } }), backend);
   expect(backend.lastFrame).toContain('Deleted «An idle one»');
   expect(backend.lastFrame).not.toContain('again to delete');
   handle.unmount();
-  handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: 'gone', at: 0 } } }), backend);
+  handle = await render(h(renderChatModal, { ...baseChat, width: 100, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2, armed: { id: 'gone', at: now } } }), backend);
   expect(backend.lastFrame).not.toContain('again to delete');
   handle.unmount();
 });
@@ -1957,7 +1963,7 @@ test('the picker keeps the title, Esc and the armed line in a 42-column docked p
   expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
   handle.unmount();
   const long = PICKER_ROWS.map((r, i) => (i === 2 ? { ...r, title: 'A very long session title that would never fit in a narrow docked panel at all' } : r));
-  const armed = { id: '2026-09-23T10-00-00-cccc', at: 0 };
+  const armed = { id: '2026-09-23T10-00-00-cccc', at: now };
   handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(long), cursor: 2, armed } }), backend);
   expect(backend.lastFrame).toContain('^x again to delete «A very');
   expect(backend.lastFrame).toMatch(/again to delete «A very.*…»/);

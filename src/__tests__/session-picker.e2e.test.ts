@@ -158,6 +158,15 @@ test('delete takes two ^x inside 2 s and removes an idle session and nothing els
   expect(t.ui.backend.lastFrame).not.toContain('again to delete');
   await t.chord('x');
   expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
+  // A click that moves the cursor takes the arm away as ↑/↓ do: the line goes with it.
+  await clickRow(t.ui, 'kept question');
+  expect(t.ui.backend.lastFrame).not.toContain('again to delete');
+  expect(t.ui.backend.lastFrame).toMatch(/› kept question/);
+  await clickRow(t.ui, 'doomed question');
+  expect(t.ui.backend.lastFrame).toMatch(/› doomed question/);
+  expect(t.ui.backend.lastFrame).not.toContain('again to delete');
+  await t.chord('x');
+  expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
   await t.chord('x');
   const frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Deleted «doomed question»');
