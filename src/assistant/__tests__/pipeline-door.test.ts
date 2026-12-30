@@ -122,6 +122,8 @@ test('each caller is its own source; an event source carries the rule as key', a
     { kind: 'plugin', plugin: 'tk' },
     { kind: 'person' },
   ]);
+  // None of the callers names a project, so every launch starts with none.
+  expect(specs.every((s) => s.project === undefined)).toBe(true);
 });
 
 test('a disabled pipeline is disabled for every caller', async () => {
@@ -156,10 +158,14 @@ test('a missing or untrusted agent file is agent-not-found, and a plugin never r
   agentFile(w, 'job');
   pipelineFile(w, 'nightly', 'agent: job\nallow: "*"\n');
   const { env } = door(w);
-  expect(await canRunPipeline(env, { kind: 'schedule', id: 's1' }, 'ghost')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('@ghost') });
-  expect(await canRunPipeline(env, { kind: 'schedule', id: 's1' }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('not trusted') });
-  expect(await canRunPipeline(env, { kind: 'event', plugin: 'tk', rule: 'r' }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('not trusted') });
-  expect(await canRunPipeline(env, { kind: 'plugin', name: 'p' }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('not trusted') });
+  expect(await canRunPipeline(env, { kind: 'schedule', id: 's1', project: w.proj }, 'ghost')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('@ghost') });
+  expect(await canRunPipeline(env, { kind: 'schedule', id: 's1', project: w.proj }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('not trusted') });
+  expect(await canRunPipeline(env, { kind: 'event', plugin: 'tk', rule: 'r', project: w.proj }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('not trusted') });
+  expect(await canRunPipeline(env, { kind: 'plugin', name: 'p', project: w.proj }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('not trusted') });
+
+  // The agent resolves in the project the run starts in: the definition is read through
+  // env.cwd, but a caller with no project cannot resolve a project-level agent file.
+  expect(await canRunPipeline(env, { kind: 'person' }, 'nightly')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('@job') });
 
   // A plugin's own agent is trusted as it is found, and a plugin's run records no trust.
   const plug = plugin('tk', { pipelines: ['pipelines/run.yaml'], agents: ['agents/job.md'] }, {
@@ -176,15 +182,20 @@ test('the person may run an untrusted file: canRun passes and the launch records
   agentFile(w, 'job');
   pipelineFile(w, 'nightly', 'agent: job\n');
   const { env, specs, trusted, events } = door(w);
-  expect(await canRunPipeline(env, { kind: 'person' }, 'nightly')).toEqual({ ok: true });
-  expect(await runPipeline(env, { kind: 'person' }, 'nightly')).toEqual({ ok: true, sessionId: 's-1' });
+  const person: PipelineCaller = { kind: 'person', project: w.proj };
+  expect(await canRunPipeline(env, person, 'nightly')).toEqual({ ok: true });
+  expect(await runPipeline(env, person, 'nightly')).toEqual({ ok: true, sessionId: 's-1' });
   expect(specs).toHaveLength(1);
+  // The trust record names the agent instance the launch used: the project's own file.
+  expect(specs[0]!.agentFile).toBe('job');
+  expect(specs[0]!.project).toBe(w.proj);
   expect(trusted.map((a) => a.id)).toEqual(['job']);
+  expect(trusted[0]!.source).toEqual({ kind: 'project' });
   expect(events).toEqual(['launch', 'record']);
 
   // A refused launch records nothing.
   const refused = door(w, { launch: async () => ({ refused: 'pipelineLaunch: concurrency full — 2 pipelines run now (pipelines.maxConcurrent 2)' }) });
-  expect(await runPipeline(refused.env, { kind: 'person' }, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.stringContaining('concurrency full') });
+  expect(await runPipeline(refused.env, person, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.stringContaining('concurrency full') });
   expect(refused.trusted).toEqual([]);
 });
 
@@ -208,36 +219,40 @@ test('required args come from the caller, defaults fill, a bad one is invalid-ar
     '',
   ].join('\n'));
   const { env, specs } = door(w);
-  expect(await runPipeline(env, { kind: 'person' }, 'release', { ticket: 'ABC-1' })).toEqual({ ok: true, sessionId: 's-1' });
+  const person: PipelineCaller = { kind: 'person', project: w.proj };
+  expect(await runPipeline(env, person, 'release', { ticket: 'ABC-1' })).toEqual({ ok: true, sessionId: 's-1' });
   expect(specs[0]!.params).toEqual({ ticket: 'ABC-1', channel: 'stable' });
   // A required argument left out, a value off the pattern, an undeclared name and a value
   // off the enum are all invalid-args, and none of them reaches the launch.
   for (const given of [{}, { ticket: 'nope' }, { ticket: 'ABC-1', extra: 'x' }, { ticket: 'ABC-1', channel: 'nightly' }]) {
-    expect(await runPipeline(env, { kind: 'person' }, 'release', given)).toEqual({ ok: false, reason: 'invalid-args', message: expect.any(String) });
+    expect(await runPipeline(env, person, 'release', given)).toEqual({ ok: false, reason: 'invalid-args', message: expect.any(String) });
   }
   expect(specs).toHaveLength(1);
 
-  // A definition whose args disagree with the file's params is broken at the door: a
-  // pipeline too broken to run is not-found with the sentence.
+  // A definition whose args disagree with the file's params is broken at the door: canRun
+  // answers not-found with the sentence, and a run answers invalid-args.
   agentFile(w, 'other', 'params: ticket\n', 'Work on {{ticket}}.');
   pipelineFile(w, 'mismatch', 'agent: other\nargs:\n  channel:\n    type: string\n    required: false\n');
-  expect(await canRunPipeline(env, { kind: 'person' }, 'mismatch')).toEqual({ ok: false, reason: 'not-found', message: expect.stringContaining('ticket') });
+  expect(await canRunPipeline(env, person, 'mismatch')).toEqual({ ok: false, reason: 'not-found', message: expect.stringContaining('ticket') });
+  expect(await runPipeline(env, person, 'mismatch')).toEqual({ ok: false, reason: 'invalid-args', message: expect.stringContaining('ticket') });
+  expect(specs).toHaveLength(1);
 });
 
 test('a full lane is cap-reached', async () => {
   const w = world();
   agentFile(w, 'job');
   pipelineFile(w, 'nightly', 'agent: job\n');
+  const person: PipelineCaller = { kind: 'person', project: w.proj };
   const two = door(w, { activeCount: () => 2 });
-  expect(await canRunPipeline(two.env, { kind: 'person' }, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.stringContaining('pipelines.maxConcurrent 2') });
-  expect(await runPipeline(two.env, { kind: 'person' }, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.any(String) });
+  expect(await canRunPipeline(two.env, person, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.stringContaining('pipelines.maxConcurrent 2') });
+  expect(await runPipeline(two.env, person, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.any(String) });
   const one = door(w, { activeCount: () => 1 });
-  expect(await canRunPipeline(one.env, { kind: 'person' }, 'nightly')).toEqual({ ok: true });
+  expect(await canRunPipeline(one.env, person, 'nightly')).toEqual({ ok: true });
   // The person's own ceiling moves the line.
   const three = door(w, { activeCount: () => 2, config: { ...w.config, pipelines: { maxConcurrent: 3 } } });
-  expect(await canRunPipeline(three.env, { kind: 'person' }, 'nightly')).toEqual({ ok: true });
+  expect(await canRunPipeline(three.env, person, 'nightly')).toEqual({ ok: true });
   const full = door(w, { activeCount: () => 3, config: { ...w.config, pipelines: { maxConcurrent: 3 } } });
-  expect(await canRunPipeline(full.env, { kind: 'person' }, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.stringContaining('maxConcurrent 3') });
+  expect(await canRunPipeline(full.env, person, 'nightly')).toEqual({ ok: false, reason: 'cap-reached', message: expect.stringContaining('maxConcurrent 3') });
 });
 
 test("a plugin's call uses its own source and a default dedupeKey over (pipeline, args)", async () => {
@@ -295,8 +310,9 @@ test('facts, caughtUp and draft ride the door into the launch spec', async () =>
   pipelineFile(w, 'seeded', "agent: job\nseed: the definition's seed\n");
   pipelineFile(w, 'plain', 'agent: job\n');
   const { env, specs } = door(w);
+  const person: PipelineCaller = { kind: 'person', project: w.proj };
   const facts = [{ label: 'slot', text: '9:00 wanted a run' }];
-  await runPipeline(env, { kind: 'person' }, 'plain', {}, { facts, caughtUp: true, draft: "the caller's draft", dryRun: true });
+  await runPipeline(env, person, 'plain', {}, { facts, caughtUp: true, draft: "the caller's draft", dryRun: true });
   expect(specs[0]).toMatchObject({
     agentFile: 'job',
     pipeline: 'plain',
@@ -308,19 +324,23 @@ test('facts, caughtUp and draft ride the door into the launch spec', async () =>
   });
   // A run with no draft of its own passes the definition's seed; nothing is passed when
   // the definition has none, and the caller's draft wins over the seed.
-  await runPipeline(env, { kind: 'person' }, 'seeded');
+  await runPipeline(env, person, 'seeded');
   expect(specs[1]!.draft).toBe("the definition's seed");
   expect(specs[1]!.facts).toBeUndefined();
   expect(specs[1]!.caughtUp).toBeUndefined();
   expect(specs[1]!.dryRun).toBeUndefined();
-  await runPipeline(env, { kind: 'person' }, 'plain');
+  await runPipeline(env, person, 'plain');
   expect(specs[2]!.draft).toBeUndefined();
-  await runPipeline(env, { kind: 'person' }, 'seeded', {}, { draft: 'mine' });
+  await runPipeline(env, person, 'seeded', {}, { draft: 'mine' });
   expect(specs[3]!.draft).toBe('mine');
   // The project is the caller's own.
-  expect(specs[3]!.project).toBeUndefined();
-  await runPipeline(env, { kind: 'person', project: w.proj }, 'plain');
+  expect(specs[3]!.project).toBe(w.proj);
+  await runPipeline(env, person, 'plain');
   expect(specs[4]!.project).toBe(w.proj);
+  // The definition is still read through env.cwd, but the agent resolves in the caller's
+  // project: with no project the project-level agent file is not found and nothing launches.
+  expect(await runPipeline(env, { kind: 'person' }, 'plain')).toEqual({ ok: false, reason: 'agent-not-found', message: expect.stringContaining('@job') });
+  expect(specs).toHaveLength(5);
 });
 
 test('a person runs the same args twice; a plugin does not', async () => {

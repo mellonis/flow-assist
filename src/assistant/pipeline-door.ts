@@ -3,10 +3,10 @@
 // caller now; `runPipeline` asks the same, binds the caller's arguments to the
 // definition's `args`, derives the dedupe key and hands the launch seam one spec.
 //
-// The definition is read through `findPipelines`, the agent through `findAgents` and the
-// trust record through `agentTrusted` — the same reads a launch makes — and nothing else
-// here touches the disk. `env.cwd` is only where the definitions are read from; the
-// project a run starts in is the caller's own (`caller.project`, optional).
+// The definition is read through `findPipelines` with `env.cwd`, the agent and its scope
+// chain through `findAgents` and `findScopes` with the project the run starts in (the
+// caller's own, `caller.project ?? null`), and the trust record through `agentTrusted` —
+// the same reads a launch makes — and nothing else here touches the disk.
 import { createHash, randomUUID } from 'node:crypto';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
 import { agentTrusted } from './agent-trust.js';
@@ -48,15 +48,18 @@ export function sourceOf(caller: PipelineCaller): PipelineSource {
 export interface PipelineDoorEnv {
   config: Record<string, unknown>;
   // The project the definitions are read for; null or absent — the person's and the
-  // plugins' definitions only. Passed straight to `findPipelines`.
+  // plugins' definitions only. Passed straight to `findPipelines`; the agent and its scope
+  // chain resolve in the caller's project instead.
   cwd?: string | null;
   // Where the person's pipeline definitions live; absent — the host state's `pipelines`.
   personDir?: string;
   plugins?: PluginAgentSource[];
   launch: (spec: PipelineLaunchSpec) => Promise<PipelineLaunchOutcome>;
   activeCount: () => number;
-  // The person's start records the file as accepted (`recordAgentStart`, with the scope
-  // chain the file resolves through), so a schedule, an event or a plugin may start it.
+  // The observe seam for the trust record: the door calls it with the agent instance the
+  // launch used when the person's own start succeeds. The host records the file as
+  // accepted (`recordAgentStart`, with the scope chain the file resolves through), so a
+  // schedule, an event or a plugin may start it.
   recordTrust: (agent: FoundAgent) => void;
 }
 
@@ -76,7 +79,9 @@ export function hashArgs(values: Record<string, string>): string {
 }
 
 type Refusal = Extract<CanRun, { ok: false }>;
-type DoorHit = { ok: true; def: PipelineDef; agent: FoundAgent } | Refusal;
+// The internal hit can carry a run-only reason: an args/params disagreement is `not-found`
+// to `canRun` (its reason set has none) and `invalid-args` to a run.
+type DoorHit = { ok: true; def: PipelineDef; agent: FoundAgent } | (Refusal & { runReason?: 'invalid-args' });
 
 // The pipeline's name as the person's `pipelines.disabled` list holds it.
 function disabledNames(config: Record<string, unknown>): readonly string[] {
@@ -88,11 +93,11 @@ function disabledNames(config: Record<string, unknown>): readonly string[] {
 // file and its trust, the agreement between `args` and the file's `params`, and the lane.
 function inspect(env: PipelineDoorEnv, caller: PipelineCaller, name: string): DoorHit {
   const config = env.config as Parameters<typeof findAgents>[0]['config'];
-  const cwd = env.cwd ?? null;
+  const project = caller.project ?? null;
   const plugins = env.plugins ?? [];
   const found = findPipelines({
     config: env.config,
-    cwd,
+    cwd: env.cwd ?? null,
     plugins,
     ...(env.personDir !== undefined ? { personDir: env.personDir } : {}),
   });
@@ -119,19 +124,19 @@ function inspect(env: PipelineDoorEnv, caller: PipelineCaller, name: string): Do
   }
   if (def.disabled) return { ok: false, reason: 'disabled', message: `the pipeline «${name}» is disabled in its definition` };
 
-  const hit = resolveAgent(def.agent, findAgents({ config, cwd, plugins }));
+  const hit = resolveAgent(def.agent, findAgents({ config, cwd: project, plugins }));
   if (!hit.ok) return { ok: false, reason: 'agent-not-found', message: hit.message };
   const agent = hit.agent;
-  // A definition whose `args` disagree with the agent file's `params` is unusable, and a
-  // pipeline the door cannot run is not-found with the sentence saying why.
+  // A definition whose `args` disagree with the agent file's `params` is unusable: `canRun`
+  // answers not-found with the sentence saying why, and a run answers invalid-args.
   const fault = checkArgSpecs(def.args) ?? argsMatchParams(def.args, agent.params);
-  if (fault !== null) return { ok: false, reason: 'not-found', message: fault };
+  if (fault !== null) return { ok: false, reason: 'not-found', message: fault, runReason: 'invalid-args' };
 
   // The person's own start is the trust act: a person is not gated here, and the launch
   // records the trust. A schedule, an event and a plugin may start only a file the trust
   // record accepts; a plugin's own agent is trusted as it is found.
   if (caller.kind !== 'person') {
-    const chain = agent.scope ? scopeChainOf(agent, findScopes({ config, cwd, plugins })) : [];
+    const chain = agent.scope ? scopeChainOf(agent, findScopes({ config, cwd: project, plugins })) : [];
     if (!agentTrusted({ ...agent, scopes: chain })) {
       return {
         ok: false,
@@ -152,12 +157,16 @@ function inspect(env: PipelineDoorEnv, caller: PipelineCaller, name: string): Do
 // Whether the pipeline `name` may run for this caller now.
 export async function canRunPipeline(env: PipelineDoorEnv, caller: PipelineCaller, name: string): Promise<CanRun> {
   const hit = inspect(env, caller, name);
-  return hit.ok ? { ok: true } : hit;
+  if (hit.ok) return { ok: true };
+  return { ok: false, reason: hit.reason, message: hit.message };
 }
 
 // The key a caller that named none gets: a plugin's and an event's and a schedule's are
 // over the pipeline and its bound arguments, so the same work once; a person's is fresh
-// per call, since the person may run the same arguments twice.
+// per call, since the person may run the same arguments twice. The schedule and event
+// fallbacks are a door-local default, not the real slot or captures keys: a schedule
+// passes its `schedule:<id>@<instant>` and an event its
+// `event:<plugin>:<rule>:<pipeline>:<capturesHash>` through `opts.dedupeKey`.
 function defaultKey(caller: PipelineCaller, name: string, values: Record<string, string>): string {
   const hash = hashArgs(values);
   switch (caller.kind) {
@@ -187,7 +196,7 @@ export async function runPipeline(
   opts: PipelineRunOpts = {},
 ): Promise<PipelineRunResult> {
   const hit = inspect(env, caller, name);
-  if (!hit.ok) return hit;
+  if (!hit.ok) return { ok: false, reason: hit.runReason ?? hit.reason, message: hit.message };
   const bound = bindArgs(hit.def.args, args);
   if (!bound.ok) return { ok: false, reason: 'invalid-args', message: bound.message };
   const values = bound.values;
