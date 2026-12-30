@@ -859,6 +859,23 @@ export interface PipelineLaunchSpec {
 // daemon already stopping.
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
 
+// What the door answers before a launch: whether a pipeline may run for this caller at all.
+// `not-found` — no definition of that name, or one too broken to use; `not-allowed` — a
+// plugin the definition's `allow` does not name; `disabled` — the definition's own
+// `disabled: true` or the person's `pipelines.disabled` list; `agent-not-found` — the
+// definition's agent file is absent, unreadable, broken or untrusted; `cap-reached` —
+// every concurrency lane is busy (`pipelines.maxConcurrent`).
+export type CanRun =
+  | { ok: true }
+  | { ok: false; reason: 'not-found' | 'not-allowed' | 'disabled' | 'agent-not-found' | 'cap-reached'; message: string };
+
+// What a run through the door did: the session it started, or why it did not start —
+// `canRun`'s reasons and `invalid-args` when the caller's values do not bind to the
+// definition's arguments.
+export type PipelineRunResult =
+  | { ok: true; sessionId: string }
+  | { ok: false; reason: 'not-found' | 'not-allowed' | 'disabled' | 'invalid-args' | 'cap-reached' | 'agent-not-found'; message: string };
+
 // A trigger for a chain that is already live: the same key and source the launch claimed,
 // with the facts the source supplies now. It delivers to the run; it never starts one.
 export interface PipelineTriggerSpec {
