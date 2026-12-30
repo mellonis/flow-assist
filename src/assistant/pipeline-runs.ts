@@ -615,13 +615,17 @@ export class PipelineRuns {
       return { refused: `pipelineLaunch: agent file @${agent.id} needs parameters (${missing.join(', ')}) — this door supplied none of them` };
     }
     const sourceKey = sourceKeyOf(spec.source);
-    const lookup = seenDedupe(sourceKey, spec.dedupeKey);
-    // A registry that cannot be read is not an empty one: without it a launch cannot
-    // tell a twin from a first run, so it refuses rather than risk the same work twice.
-    if (lookup.unreadable) {
-      return { refused: `pipelineLaunch: the dedupe registry ${dedupePath()} cannot be read — a launch refuses rather than risk a twin` };
+    // A rehearsal neither reads nor writes a claim: it is never blocked by a real event's
+    // claim, and it never spends one. The trust and lane checks above still hold for it.
+    if (!spec.dryRun) {
+      const lookup = seenDedupe(sourceKey, spec.dedupeKey);
+      // A registry that cannot be read is not an empty one: without it a launch cannot
+      // tell a twin from a first run, so it refuses rather than risk the same work twice.
+      if (lookup.unreadable) {
+        return { refused: `pipelineLaunch: the dedupe registry ${dedupePath()} cannot be read — a launch refuses rather than risk a twin` };
+      }
+      if (lookup.seen) return { refused: `pipelineLaunch: dedupeKey ${spec.dedupeKey} seen — a run for it already started (${lookup.seen.sessionId})` };
     }
-    if (lookup.seen) return { refused: `pipelineLaunch: dedupeKey ${spec.dedupeKey} seen — a run for it already started (${lookup.seen.sessionId})` };
     if (this.active.size >= bounds.maxConcurrent) {
       return { refused: `pipelineLaunch: concurrency full — ${this.active.size} pipelines run now (pipelines.maxConcurrent ${bounds.maxConcurrent})` };
     }
@@ -677,14 +681,18 @@ export class PipelineRuns {
     c.task = fillPrompt(agent, (spec.params ?? {}) as Record<string, string>);
 
     const startedAt = new Date().toISOString();
-    try {
-      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash, ...(Object.keys(spec.params ?? {}).length ? { params: spec.params } : {}), ...pipelineField(spec) });
-    } catch (e) {
-      // A claim that cannot be written is a launch that cannot be made: without it a
-      // crash could twin the work. The session it would have run in is let go.
-      c.releaseLock();
-      c.close('park');
-      return { refused: `pipelineLaunch: the run's claim could not be written: ${e instanceof Error ? e.message : String(e)}` };
+    // A rehearsal writes no claim: recovery never resumes it, and no real event's claim is
+    // spent by it.
+    if (!spec.dryRun) {
+      try {
+        recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash, ...(Object.keys(spec.params ?? {}).length ? { params: spec.params } : {}), ...pipelineField(spec) });
+      } catch (e) {
+        // A claim that cannot be written is a launch that cannot be made: without it a
+        // crash could twin the work. The session it would have run in is let go.
+        c.releaseLock();
+        c.close('park');
+        return { refused: `pipelineLaunch: the run's claim could not be written: ${e instanceof Error ? e.message : String(e)}` };
+      }
     }
     this.active.add(sessionId);
     const chain: TriggerChain = { sessionId, deferrals: [] };

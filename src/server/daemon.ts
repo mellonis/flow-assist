@@ -42,6 +42,7 @@ import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.js';
+import { fireTrigger, TRIGGER_RULE_REFUSED } from '../assistant/trigger-engine.js';
 import { migrateSchedulesRegistry, registryMigrationDue } from '../assistant/schedule-migrate.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
@@ -293,6 +294,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         try { cb(n); } catch { /* a watcher is never fatal */ }
       }
     };
+    // A rule the trigger engine refuses is said once per (plugin, rule): a plugin pushing
+    // the same bad rule in a loop says it once, not on every event. Other engine lines —
+    // a dropped capture, a failed claim release — pass through every time.
+    const saidTriggerRefusals = new Set<string>();
+    const triggerLog = (line: string): void => {
+      if (line.startsWith(TRIGGER_RULE_REFUSED)) {
+        if (saidTriggerRefusals.has(line)) return;
+        saidTriggerRefusals.add(line);
+      }
+      (daemonServices.pushLog as ((line: string) => void) | undefined)?.(line);
+    };
     const pushPluginEvent = (event: StampedPluginEvent): void => {
       broadcast({
         push: 'event',
@@ -304,6 +316,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           at: Date.now(),
         }),
       });
+      // The event starts the pipelines the person's config binds to its rule: the rule
+      // rides the event's kind, the captures its payload. The fanout above stands whatever
+      // the rule says — an event with no binding still reaches every attached app.
+      const host = { ...hub!.pipelineDoor(), log: triggerLog };
+      void fireTrigger(host, { plugin: event.plugin, rule: event.kind, payload: event.payload })
+        .catch((e: unknown) => {
+          triggerLog(`[${event.plugin}] the trigger for rule «${event.kind}» failed: ${e instanceof Error ? e.message : String(e)}`);
+        });
     };
     const onListenersChange = (cb: (count: number) => void): (() => void) => {
       listenerWatchers.add(cb);

@@ -67,6 +67,7 @@ import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, listEntries, scheduleAdd as addEntry, schedulePause as pauseEntry, scheduleRemove as removeEntry, scheduleResume as resumeEntry } from '../assistant/schedules.js';
 import { listTriggers, RULE_NAME } from '../assistant/triggers.js';
+import { fireTrigger, type TriggerOutcome, type TriggerRunHost } from '../assistant/trigger-engine.js';
 import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec, TriggerRow } from './protocol.js';
 
 // The longest a rule name the verbs take may be: a plain word a person types, never a
@@ -307,9 +308,7 @@ export class LocalBrainClient implements BrainClient {
       // Every launch goes through the pipeline door: the entry's own project is laid on
       // this env per tick, and the door holds the definitions, the trust and the lane.
       door: () => this.pipelineDoor(),
-      log: (line) => {
-        try { (this.brain.services() as { pushLog?: (line: string) => void }).pushLog?.(redactSecrets(line)); } catch { /* a log line is never fatal */ }
-      },
+      log: (line) => this.logLine(line),
     });
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
@@ -951,6 +950,19 @@ export class LocalBrainClient implements BrainClient {
   async pipelineCanRun(name: string, project?: string): Promise<CanRun> {
     const caller: PipelineCaller = { kind: 'person', ...(project !== undefined ? { project } : {}) };
     return canRunPipeline(this.pipelineDoor(project), caller, name);
+  }
+
+  // The trigger engine's own start: a plugin's structured event names a rule, and this
+  // brain starts the pipelines the person's config binds to it. The host is this brain's
+  // door over the pipeline runs; the binding's project rides the caller, never the host.
+  async fireTrigger(plugin: string, rule: string, payload: unknown): Promise<TriggerOutcome> {
+    const host: TriggerRunHost = { ...this.pipelineDoor(), log: (line) => this.logLine(line) };
+    return fireTrigger(host, { plugin, rule, payload });
+  }
+
+  // The one line the brain's log carries: redacted at the door, never fatal.
+  private logLine(line: string): void {
+    try { (this.brain.services() as { pushLog?: (line: string) => void }).pushLog?.(redactSecrets(line)); } catch { /* a log line is never fatal */ }
   }
 
   // The door's seam over this brain: the config every read takes, the project the
