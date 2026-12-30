@@ -203,6 +203,28 @@ function finalize(name: string, st: State): ResolvedScope {
   };
 }
 
+// The concrete allow-list a scope's encoded `tools` stands for, against the
+// model-facing names the registry holds now: `*` is every name minus the `!name`
+// removals; a list without `*` is its plain names. A name the registry does not know
+// stays in the list harmlessly.
+export function allowToolsOf(tools: readonly string[], allNames: readonly string[]): string[] {
+  if (!tools.includes(ALL_TOOLS)) return tools.filter((t) => !t.startsWith('!'));
+  const removed = new Set(tools.filter((t) => t.startsWith('!')).map((t) => t.slice(1)));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const n of allNames) {
+    if (removed.has(n) || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+  }
+  for (const t of tools) {
+    if (t === ALL_TOOLS || t.startsWith('!') || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out;
+}
+
 // Resolve the scope `id` — a name, `<plugin>/<name>`, or a built-in — with its include
 // chain. `opts.seen` is the chain a caller is already walking (a cycle check).
 export function resolveScope(id: string, found: FoundScopes, opts: { seen?: readonly string[] } = {}): ScopeResolution {

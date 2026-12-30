@@ -1,5 +1,5 @@
-// `AgentOpts.withholdTools`: a withheld tool is not in any request or index, and a call
-// the model makes to it answers as an unknown tool without running.
+// `AgentOpts.withholdTools` and `allowTools`: a withheld tool is not in any request or
+// index, and a call the model makes to it answers as an unknown tool without running.
 import { expect, test } from 'bun:test';
 import { agentChat, type ChatRoundResult, type ToolRun } from '../agent.ts';
 import { assembleToolRegistry, type ToolDef } from '../../loader/tools.ts';
@@ -71,4 +71,74 @@ test('tools on demand: a withheld tool is in neither the request nor the index, 
   expect(names(offered[1]!)).toContain('ext_open');     // loaded by the call
   // tools_load says it knows no such tool, in its own exact wording (`notInList`).
   expect(runs[0]!.detail).toBe('Loaded: ext_open — call them now. Not in the list: ext_hidden.');
+});
+
+const extra = (name: string): ToolDef => ({ type: 'function', function: { name, description: `The ${name} tool.`, parameters: { type: 'object', properties: {} } }, run: async () => `${name} ran` } as ToolDef);
+
+test('allowTools: exactly the named tools in full, no tools_load, and no core exemption', async () => {
+  registry();
+  const offered: Record<string, unknown>[] = [];
+  const round = async (_m: unknown, o: Record<string, unknown>): Promise<ChatRoundResult> => {
+    offered.push(o);
+    return done;
+  };
+  await agentChat([{ role: 'user', content: 'go' }], {
+    chatRound: round as never,
+    allowTools: ['read_file'],
+    extraTools: [extra('read_file')],
+    // allowGroups would keep core's tools; allowTools takes precedence and withholds them.
+    allowGroups: ['repo'],
+    toolLoading: 'all',
+  });
+  expect(names(offered[0]!)).toEqual(['read_file']);
+  expect(names(offered[0]!)).not.toContain('tools_load');
+  expect(names(offered[0]!)).not.toContain('memory');
+});
+
+test('allowTools: todo alone sends todo and not memory', async () => {
+  registry();
+  const offered: string[][] = [];
+  const round = async (_m: unknown, o: Record<string, unknown>): Promise<ChatRoundResult> => {
+    offered.push(names(o));
+    return done;
+  };
+  await agentChat([{ role: 'user', content: 'go' }], { chatRound: round as never, allowTools: ['todo'], toolLoading: 'all' });
+  expect(offered[0]).toEqual(['todo']);
+  expect(offered[0]).not.toContain('memory');
+});
+
+test('allowTools: an empty list sends no tools', async () => {
+  registry();
+  const offered: string[][] = [];
+  const round = async (_m: unknown, o: Record<string, unknown>): Promise<ChatRoundResult> => {
+    offered.push(names(o));
+    return done;
+  };
+  await agentChat([{ role: 'user', content: 'go' }], { chatRound: round as never, allowTools: [], toolLoading: 'all' });
+  expect(offered[0]).toEqual([]);
+});
+
+test('allowTools: a call to a disallowed tool answers Unknown tool and never runs', async () => {
+  registry();
+  let n = 0;
+  const round = async (): Promise<ChatRoundResult> => {
+    if (n++ > 0) return done;
+    return { content: '', reasoning: '', finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name: 'memory', arguments: '{"action":"list"}' }] };
+  };
+  const runs: ToolRun[] = [];
+  const res = await agentChat([{ role: 'user', content: 'go' }], { chatRound: round as never, allowTools: ['todo'], onToolRun: (r) => runs.push(r), toolLoading: 'all' });
+  expect(runs.map((r) => [r.name, r.outcome, r.detail])).toEqual([['memory', 'error', 'Error: Unknown tool: memory']]);
+  expect(res.transcript.filter((m) => m.role === 'tool').map((m) => String(m.content))[0]).toBe('ERROR: Unknown tool: memory');
+});
+
+test('allowTools absent keeps the core group always on', async () => {
+  registry();
+  const offered: string[][] = [];
+  const round = async (_m: unknown, o: Record<string, unknown>): Promise<ChatRoundResult> => {
+    offered.push(names(o));
+    return done;
+  };
+  await agentChat([{ role: 'user', content: 'go' }], { chatRound: round as never, toolLoading: 'all' });
+  expect(offered[0]).toContain('memory');
+  expect(offered[0]).toContain('todo');
 });

@@ -37,14 +37,14 @@ import { formatDuration } from './duration.js';
 export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { SKILL_TOOL } from './skill-file.js';
-import type { ResolvedScope } from './scope-resolve.js';
+import { allowToolsOf, type ResolvedScope } from './scope-resolve.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
 import { resultData, type JournalOwn } from './tool-results.js';
 import { imageStoreStamp, storedImageRefs } from './tool-images.js';
 import { pickVerb, verbList } from './verbs.js';
 import type { ViewRecord } from './views.js';
-import type { ToolDef } from '../loader/tools.js';
+import { chatToolDefs, type ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
 import { inboxDrawnRows } from './conversation-types.js';
@@ -1638,7 +1638,15 @@ export class Conversation {
       // whose writes are `deny` is offered no write tools as well (`WRITE_TOOLS_WITHHELD`),
       // whatever its groups hold.
       // The tool groups a child may use bind its own turns and the runs its tools start.
-      chatLLM: (m, o) => this.deps.chatLLM(m, { ...o, withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(spec.scope?.skills === 'none' ? [SKILL_TOOL] : []), ...(o?.withholdTools ?? [])])], ...(child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}) }),
+      // A scoped child's exact allow-list replaces the groups, and its run sends every
+      // allowed tool in full: under on-demand an allow-listed tool would only be indexed
+      // and reached through `tools_load`, which the scope need not allow.
+      chatLLM: (m, o) => this.deps.chatLLM(m, {
+        ...o,
+        ...(spec.scope ? { allowTools: allowToolsOf(spec.scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
+        withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(spec.scope?.skills === 'none' ? [SKILL_TOOL] : []), ...(o?.withholdTools ?? [])])],
+        ...(!spec.scope && child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}),
+      }),
     };
     const child = new Conversation(deps, { kind: spec.kind, policy });
     child.parent = this;

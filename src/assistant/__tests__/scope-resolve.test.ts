@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { parseScopeFile, type ScopeSource } from '../scope-file.ts';
 import type { FoundScope, FoundScopes } from '../scope-find.ts';
-import { ALL_TOOLS, BARE_SCOPE, GLOBAL_SCOPE, resolveScope } from '../scope-resolve.ts';
+import { ALL_TOOLS, BARE_SCOPE, GLOBAL_SCOPE, allowToolsOf, resolveScope } from '../scope-resolve.ts';
 
 // A scope parsed from its header text and offered under `id` (a name, or plugin/name).
 function scope(id: string, text: string): FoundScope {
@@ -185,4 +185,17 @@ test('a shadowed scope is never resolved by its plain name', () => {
   expect(r.ok).toBe(true);
   if (!r.ok) return;
   expect(r.scope.tools).toEqual(['read_file']);
+});
+
+test('allowToolsOf: * is every name minus the !name removals', () => {
+  const all = ['memory', 'todo', 'safari:close_tab', 'read_file'];
+  expect(allowToolsOf([ALL_TOOLS], all)).toEqual(all);
+  expect(allowToolsOf([ALL_TOOLS, '!safari:close_tab'], all)).toEqual(['memory', 'todo', 'read_file']);
+  // A removal for a name the registry does not hold changes nothing.
+  expect(allowToolsOf([ALL_TOOLS, '!absent'], all)).toEqual(all);
+});
+
+test('allowToolsOf: a plain list is itself, unknown names included', () => {
+  expect(allowToolsOf(['read_file', 'todo'], ['memory', 'todo'])).toEqual(['read_file', 'todo']);
+  expect(allowToolsOf([], ['memory', 'todo'])).toEqual([]);
 });

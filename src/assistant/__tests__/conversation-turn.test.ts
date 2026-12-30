@@ -15,7 +15,7 @@ import type { ConversationEvent } from '../conversation-types.ts';
 import { agentTrustPath, skillKeyOf } from '../agent-trust.ts';
 import { addFact } from '../memory-store.ts';
 import { findSkills } from '../skill-find.ts';
-import { BARE_SCOPE, GLOBAL_SCOPE, type ResolvedScope } from '../scope-resolve.ts';
+import { ALL_TOOLS, BARE_SCOPE, GLOBAL_SCOPE, type ResolvedScope } from '../scope-resolve.ts';
 import { SKILL_TOOL } from '../skill-file.ts';
 import { ScriptedModel, handoff } from '../../__tests__/helpers/scripted';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation';
@@ -610,12 +610,15 @@ const MARKERS = {
 } as const;
 
 function scopeWorld() {
-  const seen: { system: string; withholdTools?: readonly string[] }[] = [];
+  const seen: { system: string; withholdTools?: readonly string[]; allowTools?: readonly string[]; toolLoading?: string; allowGroups?: readonly string[] }[] = [];
   const deps = fakeDeps({
     chatLLM: (async (_wire: unknown[], o: Record<string, any>) => {
       seen.push({
         system: typeof o.systemPrompt === 'function' ? String(o.systemPrompt() ?? '') : '',
         ...(o.withholdTools ? { withholdTools: o.withholdTools as readonly string[] } : {}),
+        ...(o.allowTools ? { allowTools: o.allowTools as readonly string[] } : {}),
+        ...(o.toolLoading ? { toolLoading: o.toolLoading as string } : {}),
+        ...(o.allowGroups ? { allowGroups: o.allowGroups as readonly string[] } : {}),
       });
       o.onLiveCommit?.('ok', true);
       return { content: 'ok', transcript: [{ role: 'assistant', content: 'ok' }], toolRuns: [] };
@@ -720,4 +723,18 @@ test('a child with no scope and one under global produce the same prompt byte fo
   expect(global.withholdTools).toEqual(plain.withholdTools);
   expect(plain.system).toContain(MARKERS['agents-md']);
   expect(plain.system).toContain(MARKERS.skills);
+});
+
+test('a scoped child runs with its exact allow-list and toolLoading all, and passes no allowGroups', async () => {
+  const w = scopeWorld();
+  const scoped = await scopedChild(w, { scope: scopeOf({ name: 'only-todo', tools: ['todo'] }) });
+  expect(scoped.allowTools).toEqual(['todo']);
+  expect(scoped.toolLoading).toBe('all');
+  expect(scoped.allowGroups).toBeUndefined();
+  const wild = await scopedChild(w, { scope: scopeOf({ name: 'wide', tools: [ALL_TOOLS, '!safari:close_tab'] }) });
+  expect(wild.toolLoading).toBe('all');
+  expect(wild.allowTools).not.toContain('safari:close_tab');
+  const plain = await scopedChild(w);
+  expect(plain.allowTools).toBeUndefined();
+  expect(plain.toolLoading).toBeUndefined();
 });
