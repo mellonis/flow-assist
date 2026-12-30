@@ -346,6 +346,10 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
   const agents = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(agents, { recursive: true });
   fs.writeFileSync(path.join(agents, 'cli-nightly.md'), '---\ndescription: nightly\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  // The pipeline the entry names: the person's own definition over the agent file.
+  const definitions = path.join(hostStateDir(), 'pipelines');
+  fs.mkdirSync(definitions, { recursive: true });
+  fs.writeFileSync(path.join(definitions, 'cli-nightly.yaml'), 'description: nightly\nagent: cli-nightly\n');
   const config = { shell: { roots: [root] } };
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-nightly', '-p', root, '--tz', 'UTC'], config, io);
@@ -400,6 +404,9 @@ test('a schedule add whose next-at read fails says so, never "never"', async () 
   const agents = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(agents, { recursive: true });
   fs.writeFileSync(path.join(agents, 'cli-readback.md'), '---\ndescription: readback\nauto: reads\nwrites: ask\n---\nTidy.\n');
+  const definitions = path.join(hostStateDir(), 'pipelines');
+  fs.mkdirSync(definitions, { recursive: true });
+  fs.writeFileSync(path.join(definitions, 'cli-readback.yaml'), 'description: readback\nagent: cli-readback\n');
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-readback', '-p', root, '--tz', 'UTC'], { shell: { roots: [root] } }, io, {
       list: () => { throw new Error('the schedules registry /state/schedules.json cannot be read'); },

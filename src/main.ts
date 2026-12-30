@@ -53,13 +53,13 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { addSchedule, listSchedules, removeSchedule, scheduleHistoryLines, type ScheduleEnv } from './assistant/schedules.js';
+import { listEntries, scheduleAdd, scheduleHistoryLines, scheduleRemove, type ScheduleEnv } from './assistant/schedules.js';
 import { attachDaemon, daemonAnswers, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
-import type { PipelineLaunchSpec, ReloadOutcome, ScheduleRow, ScheduleSpec } from './server/protocol.js';
+import type { PipelineLaunchSpec, ReloadOutcome, ScheduleEntryRow, ScheduleSpec } from './server/protocol.js';
 import { randomUUID } from 'node:crypto';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
@@ -224,9 +224,9 @@ export function localPluginNames(dirs: readonly string[] = [availableDir, enable
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-// The schedule registry's ids, in registry order; an unreadable registry lists nothing.
+// The schedule entries' ids, in file order; an unreadable file lists nothing.
 function localScheduleIds(): string[] {
-  try { return listSchedules().map((s) => s.id); } catch { return []; }
+  try { return listEntries().map((s) => s.id); } catch { return []; }
 }
 
 export async function runComplete(args: string[], io: ConfigIo = consoleIo, deps: CompleteDeps = {}): Promise<void> {
@@ -876,14 +876,15 @@ export async function runPlugins(args: string[], config: Record<string, unknown>
 }
 
 // ─── schedule subcommand ─────────────────────────────────────────────────────
-// The registry is a file in the host's own state, and the daemon reads it before every
-// tick; the person's CLI writes it directly. `add` is the person's act and records trust in
-// the agent file — a model-run process cannot (the trust write refuses, and the add names
-// it). `history` prints the same runs ledger the daemon appends to, newest first.
+// The entries are the person's own file in the host state, and the daemon reads them
+// before every tick; the person's CLI writes them directly. `add` is the person's act and
+// records trust in the agent file its pipeline names — a model-run process cannot (the
+// trust write refuses, and the add names it). `history` prints the same runs ledger the
+// daemon appends to, newest first.
 export type ScheduleCliDeps = {
   host?: ScheduleEnv;
-  // The registry read `add` echoes back; a test hands one that fails to pin the refusal.
-  list?: () => ScheduleRow[];
+  // The entries read `add` echoes back; a test hands one that fails to pin the refusal.
+  list?: () => ScheduleEntryRow[];
 };
 
 // The value a flag took, or the refusal naming the flag and the word it met: a value that
@@ -953,39 +954,45 @@ export async function runSchedule(args: string[], config: Record<string, unknown
       return;
     }
     if (parsed.positional.length !== 2) { printUsage(io.err); process.exitCode = 2; return; }
+    if (parsed.seed !== undefined) {
+      // The seed is the pipeline definition's (`seed:`), not an entry's: a flag that named
+      // one on an entry would be silently ignored.
+      io.err('schedule add: the draft seed belongs to the pipeline definition (seed:), not the entry');
+      process.exitCode = 2;
+      return;
+    }
     const spec: ScheduleSpec = {
-      line: parsed.positional[0]!,
-      // The machine's own zone unless the person names one: a schedule means the wall the
+      pipeline: parsed.positional[1]!,
+      cron: parsed.positional[0]!,
+      // The machine's own zone unless the person names one: a cron line reads the wall the
       // person lives on, not UTC.
-      tz: parsed.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-      agentFile: parsed.positional[1]!,
-      project: parsed.project ?? process.cwd(),
-      ...(parsed.params !== undefined ? { params: parsed.params } : {}),
-      ...(parsed.seed !== undefined ? { draftSeed: parsed.seed } : {}),
+      timezone: parsed.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(parsed.project !== undefined ? { project: parsed.project } : {}),
+      ...(parsed.params !== undefined ? { args: parsed.params } : {}),
       enabled: true,
     };
-    const added = addSchedule(host, spec);
+    const added = scheduleAdd(host, spec);
     if ('refused' in added) {
       io.err(redactSecrets(added.refused));
       process.exitCode = 1;
       return;
     }
-    // The add wrote the row; a read-back that fails is said by name, never as
-    // `next at never` — the line is in the registry.
-    let row: ScheduleRow | undefined;
-    try { row = (deps.list ?? listSchedules)().find((s) => s.id === added.id); }
+    // The add wrote the entry; a read-back that fails is said by name, never as `next at
+    // never` — the entry is in the person's file, and the daemon plans its first instant.
+    let row: ScheduleEntryRow | undefined;
+    try { row = (deps.list ?? (() => listEntries({ config })))().find((s) => s.id === added.id); }
     catch (e) {
-      io.out(redactSecrets(`schedule ${added.id} added — next at unknown: the schedules registry could not be read back (${e instanceof Error ? e.message : String(e)})`));
+      io.out(redactSecrets(`schedule ${added.id} added — the next instant is unknown: the schedule file could not be read back (${e instanceof Error ? e.message : String(e)})`));
       return;
     }
-    const next = row ? row.nextAt ?? 'never' : 'unknown — the registry does not list it';
-    io.out(redactSecrets(`schedule ${added.id} added — next at ${next}`));
+    const next = row?.nextAt;
+    io.out(redactSecrets(`schedule ${added.id} added${next ? ` — next at ${next}` : ''}`));
     return;
   }
 
   if (sub === 'remove') {
     if (rest.length !== 1) { printUsage(io.err); process.exitCode = 2; return; }
-    const removed = removeSchedule(rest[0]!);
+    const removed = scheduleRemove(rest[0]!);
     if ('refused' in removed) {
       io.err(redactSecrets(removed.refused));
       process.exitCode = 1;
@@ -997,15 +1004,19 @@ export async function runSchedule(args: string[], config: Record<string, unknown
 
   if (sub === 'list' || sub === 'ls') {
     if (rest.length) { printUsage(io.err); process.exitCode = 2; return; }
-    let rows;
-    try { rows = listSchedules(); } catch (e) {
+    let rows: ScheduleEntryRow[];
+    try { rows = listEntries({ config }); } catch (e) {
       io.err(redactSecrets(e instanceof Error ? e.message : String(e)));
       process.exitCode = 1;
       return;
     }
     if (!rows.length) { io.out('no schedules'); return; }
     for (const row of rows) {
-      io.out(redactSecrets(`${row.id}  ${row.line}  ${row.tz}  ${row.agentFile}  ${row.project}  next ${row.nextAt ?? 'never'}${row.enabled ? '' : '  (disabled)'}`));
+      const kind = row.cron !== undefined ? row.cron : row.at !== undefined ? `at ${row.at}` : row.every !== undefined ? `every ${row.every}` : 'no kind';
+      const zone = row.timezone !== undefined ? `  ${row.timezone}` : '';
+      const off = row.off !== undefined ? `  (off: ${row.off})` : '';
+      const broken = row.broken !== undefined ? `  broken: ${row.broken}` : '';
+      io.out(redactSecrets(`${row.id}  ${kind}  ${row.pipeline}${zone}  next ${row.nextAt ?? 'not planned'}${off}${broken}`));
     }
     return;
   }
@@ -1302,9 +1313,10 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       '                                    holds — nothing else takes it',
       '  flow-assist config <cmd> ...      get|set|unset|help — one key at a time',
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
-      '  flow-assist schedule <cmd> ...    add|remove|list|history — one cron line and',
-      '                                    a zone per entry; add records trust in its file',
-      '                                    --param <name>=<value> fills the file\'s',
+      '  flow-assist schedule <cmd> ...    add|remove|list|history — one entry per',
+      '                                    pipeline with its own kind; add records trust',
+      '                                    in the pipeline\'s agent file; --param fills',
+      '                                    an argument, -p its project, --tz its zone',
       '  flow-assist pipeline run <file>   Start a run as the person; -p <project>',
       '                                    --param <name>=<value> fills its parameters',
       '  flow-assist completion <zsh|bash|fish>',

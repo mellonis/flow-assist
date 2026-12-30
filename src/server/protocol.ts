@@ -814,24 +814,36 @@ export interface PipelineFact {
   text: string;
 }
 
-// What a schedule keeps: one cron-subset line and the zone it means, the agent file and
-// project its run works in, an optional seed for the run's note, and whether it fires. The
-// person's `add` is the trust act; the row beside it names the next planned instant.
+// One schedule entry as the person's file holds it: the pipeline it names, exactly one of
+// the three kinds, and the optional fields around them — the zone a cron line or a bare
+// wall time reads on, the pipeline's arguments, the one catch-up run a missed window gets,
+// a rehearsal, whether the entry is on for everyone sharing the file, and the project the
+// run starts in (absent — no project). The person's `add` is the trust act.
 export interface ScheduleSpec {
-  line: string;
-  tz: string;
-  agentFile: string;
-  project: string;
-  // The agent file's parameters by name, filled into every run this entry starts. A name
-  // the file never declared refuses the entry when it is added.
-  params?: Record<string, string>;
-  draftSeed?: string;
-  enabled: boolean;
+  id?: string;
+  pipeline: string;
+  cron?: string;
+  at?: string;
+  every?: string;
+  timezone?: string;
+  // The pipeline's arguments by name, filled into every run this entry starts; a value is
+  // literal text.
+  args?: Record<string, string>;
+  catchUp?: 'once';
+  dryRun?: true;
+  enabled?: boolean;
+  project?: string;
 }
 
-// One schedule as the registry holds it and a screen lists it: the spec, its id, and when
-// it next comes due (null — a line that never matches a real date).
-export type ScheduleRow = ScheduleSpec & { id: string; nextAt?: string | null };
+// One schedule entry as a screen lists it: the spec with its id, the instant the daemon's
+// state next plans it for (null — a spent one-shot, or nothing planned yet), the reason a
+// broken entry cannot fire, and which lever turned it off.
+export type ScheduleEntryRow = ScheduleSpec & {
+  id: string;
+  nextAt?: string | null;
+  broken?: string;
+  off?: 'file' | 'you';
+};
 
 // What every launch door lands: the agent file to run as the instructions, the project
 // whose session and shell it starts in, the key that names the work, and the source with
@@ -992,13 +1004,13 @@ export interface PipelineListReply {
 
 // One pipeline as `/pipeline show` and the desk's detail panel draw it, from one read: the
 // definition entry, the agent file the definition names (resolved in the project the run
-// would start in; absent when it names none or does not resolve), the schedules the daemon
-// has read that start it, and the ledger rows that carry its name across the lanes. A name
-// no definition carries is refused in the daemon's own words. An unreadable schedules
-// registry is never an empty list: `schedules` is empty there and `scheduleError` says
-// why, so the entry, the agent and the runs still show.
+// would start in; absent when it names none or does not resolve), the schedule entries
+// naming it, and the ledger rows that carry its name across the lanes. A name no
+// definition carries is refused in the daemon's own words. An unreadable schedule file is
+// never an empty list: `schedules` is empty there and `scheduleError` says why, so the
+// entry, the agent and the runs still show.
 export type PipelineDetailReply =
-  | { ok: true; entry: PipelineEntry; agent?: FoundAgent; schedules: ScheduleRow[]; scheduleError?: string; runs: RunRow[] }
+  | { ok: true; entry: PipelineEntry; agent?: FoundAgent; schedules: ScheduleEntryRow[]; scheduleError?: string; runs: RunRow[] }
   | { refused: string };
 
 // What the pickup sweep did: the sessions it resumed, or the runs it held out in its own
@@ -1198,12 +1210,13 @@ export interface BrainClient {
   // held out (a changed agent file, a record with no hash) in its own words. This is the
   // poke after a crash re-open; the daemon also runs it at boot.
   pipelineRecover(): Promise<PipelineRecoverOutcome>;
-  // A schedule: the person's act, so its `add` records trust in the named agent file and
-  // refuses by name when the line, the zone, the project or that record cannot stand. The
-  // registry is the daemon's `schedules.json`; its tick fires the slots.
+  // A schedule entry: the person's act, so its `add` records trust in the agent file its
+  // pipeline names and refuses by name when the kind, the pipeline, the arguments, the
+  // project or that record cannot stand. The entry lives in the person's schedule file and
+  // its `nextAt` in the daemon's state; the tick fires the slots.
   scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }>;
   scheduleRemove(id: string): Promise<WriteOutcome>;
-  scheduleList(): Promise<ScheduleRow[]>;
+  scheduleList(): Promise<ScheduleEntryRow[]>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.

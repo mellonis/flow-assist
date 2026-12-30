@@ -94,7 +94,8 @@ export function schedulesFilePath(): string {
 }
 
 // The daemon's per-entry state, beside the claims. Resolved on every call.
-const stateFilePath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules-state.json');
+export const scheduleStatePath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules-state.json');
+const stateFilePath = scheduleStatePath;
 
 // How many times one read reads the file again after writing ids back into it. A second
 // pass finds the ids already there; a writer that keeps stripping them stops the loop.

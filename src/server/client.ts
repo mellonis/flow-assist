@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleEntryRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { CAN_RUN_REASONS, emptyDraw, NO_ROWS, PIPELINE_RUN_REASONS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -124,15 +124,15 @@ const isMemoryData = (v: unknown): v is MemoryData => {
   return Array.isArray(d.global) && d.global.every(row) && Array.isArray(d.project) && d.project.every(row) && typeof d.projectLabel === 'string';
 };
 
-// A schedule row a reply must carry whole: a malformed list is refused, never drawn with
+// A schedule entry a reply must carry whole: a malformed list is refused, never drawn with
 // holes (the same rule as the engine state and the job rows).
-const isScheduleRows = (v: unknown): v is ScheduleRow[] => Array.isArray(v) && v.every((row) => {
+const isScheduleRows = (v: unknown): v is ScheduleEntryRow[] => Array.isArray(v) && v.every((row) => {
   if (!row || typeof row !== 'object') return false;
-  const r = row as { id?: unknown; line?: unknown; tz?: unknown; agentFile?: unknown; project?: unknown; enabled?: unknown; draftSeed?: unknown; nextAt?: unknown };
-  return typeof r.id === 'string' && typeof r.line === 'string' && typeof r.tz === 'string'
-    && typeof r.agentFile === 'string' && typeof r.project === 'string' && typeof r.enabled === 'boolean'
-    && (r.draftSeed === undefined || typeof r.draftSeed === 'string')
-    && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string');
+  const r = row as { id?: unknown; pipeline?: unknown; cron?: unknown; at?: unknown; every?: unknown; nextAt?: unknown; broken?: unknown; off?: unknown };
+  return typeof r.id === 'string' && typeof r.pipeline === 'string'
+    && [r.cron, r.at, r.every, r.broken].every((x) => x === undefined || typeof x === 'string')
+    && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string')
+    && (r.off === undefined || r.off === 'file' || r.off === 'you');
 });
 
 const isEngineState = (v: unknown): v is EngineState => {
@@ -1007,7 +1007,7 @@ export class SocketBrainClient implements BrainClient {
             ok: true,
             entry: got.entry as PipelineEntry,
             ...(got.agent && typeof got.agent === 'object' && !Array.isArray(got.agent) ? { agent: got.agent as FoundAgent } : {}),
-            schedules: Array.isArray(got.schedules) ? got.schedules as ScheduleRow[] : [],
+            schedules: Array.isArray(got.schedules) ? got.schedules as ScheduleEntryRow[] : [],
             ...(typeof got.scheduleError === 'string' && got.scheduleError ? { scheduleError: got.scheduleError } : {}),
             runs: Array.isArray(got.runs) ? got.runs as RunRow[] : [],
           });
@@ -1084,9 +1084,10 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  // A schedule's add is an action: its reply names the id, and a frame that dies with the
-  // connection is never repeated (a second add is another schedule, not the one asked for).
-  // The refusal is the brain's own words — a bad line, zone, project or trust record.
+  // A schedule entry's add is an action: its reply names the id, and a frame that dies with
+  // the connection is never repeated (a second add is another entry, not the one asked
+  // for). The refusal is the brain's own words — a bad kind, pipeline, argument or trust
+  // record.
   scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
     return new Promise<{ ok: true; id: string } | { refused: string }>((resolve) => {
       const n = ++this.seq;
@@ -1112,10 +1113,11 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('scheduleRemove', { op: 'scheduleRemove', id });
   }
 
-  // The registry is a READ: a drop asks the daemon again, and the answer is what the file
-  // holds then. A reply without whole rows is refused, never shown as "no schedules".
-  scheduleList(): Promise<ScheduleRow[]> {
-    return new Promise<ScheduleRow[]>((resolve, reject) => {
+  // The entries are a READ: a drop asks the daemon again, and the answer is what the file
+  // and the state hold then. A reply without whole rows is refused, never shown as "no
+  // schedules".
+  scheduleList(): Promise<ScheduleEntryRow[]> {
+    return new Promise<ScheduleEntryRow[]>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'scheduleList' };
       this.pending.set(n, {

@@ -739,34 +739,40 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       return spec;
     };
-    // A schedule's shape: the line, its zone, the agent file and project, and whether it
-    // fires. A field of the wrong kind or an empty word is refused by name — a schedule
-    // that half-exists would fire a run nobody described.
+    // A schedule entry's shape: the pipeline it names, one of cron, at or every, and the
+    // optional fields around them. A field of the wrong kind or an empty word is refused
+    // by name — an entry that half-exists would fire a run nobody described.
     const scheduleSpec = (raw: unknown): ScheduleSpec | string => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'scheduleAdd: the schedule spec is required';
       const s = raw as Record<string, unknown>;
-      for (const [key, what] of [['line', 'a schedule line'], ['tz', 'a time zone'], ['agentFile', 'an agent file'], ['project', 'a project directory']] as const) {
-        if (typeof s[key] !== 'string' || !(s[key] as string).trim()) return `scheduleAdd: ${what} is required`;
+      if (typeof s.pipeline !== 'string' || !s.pipeline.trim()) return 'scheduleAdd: a pipeline name is required';
+      for (const [key, what] of [['cron', 'a cron line'], ['at', 'a moment'], ['every', 'an interval'], ['timezone', 'a time zone'], ['project', 'a project directory'], ['id', 'an id']] as const) {
+        if (s[key] !== undefined && (typeof s[key] !== 'string' || !(s[key] as string).trim())) return `scheduleAdd: ${what} must be non-empty text`;
       }
-      if (typeof s.enabled !== 'boolean') return 'scheduleAdd: enabled must be true or false';
-      if (s.draftSeed !== undefined && typeof s.draftSeed !== 'string') return 'scheduleAdd: the draft seed must be text';
-      let params: Record<string, string> | undefined;
-      if (s.params !== undefined) {
-        if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params)) return 'scheduleAdd: params must be an object of names and text values';
-        params = {};
-        for (const [name, value] of Object.entries(s.params as Record<string, unknown>)) {
-          if (typeof value !== 'string') return `scheduleAdd: params.${name} must be text`;
-          params[name] = value;
+      if (s.enabled !== undefined && typeof s.enabled !== 'boolean') return 'scheduleAdd: enabled must be true or false';
+      if (s.catchUp !== undefined && s.catchUp !== 'once') return 'scheduleAdd: catchUp is once or absent';
+      if (s.dryRun !== undefined && s.dryRun !== true) return 'scheduleAdd: dryRun is true or absent';
+      let args: Record<string, string> | undefined;
+      if (s.args !== undefined) {
+        if (!s.args || typeof s.args !== 'object' || Array.isArray(s.args)) return 'scheduleAdd: args must be an object of names and text values';
+        args = {};
+        for (const [name, value] of Object.entries(s.args as Record<string, unknown>)) {
+          if (typeof value !== 'string') return `scheduleAdd: args.${name} must be text`;
+          args[name] = value;
         }
       }
       return {
-        line: s.line as string,
-        tz: s.tz as string,
-        agentFile: s.agentFile as string,
-        project: s.project as string,
-        ...(params !== undefined ? { params } : {}),
-        ...(s.draftSeed !== undefined ? { draftSeed: s.draftSeed as string } : {}),
-        enabled: s.enabled,
+        pipeline: s.pipeline,
+        ...(s.id !== undefined ? { id: s.id as string } : {}),
+        ...(s.cron !== undefined ? { cron: s.cron as string } : {}),
+        ...(s.at !== undefined ? { at: s.at as string } : {}),
+        ...(s.every !== undefined ? { every: s.every as string } : {}),
+        ...(s.timezone !== undefined ? { timezone: s.timezone as string } : {}),
+        ...(args !== undefined ? { args } : {}),
+        ...(s.catchUp !== undefined ? { catchUp: 'once' as const } : {}),
+        ...(s.dryRun !== undefined ? { dryRun: true as const } : {}),
+        ...(s.enabled !== undefined ? { enabled: s.enabled } : {}),
+        ...(s.project !== undefined ? { project: s.project as string } : {}),
       };
     };
     // The facts `/memory forget` and `/memory accept` name: their scope and id, and — for
@@ -1205,8 +1211,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             return;
           }
           case 'scheduleList': {
-            // The registry is a read of the daemon's own file; the lines it carries are
-            // redacted like every line that leaves this process.
+            // The entries are the person's own file and the daemon's state; the text they
+            // carry is redacted like every line that leaves this process.
             answer(peer, n, { schedules: redactDeep(await hub!.scheduleList()) });
             return;
           }

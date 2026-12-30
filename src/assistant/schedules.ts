@@ -1,27 +1,30 @@
-// Schedules: one cron-subset line and a zone id per entry, the registry the daemon reads
-// before every tick, and the occurrence model that turns a line into planned instants. A
-// schedule slot is named by `schedule:<id>@<plannedAt ISO>`, the same key the runs ledger
-// and the dedupe registry use; a missed window packs into ONE catch-up run whose facts
-// name every planned instant, and the occurrence marks its instants consumed before the
-// run's first turn (the dedupe registry's record-first law). A sleep costs one registry
-// read and at most `MISSED_WINDOW_MAX` kept instants whatever its length: the walk starts
-// at now and counts the older slots it drops.
+// Schedules: an entry in the person's own file names a pipeline and one of three kinds —
+// a cron line, one moment, a plain interval — and the daemon's state keeps when each entry
+// next fires. A schedule slot is named by `schedule:<id>@<plannedAt ISO>`, the same key
+// the runs ledger and the dedupe registry use; a missed window packs into ONE catch-up run
+// whose facts name every planned instant, and it packs only for an entry that wrote
+// `catchUp: once`. The occurrence marks its instants consumed before the run's first turn
+// (the dedupe registry's record-first law). A sleep costs one dedupe read and at most
+// `MISSED_WINDOW_MAX` kept instants whatever its length: the walk starts at now and counts
+// the older slots it drops.
 //
-// The registry lives in the daemon's own state (`<host state>/pipelines/schedules.json`,
-// 0600, resolved on every call): the person's CLI writes it, the daemon reads it each
-// tick. A registry that cannot be read is NOT an empty one — a tick fires nothing and an
-// add or a remove refuses rather than overwrite what it could not see. The tick's own
-// write re-reads first and lays only its `nextAt` advances on the fresh rows, so a
-// person's add or remove that lands mid-tick survives.
+// The entries are `<host state>/schedules.yaml` and the state is
+// `<host state>/pipelines/schedules-state.json` (`schedule-file.ts`); both are read at each
+// tick. An unreadable file is NOT an empty one — a tick fires nothing and says so once. The
+// tick's own state write re-reads first and lays only its own advances on the fresh state,
+// so a state another writer laid mid-tick survives.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
-import { hostStateDir, inModelShell } from '../config/load.js';
+import { inModelShell } from '../config/load.js';
+import { AGENT_NAME } from './agent-file.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
 import { findScopes } from './scope-find.js';
 import { scopeChainOf } from './scope-resolve.js';
 import { recordAgentStart } from './agent-trust.js';
 import { catchupFacts, plannedFacts } from './catchup.js';
+import { argsMatchParams, bindArgs } from './pipeline-args.js';
+import { findPipelines } from './pipeline-defs.js';
+import { runPipeline, type PipelineCaller, type PipelineDoorEnv } from './pipeline-door.js';
 import { pipelineBounds, pipelineClock } from './pipeline-runs.js';
 import {
   appendRun, forgetDedupe, pruneDedupe, readDedupeSnapshot, readRuns, recordDedupeMany, seenIn, stampDedupeSession,
@@ -29,12 +32,12 @@ import {
 } from './runs-ledger.js';
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
-import type { EntryState, ScheduleEntry } from './schedule-file.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleRow, ScheduleSpec } from '../server/protocol.js';
-
-// The registry's own file, under the daemon's state directory. Resolved on every call: an
-// import-time path would pin the person's own state in a test.
-export const schedulesPath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules.json');
+import {
+  appendPersonEntry, readScheduleFiles, readScheduleState, removePersonEntry, scheduleStatePath, schedulesFilePath,
+  writeScheduleState,
+  type EntryState, type ScheduleEntry, type ScheduleEntryRow,
+} from './schedule-file.js';
+import type { PipelineRunReason, RunRow, ScheduleSpec } from '../server/protocol.js';
 
 // The line's five fields, parsed and expanded: one sorted list per field, and whether the
 // day-of-month or day-of-week field was a bare `*` (the POSIX OR rule needs both).
@@ -507,77 +510,78 @@ export function instantsBetween(
   return { instants: newest.sort((a, b) => a - b), dropped, beyondHorizon: !reachedStart };
 }
 
-// ─── the registry ───────────────────────────────────────────────────────────
+// ─── the entries and their state ────────────────────────────────────────────
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
-// A map of parameter names to text values: what a schedule and a launch both carry.
+// A map of argument names to text values: what an entry's `args` and a launch's `params`
+// both carry.
 const isParamMap = (v: unknown): v is Record<string, string> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v as Record<string, unknown>).every((x) => typeof x === 'string');
 
-function isStored(v: unknown): v is ScheduleRow {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const r = v as Record<string, unknown>;
-  if (!isText(r.id) || !isText(r.line) || !isText(r.tz) || !isText(r.agentFile) || !isText(r.project)) return false;
-  if (typeof r.enabled !== 'boolean') return false;
-  if (r.draftSeed !== undefined && typeof r.draftSeed !== 'string') return false;
-  if (r.params !== undefined && !isParamMap(r.params)) return false;
-  if (r.nextAt !== undefined && r.nextAt !== null && (typeof r.nextAt !== 'string' || Number.isNaN(Date.parse(r.nextAt)))) return false;
-  return true;
+// What reading an entry's pipeline and its arguments takes of the host: its settings and
+// the plugins' own definitions and agents.
+export interface EntryEnv {
+  config: Record<string, unknown>;
+  plugins?: PluginAgentSource[];
 }
 
-interface Registry { unreadable: boolean; rows: ScheduleRow[] }
+// The pipeline names the person's own settings turn off: `pipelines.disabled`.
+function disabledPipelines(config: Record<string, unknown>): readonly string[] {
+  const raw = (config as { pipelines?: { disabled?: unknown } }).pipelines?.disabled;
+  return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
+}
 
-// The registry as one read found it. A missing file is an empty registry; a file that does
-// not parse or holds a row the shape cannot read is UNREADABLE — never quietly empty.
-function readRegistry(): Registry {
-  let raw: string;
-  try { raw = fs.readFileSync(schedulesPath(), 'utf8'); }
-  catch (e) { return { unreadable: (e as NodeJS.ErrnoException).code !== 'ENOENT', rows: [] }; }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed) || !parsed.every(isStored)) return { unreadable: true, rows: [] };
-    return {
-      unreadable: false,
-      rows: parsed.map((r) => ({
-        id: r.id, line: r.line, tz: r.tz, agentFile: r.agentFile, project: r.project,
-        ...(r.params !== undefined ? { params: r.params } : {}),
-        ...(r.draftSeed !== undefined ? { draftSeed: r.draftSeed } : {}),
-        enabled: r.enabled,
-        nextAt: r.nextAt ?? null,
-      })),
-    };
-  } catch {
-    return { unreadable: true, rows: [] };
+// Why an entry cannot fire, or undefined when nothing about it is broken: its kind reads,
+// its next instant exists, and — when the host's settings are at hand — the pipeline it
+// names resolves and its `args` bind to that pipeline's own arguments.
+function brokenOf(entry: ScheduleEntryRow, env?: EntryEnv): string | undefined {
+  const parsed = parseEntryKind(entry);
+  if ('refused' in parsed) return parsed.refused;
+  if (parsed.kind.kind === 'cron') {
+    if (entry.timezone === undefined) return "a cron line needs the entry's timezone — write timezone: <zone id>";
+    if (nextAfter(parsed.kind, { nextAt: null }, 0, entry.timezone) === null) {
+      return `the line "${entry.cron}" never matches a real date in ${entry.timezone}`;
+    }
   }
+  if (!env) return undefined;
+  const found = findPipelines({ config: env.config, cwd: entry.project ?? null, plugins: env.plugins ?? [] });
+  const pipeline = found.pipelines.find((p) => p.name === entry.pipeline);
+  if (!pipeline) return `no pipeline named «${entry.pipeline}»`;
+  if (pipeline.broken !== undefined) return pipeline.broken;
+  const def = pipeline.def;
+  if (!def) return `the pipeline «${entry.pipeline}» has no definition`;
+  const bound = bindArgs(def.args, entry.args ?? {});
+  if (!bound.ok) return bound.message;
+  return undefined;
 }
 
-// A private file written whole: a temp beside it, renamed over it (the trust records' rule).
-function writeRegistry(rows: readonly ScheduleRow[]): void {
-  const file = schedulesPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(rows, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-  fs.renameSync(tmp, file);
+// Every entry as the person's file holds it, with the next instant the daemon's state
+// planned, the reason a broken one cannot fire and the mark on one that is off. An
+// unreadable file is a failure, never an empty list: a screen that showed none would hide
+// the entries it could not read.
+export function listEntries(env?: EntryEnv): ScheduleEntryRow[] {
+  const read = readScheduleFiles();
+  if (read.unreadable) throw new Error(`the schedule file ${schedulesFilePath()} cannot be read`);
+  const stateRead = readScheduleState();
+  const states = stateRead.unreadable ? {} : stateRead.states;
+  return read.entries.map((entry) => {
+    const state = states[entry.id];
+    const broken = brokenOf(entry, env);
+    return {
+      ...entry,
+      nextAt: state === undefined ? null : state.nextAt,
+      ...(broken !== undefined ? { broken } : {}),
+    };
+  });
 }
 
-const registryUnreadable = (verb: string): string =>
-  `${verb}: the schedules registry ${schedulesPath()} cannot be read — nothing is written`;
-
-// Every schedule as the registry holds it, oldest first. An unreadable registry is a
-// failure, never an empty list: a screen that showed none would hide the schedules it
-// could not read.
-export function listSchedules(): ScheduleRow[] {
-  const { unreadable, rows } = readRegistry();
-  if (unreadable) throw new Error(`the schedules registry ${schedulesPath()} cannot be read`);
-  return rows;
-}
-
-// What an add reads of its host: the live config (for `shell.roots`) and the plugin agent
-// files it may offer (a brain has them; the person's CLI loads no plugin code).
+// What an add reads of its host: the live config (for `shell.roots` and the pipelines) and
+// the plugin agent files it may offer (a brain has them; the person's CLI loads no plugin
+// code).
 export interface ScheduleEnv {
   config: () => Record<string, unknown>;
-  agentPlugins?: () => readonly PluginAgentSource[];
+  agentPlugins?: () => PluginAgentSource[];
 }
 
 // The project a schedule starts in, held to the shell's roots by real path — the same rule
@@ -591,100 +595,121 @@ function projectOf(config: Record<string, unknown>, raw: string): { path: string
   return { path: abs };
 }
 
-// Adding a schedule is the person's act. It checks the line, the zone, the project, the
-// agent file and the registry first — every refusal is named and writes nothing, trust
-// included — then records trust in the file (the `plugins trust` precedent) and writes the
-// entry with its next planned instant. A registry write that then fails leaves the trust
-// record: the file was read and accepted, so a second attempt asks nothing more.
-export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; id: string } | { refused: string } {
+// Adding an entry is the person's act. It checks the shell it was called from, the kind and
+// its next instant, the pipeline and its agent file, the arguments, the project and finally
+// the trust record — every refusal is named and writes nothing, trust included — then
+// appends the entry to the person's file with its arguments redacted. A file write that
+// then fails leaves the trust record: the pipeline was read and accepted, so a second
+// attempt asks nothing more.
+export function scheduleAdd(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; id: string } | { refused: string } {
   if (!spec || typeof spec !== 'object') return { refused: 'scheduleAdd: a schedule spec is required' };
-  if (!isText(spec.line)) return { refused: 'scheduleAdd: a schedule line is required' };
-  if (!isText(spec.tz)) return { refused: 'scheduleAdd: a time zone is required' };
-  if (!isText(spec.agentFile)) return { refused: 'scheduleAdd: an agent file is required' };
-  if (!isText(spec.project)) return { refused: 'scheduleAdd: bad project — a project directory is required' };
-  if (typeof spec.enabled !== 'boolean') return { refused: 'scheduleAdd: enabled must be true or false' };
-  if (spec.draftSeed !== undefined && typeof spec.draftSeed !== 'string') return { refused: 'scheduleAdd: the draft seed must be text' };
-  if (spec.params !== undefined && !isParamMap(spec.params)) return { refused: 'scheduleAdd: params must be an object of parameter names and text values' };
-
-  // A command the model runs is not the person, and adding a schedule records trust in an
+  // A command the model runs is not the person, and adding an entry records trust in an
   // agent file — the model may not write that record (`agent-trust.ts`).
   if (inModelShell()) {
     return { refused: 'scheduleAdd: a command the assistant runs cannot add a schedule — the person adds it at their own terminal' };
   }
-  const zone = validateZone(spec.tz);
-  if (zone) return { refused: `scheduleAdd: ${zone}` };
-  const parsed = parseScheduleLine(spec.line);
-  if ('refused' in parsed) return { refused: `scheduleAdd: ${parsed.refused}` };
-  const config = env.config();
-  const project = projectOf(config, spec.project);
-  if ('refused' in project) return project;
+  const pipeline = typeof spec.pipeline === 'string' ? spec.pipeline.trim() : '';
+  if (!pipeline) return { refused: 'scheduleAdd: a pipeline name is required' };
+  if (spec.id !== undefined && (typeof spec.id !== 'string' || !AGENT_NAME.test(spec.id))) {
+    return { refused: `scheduleAdd: the id «${String(spec.id)}» is not an id — letters, digits and - only` };
+  }
+  if (spec.timezone !== undefined && typeof spec.timezone !== 'string') return { refused: 'scheduleAdd: the timezone must be text' };
+  if (spec.project !== undefined && typeof spec.project !== 'string') return { refused: 'scheduleAdd: the project must be a directory path' };
+  if (spec.args !== undefined && !isParamMap(spec.args)) return { refused: 'scheduleAdd: args must be an object of argument names and text values' };
+  if (spec.catchUp !== undefined && spec.catchUp !== 'once') return { refused: 'scheduleAdd: catchUp is once or absent' };
+  if (spec.dryRun !== undefined && spec.dryRun !== true) return { refused: 'scheduleAdd: dryRun is true or absent' };
+  if (spec.enabled !== undefined && typeof spec.enabled !== 'boolean') return { refused: 'scheduleAdd: enabled must be true or false' };
 
-  const found = findAgents({
-    config: config as Parameters<typeof findAgents>[0]['config'],
-    cwd: project.path,
-    plugins: env.agentPlugins?.() ?? [],
-  });
-  const hit = resolveAgent(spec.agentFile, found);
-  if (!hit.ok) return { refused: `scheduleAdd: unknown agent file ${spec.agentFile} — ${hit.message}` };
+  const parsed = parseEntryKind(spec);
+  if ('refused' in parsed) return { refused: `scheduleAdd: ${parsed.refused}` };
+  const kind = parsed.kind;
+  if (kind.kind === 'cron' && spec.timezone === undefined) {
+    return { refused: "scheduleAdd: a cron line needs the entry's timezone — write timezone: <zone id>" };
+  }
+  if (nextAfter(kind, { nextAt: null }, pipelineClock.now(), spec.timezone) === null) {
+    return {
+      refused: kind.kind === 'at'
+        ? `scheduleAdd: the moment "${spec.at}" has already passed — nothing would fire`
+        : `scheduleAdd: the line "${spec.cron ?? spec.every}" never matches a real date${spec.timezone !== undefined ? ` in ${spec.timezone}` : ''}`,
+    };
+  }
+
+  const config = env.config();
+  const plugins = env.agentPlugins?.() ?? [];
+  const projectPath = spec.project !== undefined ? realOf(path.resolve(spec.project)) : null;
+  const found = findPipelines({ config, cwd: projectPath, plugins });
+  const foundPipeline = found.pipelines.find((p) => p.name === pipeline);
+  if (!foundPipeline) return { refused: `scheduleAdd: no pipeline named «${pipeline}»` };
+  if (foundPipeline.broken !== undefined) {
+    return { refused: `scheduleAdd: the pipeline «${pipeline}» is broken — ${foundPipeline.broken}` };
+  }
+  const def = foundPipeline.def;
+  if (!def) return { refused: `scheduleAdd: the pipeline «${pipeline}» has no definition` };
+  const hit = resolveAgent(def.agent, findAgents({ config: config as Parameters<typeof findAgents>[0]['config'], cwd: projectPath, plugins }));
+  if (!hit.ok) return { refused: `scheduleAdd: the pipeline «${pipeline}» names agent file ${def.agent} — ${hit.message}` };
   const agent = hit.agent;
-  // The scope files the file's `scope:` resolves through now: the record the person's
-  // schedule writes covers them beside the agent file (#185).
-  const chain = scopeChainOf(agent, findScopes({
-    config: config as Parameters<typeof findAgents>[0]['config'],
-    cwd: project.path,
-    plugins: env.agentPlugins?.() ?? [],
-  }));
-  // The names the file declares, checked against what the entry supplies — the same
-  // judgment a launch makes, said at the moment the person adds the line.
-  const declared = agent.params.map((p) => p.name);
-  const unknown = Object.keys(spec.params ?? {}).filter((k) => !declared.includes(k));
-  if (unknown.length) {
-    return { refused: `scheduleAdd: agent file @${agent.id} has no parameter ${unknown.map((k) => `«${k}»`).join(', ')}${declared.length ? ` — it takes ${declared.join(', ')}` : ' — it takes none'}` };
+  const fault = argsMatchParams(def.args, agent.params);
+  if (fault !== null) return { refused: `scheduleAdd: the pipeline «${pipeline}» is broken — ${fault}` };
+  const bound = bindArgs(def.args, spec.args ?? {});
+  if (!bound.ok) return { refused: `scheduleAdd: ${bound.message}` };
+
+  let project: string | undefined;
+  if (spec.project !== undefined) {
+    const checked = projectOf(config, spec.project);
+    if ('refused' in checked) return checked;
+    project = checked.path;
   }
-  const missing = agent.params.filter((p) => !p.optional && !String((spec.params ?? {})[p.name] ?? '').trim()).map((p) => p.name);
-  if (missing.length) {
-    return { refused: `scheduleAdd: agent file @${agent.id} needs parameters (${missing.join(', ')}) — add them with --param <name>=<value>` };
-  }
-  const { unreadable, rows } = readRegistry();
-  if (unreadable) return { refused: registryUnreadable('scheduleAdd') };
-  const next = nextInstant(parsed.cron, spec.tz, pipelineClock.now());
-  if (next === null) return { refused: `scheduleAdd: the line "${spec.line}" never matches a real date in ${spec.tz}` };
 
   // Trust is the last thing recorded: a refusal above leaves no record behind it. A
-  // plugin's file follows the plugin (it is found only while the plugin is trusted), so
-  // it has no record; a project's or a person's records the content the person schedules.
-  if (agent.source.kind !== 'plugin' && !recordAgentStart(agent, chain)) {
-    return { refused: `scheduleAdd: the trust record for @${agent.id} could not be written — the schedule is not added` };
+  // plugin's file follows the plugin (it is found only while the plugin is trusted), so it
+  // has no record; a pipeline that is off is not a start.
+  const off = def.disabled || disabledPipelines(config).includes(pipeline) || spec.enabled === false;
+  if (agent.source.kind !== 'plugin' && !off) {
+    const chain = scopeChainOf(agent, findScopes({
+      config: config as Parameters<typeof findAgents>[0]['config'],
+      cwd: project ?? null,
+      plugins,
+    }));
+    if (!recordAgentStart(agent, chain)) {
+      return { refused: `scheduleAdd: the trust record for @${agent.id} could not be written — the schedule is not added` };
+    }
   }
 
-  const id = crypto.randomUUID();
-  rows.push({
+  const id = spec.id ?? crypto.randomUUID();
+  const args = spec.args !== undefined && Object.keys(spec.args).length > 0
+    ? Object.fromEntries(Object.entries(spec.args).map(([name, value]) => [name, redactSecrets(value)]))
+    : undefined;
+  const entry: ScheduleEntry = {
     id,
-    line: spec.line.trim(),
-    tz: spec.tz.trim(),
-    agentFile: spec.agentFile,
-    project: project.path,
-    ...(spec.params !== undefined ? { params: Object.fromEntries(Object.entries(spec.params).map(([k, v]) => [k, redactSecrets(v)])) } : {}),
-    ...(spec.draftSeed !== undefined ? { draftSeed: redactSecrets(spec.draftSeed) } : {}),
-    enabled: spec.enabled,
-    nextAt: new Date(next).toISOString(),
-  });
-  try { writeRegistry(rows); } catch (e) {
-    return { refused: `scheduleAdd: the schedules registry could not be written: ${e instanceof Error ? e.message : String(e)}` };
-  }
+    pipeline,
+    origin: { kind: 'person', path: schedulesFilePath() },
+    ...(spec.cron !== undefined ? { cron: spec.cron.trim() } : {}),
+    ...(spec.at !== undefined ? { at: spec.at.trim() } : {}),
+    ...(spec.every !== undefined ? { every: spec.every.trim() } : {}),
+    ...(spec.timezone !== undefined ? { timezone: spec.timezone.trim() } : {}),
+    ...(args !== undefined ? { args } : {}),
+    ...(spec.catchUp !== undefined ? { catchUp: spec.catchUp } : {}),
+    ...(spec.dryRun === true ? { dryRun: true } : {}),
+    ...(spec.enabled !== undefined ? { enabled: spec.enabled } : {}),
+    ...(project !== undefined ? { project } : {}),
+  };
+  try { appendPersonEntry(entry); }
+  catch (e) { return { refused: `scheduleAdd: the schedule file could not be written: ${messageOf(e)}` }; }
   return { ok: true, id };
 }
 
-// Removing one schedule is a write of the whole registry; an id the file does not hold is
-// refused by name, never a quiet success.
-export function removeSchedule(id: string): { ok: true } | { refused: string } {
+// Removing one entry is a cut of its lines from the person's file; an id the file does not
+// hold is refused by name, never a quiet success. The entry's state goes with it, so an
+// entry later added under the same id starts from the clock.
+export function scheduleRemove(id: string): { ok: true } | { refused: string } {
   if (!isText(id)) return { refused: 'scheduleRemove: an id is required' };
-  const { unreadable, rows } = readRegistry();
-  if (unreadable) return { refused: registryUnreadable('scheduleRemove') };
-  const kept = rows.filter((r) => r.id !== id);
-  if (kept.length === rows.length) return { refused: `scheduleRemove: no schedule ${id}` };
-  try { writeRegistry(kept); } catch (e) {
-    return { refused: `scheduleRemove: the schedules registry could not be written: ${e instanceof Error ? e.message : String(e)}` };
+  const removed = removePersonEntry(id);
+  if ('refused' in removed) return { refused: `scheduleRemove: ${removed.refused}` };
+  const state = readScheduleState();
+  if (!state.unreadable && Object.hasOwn(state.states, id)) {
+    const next = { ...state.states };
+    delete next[id];
+    try { writeScheduleState(next); } catch { /* a stale state for an id no entry carries harms nothing */ }
   }
   return { ok: true };
 }
@@ -692,8 +717,9 @@ export function removeSchedule(id: string): { ok: true } | { refused: string } {
 // ─── the tick ───────────────────────────────────────────────────────────────
 
 // A run that comes due within this grace of its planned instant was not missed by a
-// sleeping machine; one older than it was, and its row says `caughtUp`. The daemon's tick
-// is far inside it, so an ordinary fire is never stamped as a catch-up.
+// sleeping machine; one older than it was. The daemon's tick is far inside it, so an
+// ordinary fire is never read as a catch-up, and a slot older than it is a missed slot —
+// replayed only by an entry that wrote `catchUp: once`.
 export const CATCHUP_GRACE_MS = 5 * 60_000;
 
 // The claim a catch-up writes for the slots its run covers before the run exists: each
@@ -718,20 +744,80 @@ function refusalRow(sourceKey: string, dedupeKey: string, reason: string, kind: 
 const saidWhy = (sourceKey: string, dedupeKey: string): boolean =>
   readRuns(sourceKey).some((r) => r.dedupeKey === dedupeKey && /^(?:refused|error):/.test(r.summary ?? ''));
 
-// What the tick needs of its brain: the live config, the launch seam, and a line's way out.
+// What the tick needs of its brain: the door every launch goes through, and a line's way
+// out. The door is asked at each tick — its settings and the plugins' definitions are read
+// at the moment of the call — and each entry's own project is laid on it.
 export interface ScheduleHost {
-  config: () => Record<string, unknown>;
-  launch: (spec: PipelineLaunchSpec) => PipelineLaunchOutcome | Promise<PipelineLaunchOutcome>;
+  door: () => PipelineDoorEnv;
   log: (line: string) => void;
   now?: () => number;
 }
 
-// One schedule's tick for the daemon: read the registry, find every planned instant from
-// each entry's `nextAt` through now, and fire ONE run per entry. The engine holds no
-// schedule state of its own — the registry and the dedupe claims are the state, so a
-// daemon restart continues the same window.
+// What firing one entry answers: the door's result, with a launch seam that threw kept
+// apart from a refusal so its row says `error:`.
+type TickRun =
+  | { ok: true; sessionId: string }
+  | { ok: false; reason: PipelineRunReason | 'threw'; message: string };
+
+// The state a fresh entry starts from: the next instant of its kind, the `every` anchor
+// laid at the instant the daemon first saw it, and an `at` planned at its own moment —
+// past or future, so the tick's own rules decide what a passed moment means.
+function initialStateOf(kind: EntryKind, entry: Pick<ScheduleEntry, 'timezone'>, now: number): EntryState {
+  if (kind.kind === 'at') return { nextAt: new Date(kind.ms).toISOString() };
+  if (kind.kind === 'every') {
+    const anchor = new Date(now).toISOString();
+    return { nextAt: anchor, anchorAt: anchor };
+  }
+  const next = nextAfter(kind, { nextAt: null }, now, entry.timezone);
+  return { nextAt: next === null ? null : new Date(next).toISOString() };
+}
+
+// The state after a fire, a skip or a consumed slot: the next instant after `nextMs`, and
+// an `at` with none left marked spent.
+function stateAfter(kind: EntryKind, nextMs: number | null, prev: EntryState): EntryState {
+  const nextAt = nextMs === null ? null : new Date(nextMs).toISOString();
+  if (kind.kind === 'at') return nextMs === null ? { ...prev, nextAt: null, spent: true } : { ...prev, nextAt };
+  return { ...prev, nextAt };
+}
+
+interface DueWindow {
+  instants: number[];
+  dropped: number;
+  beyondHorizon: boolean;
+}
+
+// The instants one entry owes at `now`: from its planned `nextAt` through now, a cron line
+// walked on its zone's wall, an `at` its one moment, and an `every` stepped from the anchor
+// its state carries. At most `MISSED_WINDOW_MAX` are kept, the newest ones, and the older
+// slots are counted beside them.
+function dueWindow(kind: EntryKind, entry: Pick<ScheduleEntry, 'timezone'>, state: EntryState, from: number, now: number): DueWindow {
+  if (kind.kind === 'cron') {
+    if (entry.timezone === undefined) return { instants: [], dropped: 0, beyondHorizon: false };
+    return instantsBetween(kind.cron, entry.timezone.trim(), from, now);
+  }
+  if (kind.kind === 'at') return { instants: [kind.ms], dropped: 0, beyondHorizon: false };
+  const raw = state.anchorAt === undefined ? from : Date.parse(state.anchorAt);
+  const anchor = Number.isFinite(raw) ? raw : from;
+  const last = Math.floor((now - anchor) / kind.ms);
+  const first = Math.max(0, Math.round((from - anchor) / kind.ms));
+  const total = last - first + 1;
+  if (total <= 0) return { instants: [], dropped: 0, beyondHorizon: false };
+  const keep = Math.min(total, MISSED_WINDOW_MAX);
+  const instants: number[] = [];
+  for (let k = last - keep + 1; k <= last; k++) instants.push(anchor + k * kind.ms);
+  return { instants, dropped: total - keep, beyondHorizon: false };
+}
+
+// One tick for the daemon: read the person's entries and the state this machine keeps,
+// find every instant each entry owes from its planned `nextAt` through now, and fire ONE
+// run per entry through the pipeline door. The engine holds no state of its own — the
+// entry file, the state file and the dedupe claims are the state, so a daemon restart
+// continues the same window.
 export class ScheduleEngine {
   private ticking = false;
+  // The lines already said about a condition that still holds, so an unreadable file
+  // silences every tick after the one that named it.
+  private readonly said = new Set<string>();
 
   constructor(private readonly host: ScheduleHost) {}
 
@@ -741,19 +827,27 @@ export class ScheduleEngine {
     this.ticking = true;
     try {
       const now = (this.host.now ?? pipelineClock.now)();
-      const { unreadable, rows } = readRegistry();
-      if (unreadable) {
-        this.say(`schedules: the registry ${schedulesPath()} cannot be read — no schedule fires`);
+      const read = readScheduleFiles();
+      if (read.unreadable) {
+        this.sayOnce('file', `schedules: the entry file ${schedulesFilePath()} cannot be read — no schedule fires`);
         return;
       }
+      this.said.delete('file');
+      const stateRead = readScheduleState();
+      if (stateRead.unreadable) {
+        this.sayOnce('state', `schedules: the state file ${scheduleStatePath()} cannot be read — no schedule fires`);
+        return;
+      }
+      this.said.delete('state');
       // ONE read of the dedupe registry for the whole tick: every due instant and every
       // reservation is answered from this list, never a read per slot. The same read
       // prunes the claims past their retention.
       const snapshot = readDedupeSnapshot();
       if (snapshot.unreadable) {
-        this.say(`schedules: the dedupe registry cannot be read — no schedule fires`);
+        this.sayOnce('dedupe', 'schedules: the dedupe registry cannot be read — no schedule fires');
         return;
       }
+      this.said.delete('dedupe');
       let claims: DedupeRecord[];
       try {
         claims = pruneDedupe(snapshot.records, now);
@@ -761,45 +855,86 @@ export class ScheduleEngine {
         this.say(`schedules: the dedupe registry could not be written: ${messageOf(e)}`);
         claims = snapshot.records;
       }
-      const bounds = pipelineBounds(this.host.config());
-      // This tick's own registry changes, by id. The rows are held across the launch's
-      // await, so the write at the end lays these on a FRESH read — a person's `schedule
-      // add` or `remove` landing meanwhile survives.
-      const advances = new Map<string, string | null>();
-      for (const row of rows) {
-        if (!row.enabled) continue;
-        const from = row.nextAt ? Date.parse(row.nextAt) : NaN;
-        if (!Number.isFinite(from) || from > now) continue;
-        const parsed = parseScheduleLine(row.line);
-        if ('refused' in parsed) { this.say(`schedule ${row.id}: ${parsed.refused} — not fired`); continue; }
-        const zone = validateZone(row.tz);
-        if (zone) { this.say(`schedule ${row.id}: ${zone} — not fired`); continue; }
+      const door = this.host.door();
+      const bounds = pipelineBounds(door.config);
+      // This tick's own state changes, by entry id. The states are held across the
+      // launch's await, so the write at the end lays these on a FRESH read — a state
+      // another writer laid meanwhile survives.
+      const advances = new Map<string, EntryState>();
 
-        const due = instantsBetween(parsed.cron, row.tz, from, now);
+      for (const entry of read.entries) {
+        const id = entry.id;
+        const parsed = parseEntryKind(entry);
+        if ('refused' in parsed) {
+          this.sayOnce(`kind:${id}:${parsed.refused}`, `schedule ${id}: ${parsed.refused} — not fired`);
+          continue;
+        }
+        const kind = parsed.kind;
+        if (kind.kind === 'cron' && entry.timezone === undefined) {
+          this.sayOnce(`zone:${id}`, `schedule ${id}: a cron line needs the entry's timezone — not fired`);
+          continue;
+        }
+
+        // An entry the daemon has not seen before is anchored now: the `every` anchor's
+        // add time, and the first planned instant of the other kinds.
+        let state = stateRead.states[id];
+        if (state === undefined) {
+          state = initialStateOf(kind, entry, now);
+          if (state.nextAt === null) {
+            this.sayOnce(`never:${id}`, `schedule ${id}: the line never matches a real date — not fired`);
+            continue;
+          }
+          advances.set(id, state);
+        }
+        if (state.spent === true || state.nextAt === null) continue;
+        const from = Date.parse(state.nextAt);
+        if (!Number.isFinite(from)) {
+          this.sayOnce(`next:${id}`, `schedule ${id}: its state carries no readable next instant — not fired`);
+          continue;
+        }
+        if (from > now) continue;
+
+        // An entry that is off fires nothing and its due slots are consumed: paused time
+        // is not missed time, so turning it back on starts at the next instant after now.
+        if (entry.off !== undefined || entry.enabled === false) {
+          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
+          continue;
+        }
+
+        const due = dueWindow(kind, entry, state, from, now);
         if (!due.instants.length) {
           // The stored instant fell in a zone's spring-forward gap: advance to the next
           // real one without firing anything.
-          advances.set(row.id, isoOrNull(nextInstant(parsed.cron, row.tz, now)));
+          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
           continue;
         }
-        const sourceKey = `schedule:${row.id}`;
-        const keyPrefix = `schedule:${row.id}@`;
+        const oldest = due.instants[0]!;
+        const missed = now - oldest > CATCHUP_GRACE_MS;
+        // Slots missed while the host was down are not replayed: an entry opts into one
+        // catch-up run with `catchUp: once`.
+        if (missed && entry.catchUp !== 'once') {
+          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
+          continue;
+        }
+
+        const sourceKey = `schedule:${id}`;
+        const keyPrefix = `schedule:${id}@`;
         const keyOf = (iso: string): string => `${keyPrefix}${iso}`;
         const dueIsos = due.instants.map((at) => new Date(at).toISOString());
-        // Every due instant's claim, answered from the tick's one snapshot: the same window
-        // decides which slots a run already covered and which reservations never found
-        // their run (a crash between a catch-up's claim and its launch).
+        // Every due instant's claim, answered from the tick's one snapshot: the same
+        // window decides which slots a run already covered and which reservations never
+        // found their run (a crash between a catch-up's claim and its launch).
         const seenBy = new Map<string, string | null>();
         for (const iso of dueIsos) seenBy.set(iso, seenIn(claims, sourceKey, keyOf(iso))?.sessionId ?? null);
 
-        const fresh: string[] = [];
+        const pending: string[] = [];
         const release: string[] = [];
         const stamp: string[] = [];
         let stampedSession: string | null = null;
         for (const iso of dueIsos) {
           const sessionId = seenBy.get(iso) ?? null;
           // No claim is fresh work; a real session id is a run that already covers it.
-          if (sessionId === null) { fresh.push(iso); continue; }
+          if (sessionId === null) { pending.push(iso); continue; }
           if (!sessionId.startsWith(keyPrefix)) continue;
           // A reservation names the run that will cover this instant. That run's own claim
           // holding a real session means this instant IS its coverage; without one the run
@@ -807,89 +942,101 @@ export class ScheduleEngine {
           const cover = seenIn(claims, sourceKey, sessionId);
           const real = cover && !cover.sessionId.startsWith(keyPrefix) ? cover.sessionId : null;
           if (real) { stamp.push(keyOf(iso)); stampedSession = real; }
-          else { release.push(keyOf(iso)); fresh.push(iso); }
+          else { release.push(keyOf(iso)); pending.push(iso); }
         }
         if (release.length) {
           try { forgetDedupe(sourceKey, release); }
-          catch (e) { this.say(`schedule ${row.id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); return; }
+          catch (e) { this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); return; }
         }
         if (stamp.length && stampedSession) {
           try { stampDedupeSession(sourceKey, stamp, stampedSession); }
-          catch (e) { this.say(`schedule ${row.id}: the run's claims could not be stamped: ${messageOf(e)}`); }
+          catch (e) { this.say(`schedule ${id}: the run's claims could not be stamped: ${messageOf(e)}`); }
         }
-        if (!fresh.length) {
+        if (!pending.length) {
           // Every instant was already covered by a run: advance without firing.
-          advances.set(row.id, isoOrNull(nextInstant(parsed.cron, row.tz, now)));
+          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
           continue;
         }
 
-        const anchor = fresh[fresh.length - 1]!;
-        const older = fresh.slice(0, -1);
-        const oldest = Date.parse(fresh[0]!);
-        const caughtUp = fresh.length > 1 || now - oldest > CATCHUP_GRACE_MS;
-        const spec: PipelineLaunchSpec = {
-          agentFile: row.agentFile,
-          project: row.project,
-          dedupeKey: keyOf(anchor),
-          source: { kind: 'schedule', id: row.id },
-          ...(row.params !== undefined ? { params: row.params } : {}),
-          ...(row.draftSeed !== undefined ? { draft: row.draftSeed } : {}),
-          facts: caughtUp
-            ? catchupFacts(fresh, row.tz, { dropped: due.dropped, beyondHorizon: due.beyondHorizon })
-            : plannedFacts(fresh, row.tz),
-          ...(caughtUp ? { caughtUp: true } : {}),
-        };
+        const anchorIso = pending[pending.length - 1]!;
+        const older = pending.slice(0, -1);
+        const caughtUp = pending.length > 1 || missed;
+        const tz = entry.timezone ?? defaultZone();
+        const dedupeKey = keyOf(anchorIso);
+        const facts = caughtUp
+          ? catchupFacts(pending, tz, { dropped: due.dropped, beyondHorizon: due.beyondHorizon })
+          : plannedFacts(pending, tz);
+        const caller: PipelineCaller = { kind: 'schedule', id, ...(entry.project !== undefined ? { project: entry.project } : {}) };
 
         // The instants this ONE run covers are consumed before its first turn, so a crash
-        // between the fire and the registry's write cannot fire them a second time. Each
+        // between the fire and the ledger's write cannot fire them a second time. Each
         // reservation names the run's own dedupe key; the launch claims that key itself.
         if (older.length) {
           try {
             recordDedupeMany(older.map((iso) => ({
-              dedupeKey: keyOf(iso), sourceKey, sessionId: keyOf(anchor), runKey: keyOf(anchor),
+              dedupeKey: keyOf(iso), sourceKey, sessionId: dedupeKey, runKey: dedupeKey,
               at: new Date(now).toISOString(),
             })));
           } catch (e) {
-            this.say(`schedule ${row.id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`);
+            this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`);
             return;
           }
         }
 
-        let outcome: PipelineLaunchOutcome;
-        let threw = false;
+        let run: TickRun;
         try {
-          outcome = await this.host.launch(spec);
+          run = await runPipeline(
+            { ...door, cwd: entry.project ?? null },
+            caller,
+            entry.pipeline,
+            entry.args ?? {},
+            {
+              dedupeKey,
+              facts,
+              ...(caughtUp ? { caughtUp: true } : {}),
+              ...(entry.dryRun === true ? { dryRun: true } : {}),
+            },
+          );
         } catch (e) {
-          outcome = { refused: messageOf(e) };
-          threw = true;
+          run = { ok: false, reason: 'threw', message: messageOf(e) };
         }
-        if ('refused' in outcome) {
-          // The claim on the older instants belongs to no run now: let the next tick retry
-          // them. The failure itself is said once, and it is a row in this schedule's
-          // ledger — `error:` when the launch threw, `refused:` when it answered so.
+
+        if (!run.ok) {
+          // The claims on the older instants belong to no run now: let the next tick retry
+          // them.
           if (older.length) {
             try { forgetDedupe(sourceKey, older.map(keyOf)); } catch { /* the claims are re-read next tick */ }
           }
-          const key = keyOf(anchor);
-          if (!saidWhy(sourceKey, key)) {
-            try { appendRun(refusalRow(sourceKey, key, outcome.refused, threw ? 'error' : 'refused'), bounds.keepRuns); }
-            catch (e) { this.say(`schedule ${row.id}: the failure could not be recorded: ${messageOf(e)}`); }
+          // The lane is full: the slot waits, `nextAt` stays where it is, and the next tick
+          // tries again — a backlog packs into one run.
+          if (run.reason === 'cap-reached') continue;
+          // The pipeline is off, not busy: the slot is skipped, and the last outcome stands.
+          if (run.reason === 'disabled') {
+            advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
+            continue;
+          }
+          // The failure itself is said once, and it is a row in this schedule's ledger —
+          // `error:` when the launch threw, `refused:` when it answered so.
+          const threw = run.reason === 'threw';
+          if (!saidWhy(sourceKey, dedupeKey)) {
+            try { appendRun(refusalRow(sourceKey, dedupeKey, run.message, threw ? 'error' : 'refused'), bounds.keepRuns); }
+            catch (e) { this.say(`schedule ${id}: the failure could not be recorded: ${messageOf(e)}`); }
             this.say(threw
-              ? `schedule ${row.id}: the fire failed — ${outcome.refused}`
-              : `schedule ${row.id}: the fire was refused — ${outcome.refused}`);
+              ? `schedule ${id}: the fire failed — ${run.message}`
+              : `schedule ${id}: the fire was refused — ${run.message}`);
           }
           // `nextAt` stays: a later tick retries the window, and the catch-up grows if the
           // failure lasts. A failed slot is late, never silently lost.
           continue;
         }
 
-        // The launch answered its session: the reserved claims now name the run that covers
-        // them. A stamp that fails is not fatal — the claims still stop a twin.
+        // The launch answered its session: the reserved claims now name the run that
+        // covers them. A stamp that fails is not fatal — the claims still stop a twin.
         if (older.length) {
-          try { stampDedupeSession(sourceKey, older.map(keyOf), outcome.sessionId); }
-          catch (e) { this.say(`schedule ${row.id}: the run's claims could not be stamped: ${messageOf(e)}`); }
+          try { stampDedupeSession(sourceKey, older.map(keyOf), run.sessionId); }
+          catch (e) { this.say(`schedule ${id}: the run's claims could not be stamped: ${messageOf(e)}`); }
         }
-        advances.set(row.id, isoOrNull(nextInstant(parsed.cron, row.tz, now)));
+        advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
       }
       if (advances.size) this.mergeAdvances(advances);
     } finally {
@@ -897,29 +1044,35 @@ export class ScheduleEngine {
     }
   }
 
-  // The registry write after the walk: re-read the file and lay ONLY this tick's `nextAt`
-  // advances on the fresh rows. The rows read before the launch's await would otherwise
-  // undo a person's `schedule add` or resurrect a `schedule remove` that landed meanwhile.
-  private mergeAdvances(advances: ReadonlyMap<string, string | null>): void {
-    const fresh = readRegistry();
+  // The state write after the walk: re-read the file and lay ONLY this tick's advances on
+  // the fresh state. The states read before the launch's await would otherwise undo a
+  // state another writer laid meanwhile — the same race the registry had.
+  private mergeAdvances(advances: ReadonlyMap<string, EntryState>): void {
+    const fresh = readScheduleState();
     if (fresh.unreadable) {
-      this.say(`schedules: the registry ${schedulesPath()} cannot be read — this tick's next instants are not written`);
+      this.say(`schedules: the state file ${scheduleStatePath()} cannot be read — this tick's next instants are not written`);
       return;
     }
-    for (const row of fresh.rows) {
-      if (advances.has(row.id)) row.nextAt = advances.get(row.id) ?? null;
-    }
-    try { writeRegistry(fresh.rows); }
-    catch (e) { this.say(`schedules: the registry could not be written: ${messageOf(e)}`); }
+    const next: Record<string, EntryState> = { ...fresh.states };
+    for (const [id, state] of advances) next[id] = state;
+    try { writeScheduleState(next); }
+    catch (e) { this.say(`schedules: the state file could not be written: ${messageOf(e)}`); }
   }
 
   private say(line: string): void {
     try { this.host.log(redactSecrets(line)); } catch { /* a log line is never fatal */ }
   }
+
+  // A line said once while its condition holds: an unreadable file silences every tick
+  // after the one that named it, until a read succeeds again.
+  private sayOnce(key: string, line: string): void {
+    if (this.said.has(key)) return;
+    this.said.add(key);
+    this.say(line);
+  }
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-const isoOrNull = (at: number | null): string | null => (at === null ? null : new Date(at).toISOString());
 
 // One schedule's runs as `flow-assist schedule history` prints them: newest first, the
 // verdict (or `open`), what it declared, and the stamps a late run carries. A key whose

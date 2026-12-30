@@ -65,15 +65,8 @@ import { reloadConfig } from '../config/reload.js';
 import { completePath as completeWord, lastWord, listDirectory } from '../config/fieldcomplete.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
-import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
-import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleRow, ScheduleSpec } from './protocol.js';
-
-// Whether two agent-file names mean the same file: the `@` a person writes is not part
-// of the name, and blank text names none.
-const sameAgentFile = (a: string, b: string): boolean => {
-  const bare = (text: string): string => text.trim().replace(/^@/, '');
-  return bare(a) !== '' && bare(a) === bare(b);
-};
+import { ScheduleEngine, listEntries, scheduleAdd as addEntry, scheduleRemove as removeEntry } from '../assistant/schedules.js';
+import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -299,8 +292,9 @@ export class LocalBrainClient implements BrainClient {
     if (leakCountsOn()) this.installLeakReading();
     this.pipelines = new PipelineRuns(brain);
     this.schedules = new ScheduleEngine({
-      config: () => this.brain.config(),
-      launch: (spec) => this.pipelines.launch(spec),
+      // Every launch goes through the pipeline door: the entry's own project is laid on
+      // this env per tick, and the door holds the definitions, the trust and the lane.
+      door: () => this.pipelineDoor(),
       log: (line) => {
         try { (this.brain.services() as { pushLog?: (line: string) => void }).pushLog?.(redactSecrets(line)); } catch { /* a log line is never fatal */ }
       },
@@ -918,17 +912,13 @@ export class LocalBrainClient implements BrainClient {
       const hit = resolveAgent(named, findAgents({ config: config as Parameters<typeof findAgents>[0]['config'], cwd: project ?? null, plugins }));
       if (hit.ok) agent = hit.agent;
     }
-    // The schedules the daemon reads that start this pipeline: a schedule row names the
-    // agent file it starts, so the entries naming this definition's agent file are the
-    // ones whose runs are this pipeline's.
-    let schedules: ScheduleRow[] = [];
+    // The schedules that start this pipeline: the entries naming it are its own.
+    let schedules: ScheduleEntryRow[] = [];
     let scheduleError: string | undefined;
-    if (named !== undefined) {
-      try {
-        schedules = (await this.scheduleList()).filter((s) => sameAgentFile(s.agentFile, named));
-      } catch (e) {
-        scheduleError = e instanceof Error ? e.message : String(e);
-      }
+    try {
+      schedules = (await this.scheduleList()).filter((s) => s.pipeline === name);
+    } catch (e) {
+      scheduleError = e instanceof Error ? e.message : String(e);
     }
     const runs = this.pipelines.runs(undefined, name);
     return { ok: true, entry, ...(agent !== undefined ? { agent } : {}), schedules, ...(scheduleError !== undefined ? { scheduleError } : {}), runs };
@@ -1002,21 +992,23 @@ export class LocalBrainClient implements BrainClient {
     return out;
   }
 
-  // A schedule's add is the person's act: it records trust in the named agent file before
-  // the entry lands. The registry is the same file the daemon reads before every tick.
+  // A schedule entry's add is the person's act: it records trust in the agent file its
+  // pipeline names before the entry lands in the person's schedule file.
   async scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
-    return addSchedule({
+    return addEntry({
       config: () => this.brain.config(),
       agentPlugins: () => this.agentPlugins(),
     }, spec);
   }
 
   async scheduleRemove(id: string): Promise<WriteOutcome> {
-    return removeSchedule(id);
+    return removeEntry(id);
   }
 
-  async scheduleList(): Promise<ScheduleRow[]> {
-    return listSchedules();
+  // The entries as the person's file holds them, with the next instant the daemon's state
+  // planned and the reason a broken one cannot fire.
+  async scheduleList(): Promise<ScheduleEntryRow[]> {
+    return listEntries({ config: this.brain.config(), plugins: this.agentPlugins() });
   }
 
   // The daemon's own tick, exposed for the brain's interval and a test that moves the

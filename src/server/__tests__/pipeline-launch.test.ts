@@ -11,7 +11,7 @@ import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { agentTrustPath } from '../../assistant/agent-trust.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
 import { appendRun, dedupePath, readDedupe, readRuns } from '../../assistant/runs-ledger.ts';
-import { schedulesPath } from '../../assistant/schedules.ts';
+import { schedulesFilePath } from '../../assistant/schedule-file.ts';
 import { hostStateDir } from '../../config/load.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent, PipelineLaunchSpec, RowData } from '../protocol.ts';
@@ -389,9 +389,10 @@ test("the brain's door lists a project pipeline, runs it by name and shows its a
   agentFile('verbs-other-agent');
   projectPipeline(rig.root, 'release-notes', releaseNotes('verbs-list-agent'));
 
-  // Two schedule entries: one naming the definition's agent file and one naming another.
-  const ours = await client.scheduleAdd({ line: '0 9 * * *', tz: 'UTC', agentFile: 'verbs-list-agent', project: rig.root, enabled: true });
-  const other = await client.scheduleAdd({ line: '0 9 * * *', tz: 'UTC', agentFile: 'verbs-other-agent', project: rig.root, enabled: true });
+  projectPipeline(rig.root, 'other-notes', ['description: Another pipeline', 'agent: verbs-other-agent']);
+  // Two schedule entries: one naming this pipeline and one naming another.
+  const ours = await client.scheduleAdd({ pipeline: 'release-notes', cron: '0 9 * * *', timezone: 'UTC', project: rig.root, args: { version: '1.2.3' } });
+  const other = await client.scheduleAdd({ pipeline: 'other-notes', cron: '0 9 * * *', timezone: 'UTC', project: rig.root });
   if ('refused' in ours) throw new Error(ours.refused);
   if ('refused' in other) throw new Error(other.refused);
   try {
@@ -417,7 +418,7 @@ test("the brain's door lists a project pipeline, runs it by name and shows its a
     expect(shown.agent?.id).toBe('verbs-list-agent');
     expect(shown.runs.length).toBeGreaterThan(0);
     expect(shown.runs.every((r) => r.pipeline === 'release-notes')).toBe(true);
-    // The schedules that start this pipeline: the entry naming its agent file, and only that one.
+    // The schedules that start this pipeline: the entry naming it, and only that one.
     expect(shown.schedules.map((s) => s.id)).toEqual([ours.id]);
     expect(shown.scheduleError).toBeUndefined();
     // A name no definition carries is refused in the daemon's own words.
@@ -428,8 +429,8 @@ test("the brain's door lists a project pipeline, runs it by name and shows its a
   }
 });
 
-// An unreadable schedules registry is never shown as no schedules: the detail still carries
-// the entry, the agent and the runs that were read, and says why no schedule came with them.
+// An unreadable schedule file is never shown as no schedules: the detail still carries the
+// entry, the agent and the runs that were read, and says why no schedule came with them.
 test('a pipeline detail survives an unreadable schedules registry', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'notes written' } }], [{ text: 'Done.' }]);
@@ -441,7 +442,7 @@ test('a pipeline detail survives an unreadable schedules registry', async () => 
   if (!ran.ok) throw new Error(ran.message);
   await rig.until(() => readRuns('person').some((r) => r.pipeline === 'release-notes'));
 
-  const file = schedulesPath();
+  const file = schedulesFilePath();
   let kept: string | null = null;
   try { kept = fs.readFileSync(file, 'utf8'); } catch { /* no registry yet */ }
   fs.mkdirSync(path.dirname(file), { recursive: true });
