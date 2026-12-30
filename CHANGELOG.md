@@ -5,6 +5,34 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Scopes: a named lens on what a run sees (#185).** A scope file — project
+  `.flow-assist/scopes/*.md`, person `~/.config/flow-assist/scopes/*.md`, or a plugin's
+  `manifest.scopes`, named `<plugin>/<name>` — is a header and no body, with `description`,
+  `include`, `exclude`, `tools`, `skills`, `drop`, `model`, `auto` and `writes`; an agent
+  file names one with `scope:`. `include` is multiple inheritance with two built-ins,
+  `global` (every tool, `skills: preload`, nothing dropped) and `bare` (no tool, `skills:
+  none`, every prompt part dropped); a scope with no `include` is `bare` plus its own keys,
+  `tools` and `drop` are sets (the chain's union, then every `exclude` removes from it —
+  a parent's tool and one the file itself lists alike), `skills`/`model`/`auto`/`writes`
+  are last-wins so the order of `include` decides them, and an `include` cycle is an error
+  naming the chain. A scope's `tools` is the exact allow-list by the names the model sees
+  (`read_file`, `notes:card`) and replaces the agent file's group ids; `skills` is the
+  mode (`none` drops the index and the `skill` tool, `listed` keeps the index, `preload`
+  also loads the file's own `skills:` names); `drop` removes prompt parts (`agents-md`,
+  `memory`, `agents-list`, `children`, `summary`, `screens`, or `all`); `model` is a class
+  (`default`, `fast`, `deep`, climbing the ladder within the run's provider) or
+  `<provider>/<id>`; `auto`/`writes` are the leash, still capped by `agents.maxAuto`.
+  Trust covers the whole chain: a start records the agent file's hash and every scope
+  file's in `agents.accepted.json`, so a scope edited afterwards makes the agent
+  untrusted until it is started once again; a plugin's scope follows the plugin's trust.
+  `/scope` lists the built-ins and the scopes found, `/scope <name>` sets the scope for
+  the next `/subagent` start only (one-shot — a chat turn does not consume it) and
+  `/scope none` clears it. `manifest.scopes` is additive: `HOST_API` stays 4. The config
+  rule that comes with it: `ai.providers` must carry exactly one model with
+  `role: 'default'` — a map with none is a load error (`ai.providers marks no first
+  model — one model must carry role: default`), and a second is refused naming both
+  refs — while several models may carry the same other role, and a scope's class climbs
+  the ladder when the asked one is not held.
 - **Archive sessions: `^a` in the picker and a third Tab scope.** `^a` archives the row
   under the cursor in `all`/`project` on one press (no confirmation — it is reversible)
   and unarchives it in the archived scope. Tab cycles `all → project → archived → all`;
