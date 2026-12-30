@@ -96,6 +96,7 @@ test('the key is stable across the order of the captures', ...)
 
 **Files:**
 - Modify: `src/server/daemon.ts` — inside `pushPluginEvent` (`daemon.ts:294`), after the broadcast: call the trigger engine with the stamped event (`plugin`, `kind` = the rule, `payload`); a refusal of the rule is logged once per plugin/rule.
+- Modify: `src/assistant/pipeline-runs.ts` — the rehearsal claim rule: `claimAndStart` gates both `seenDedupe` and `recordDedupe` on `spec.dryRun` — a rehearsal reads no claim and writes none ("A rehearsal neither reads nor writes a claim", the spec's Once per event paragraph); until this lands, `dryRun` is framing only.
 - Modify: `src/server/local.ts` — `LocalBrain` exposes `fireTrigger(plugin, rule, payload)` (or the daemon calls a small engine object built with the same `runPipeline` seam `pipeline-door.ts` takes), so a test can drive it without a socket.
 - Create: `src/assistant/trigger-engine.ts` — the loop over bound pipelines: for each pipeline of the rule (not paused), `bindArgs` → `runPipeline(env, { kind: 'event', plugin, rule, project: binding.project }, name, args, { dryRun, dedupeKey: eventDedupeKey(plugin, rule, name, values) })` — the caller is `{ kind: 'event'; plugin; rule; project? }`, not `{ kind: 'plugin'; name }`: the binding is the person's, the plugin is the event's raiser, the rule is the source's key, and `project` is the binding's own (optional; absent, no project); a `{ ok: false, reason }` that means "refused before it started" releases the claim (`forgetDedupe`, as the schedule seam retires its reservation); a rehearsal passes `dryRun` and the door writes no claim.
 - Test: `src/__tests__/triggers.rig.test.ts` (new; keep it under ~400 MB — no socket, drive `LocalBrain` directly, the way `pipeline-driver.rig.test.ts` does).
@@ -112,7 +113,8 @@ test('a second pipeline of the same rule still starts its own run', ...)
 test('a missing required capture starts nothing, and nothing is claimed', ...)
 test('a full lane releases the claim, and the same event starts it when the lane is free', ...)
 test('a paused rule starts nothing', ...)
-test('a rehearsal starts with dryRun and leaves no claim behind', ...)
+test('a rehearsal starts with dryRun and leaves no claim behind', ...)   // PipelineRuns.claimAndStart: seenDedupe and recordDedupe are skipped for spec.dryRun
+test('a rehearsal is not blocked by a real event claim', ...)
 test('a rule with a dot is refused and logged', ...)
 ```
 
