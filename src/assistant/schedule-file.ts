@@ -95,7 +95,6 @@ export function schedulesFilePath(): string {
 
 // The daemon's per-entry state, beside the claims. Resolved on every call.
 export const scheduleStatePath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules-state.json');
-const stateFilePath = scheduleStatePath;
 
 // How many times one read reads the file again after writing ids back into it. A second
 // pass finds the ids already there; a writer that keeps stripping them stops the loop.
@@ -755,7 +754,7 @@ function stateOf(v: unknown): EntryState | null {
 export function readScheduleState(): { states: Record<string, EntryState>; unreadable: boolean } {
   let raw: string;
   try {
-    raw = fs.readFileSync(stateFilePath(), 'utf8');
+    raw = fs.readFileSync(scheduleStatePath(), 'utf8');
   } catch (e) {
     return { states: {}, unreadable: (e as NodeJS.ErrnoException).code !== 'ENOENT' };
   }
@@ -777,5 +776,5 @@ export function readScheduleState(): { states: Record<string, EntryState>; unrea
 
 // The state written whole: 0600, atomic, parents made.
 export function writeScheduleState(next: Record<string, EntryState>): void {
-  writePrivate(stateFilePath(), `${JSON.stringify(next, null, 2)}\n`);
+  writePrivate(scheduleStatePath(), `${JSON.stringify(next, null, 2)}\n`);
 }

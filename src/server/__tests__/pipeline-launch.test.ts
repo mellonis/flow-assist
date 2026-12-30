@@ -431,7 +431,7 @@ test("the brain's door lists a project pipeline, runs it by name and shows its a
 
 // An unreadable schedule file is never shown as no schedules: the detail still carries the
 // entry, the agent and the runs that were read, and says why no schedule came with them.
-test('a pipeline detail survives an unreadable schedules registry', async () => {
+test('a pipeline detail survives an unreadable schedule file', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'notes written' } }], [{ text: 'Done.' }]);
   const { rig, client } = brainOn(model);

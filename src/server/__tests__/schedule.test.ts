@@ -402,6 +402,44 @@ test('a slot that finds the lane full leaves nextAt unmoved and the backlog pack
   expect(stateOf(id)?.nextAt).toBe('2026-12-05T00:00:00.000Z');
 });
 
+test('a busy lane keeps a slot older than the grace while the daemon ticks', async () => {
+  const { project, config } = scheduleProject('fa-busy-');
+  agentFile('busy-agent');
+  personPipeline('busy', 'busy-agent');
+  const launched: PipelineLaunchSpec[] = [];
+  // The default lane holds two runs: at two active, a slot finds it full.
+  let active = 2;
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_busy' }; }, { activeCount: () => active });
+
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    // No catch-up: the lane is busy, not the machine asleep.
+    id = addOn(config, { pipeline: 'busy', cron: '0 * * * *', timezone: 'UTC', project });
+    await engine.tick();
+    // The daemon ticks throughout: just before the slot, then every three minutes past it,
+    // and every one of those ticks finds the lane full. Only the tick that finds the lane
+    // full is a wait — a slot late because of the lane is never dropped as a missed one.
+    const slot = UTC_T0 + 3_600_000;
+    for (const at of [slot - 60_000, slot + 30_000, slot + 3 * 60_000 + 30_000, slot + 6 * 60_000 + 30_000, slot + 9 * 60_000 + 30_000]) {
+      pipelineClock.now = () => at;
+      await engine.tick();
+      expect(stateOf(id)?.nextAt).toBe('2026-12-04T21:00:00.000Z');
+    }
+    expect(launched).toHaveLength(0);
+    expect(readRuns(`schedule:${id}`)).toHaveLength(0);
+    // Ten minutes past the slot the lane frees: ONE run covers it, at the slot's own key.
+    active = 0;
+    pipelineClock.now = () => slot + 10 * 60_000;
+    await engine.tick();
+  } finally {
+    restore();
+  }
+  expect(launched).toHaveLength(1);
+  expect(launched[0]!.dedupeKey).toBe(`schedule:${id}@2026-12-04T21:00:00.000Z`);
+  expect(stateOf(id)?.nextAt).toBe('2026-12-04T22:00:00.000Z');
+});
+
 test('a slot skipped because its pipeline is disabled advances nextAt past it', async () => {
   const { project, config: base } = scheduleProject('fa-disabled-');
   agentFile('disabled-agent');
@@ -483,6 +521,70 @@ test('an at passed while the host was down fires once with catchUp once, never w
   expect(stateOf(withCatchUp)).toEqual({ nextAt: null, spent: true });
 });
 
+test('an at edited to a later moment waits for the new moment', async () => {
+  const { project, config } = scheduleProject('fa-at-moved-');
+  agentFile('at-moved-agent');
+  personPipeline('at-moved', 'at-moved-agent');
+  const launched: PipelineLaunchSpec[] = [];
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_atm' }; });
+
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    id = addOn(config, { pipeline: 'at-moved', at: '2026-12-04T21:00:00Z', project });
+    await engine.tick();
+    // The person moves the moment to 23:00 in the file: the state still plans the old
+    // 21:00, which is now behind the clock.
+    writePersonEntries(readScheduleFiles().entries.map((e) => (e.id === id ? { ...e, at: '2026-12-04T23:00:00Z' } : e)));
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 30_000;
+    await engine.tick();
+    // Nothing fires early — not even under the new moment's claim: the state follows the
+    // file to the moment the entry now names.
+    expect(launched).toHaveLength(0);
+    expect(stateOf(id)?.nextAt).toBe('2026-12-04T23:00:00.000Z');
+    expect(readDedupe().filter((r) => r.sourceKey === `schedule:${id}`)).toHaveLength(0);
+    pipelineClock.now = () => UTC_T0 + 3 * 3_600_000 + 30_000;
+    await engine.tick();
+  } finally {
+    restore();
+  }
+  expect(launched).toHaveLength(1);
+  expect(launched[0]!.dedupeKey).toBe(`schedule:${id}@2026-12-04T23:00:00.000Z`);
+  expect(stateOf(id)).toEqual({ nextAt: null, spent: true });
+});
+
+test('a spent at edited to a later moment is live again', async () => {
+  const { project, config } = scheduleProject('fa-at-again-');
+  agentFile('at-again-agent');
+  personPipeline('at-again', 'at-again-agent');
+  const launched: PipelineLaunchSpec[] = [];
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_ata' }; });
+
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    id = addOn(config, { pipeline: 'at-again', at: '2026-12-04T21:00:00Z', project });
+    await engine.tick();
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 30_000;
+    await engine.tick();
+    expect(launched).toHaveLength(1);
+    expect(stateOf(id)).toEqual({ nextAt: null, spent: true });
+    // The person moves the one-shot to 23:00: the spent mark was about the old moment.
+    writePersonEntries(readScheduleFiles().entries.map((e) => (e.id === id ? { ...e, at: '2026-12-04T23:00:00Z' } : e)));
+    pipelineClock.now = () => UTC_T0 + 2 * 3_600_000;
+    await engine.tick();
+    expect(stateOf(id)).toEqual({ nextAt: '2026-12-04T23:00:00.000Z' });
+    expect(launched).toHaveLength(1);
+    pipelineClock.now = () => UTC_T0 + 3 * 3_600_000 + 30_000;
+    await engine.tick();
+  } finally {
+    restore();
+  }
+  expect(launched).toHaveLength(2);
+  expect(launched[1]!.dedupeKey).toBe(`schedule:${id}@2026-12-04T23:00:00.000Z`);
+  expect(stateOf(id)).toEqual({ nextAt: null, spent: true });
+});
+
 test('the launch goes through the door with the entry\'s own project on the caller', async () => {
   const { project, config } = scheduleProject('fa-door-');
   agentFileVersioned('door-agent');
@@ -517,6 +619,33 @@ test('the launch goes through the door with the entry\'s own project on the call
     draft: 'Tidy the cache.',
   });
   expect(launched[0]!.facts?.map((f) => f.label)).toEqual(['planned']);
+});
+
+test('the door reads the entry\'s project as its own cwd', async () => {
+  const { project, config } = scheduleProject('fa-cwd-');
+  // The definition and the agent file live in the project's own `.flow-assist`: read only
+  // when the door's cwd is the entry's project.
+  fs.mkdirSync(path.join(project, '.git'), { recursive: true });
+  const agents = path.join(project, '.flow-assist', 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'cwd-agent.md'), '---\ndescription: cwd\nauto: reads\nwrites: ask\n---\nTidy.\n');
+  const definitions = path.join(project, '.flow-assist', 'pipelines');
+  fs.mkdirSync(definitions, { recursive: true });
+  fs.writeFileSync(path.join(definitions, 'cwd-pipeline.yaml'), 'description: cwd\nagent: cwd-agent\n');
+  const launched: PipelineLaunchSpec[] = [];
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_cwd' }; });
+
+  const restore = freeze(UTC_T0);
+  try {
+    addOn(config, { pipeline: 'cwd-pipeline', cron: '0 * * * *', timezone: 'UTC', project });
+    await engine.tick();
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 30_000;
+    await engine.tick();
+  } finally {
+    restore();
+  }
+  expect(launched).toHaveLength(1);
+  expect(launched[0]).toMatchObject({ pipeline: 'cwd-pipeline', project: realProject(project) });
 });
 
 test('an entry with no project runs without one and plans its facts the same way', async () => {
@@ -611,6 +740,35 @@ test('an unreadable state silences the tick and says so once', async () => {
   const said = log.filter((line) => line.includes('cannot be read'));
   expect(said).toHaveLength(1);
   expect(said[0]).toContain(scheduleStatePath());
+});
+
+test('an unreadable dedupe registry silences the tick and says so once', async () => {
+  const { project, config } = scheduleProject('fa-unreadable-dedupe-');
+  agentFile('unreadable-dedupe-agent');
+  personPipeline('unreadable-dedupe', 'unreadable-dedupe-agent');
+  const log: string[] = [];
+  let launches = 0;
+  const engine = engineOn(config, () => { launches++; return { ok: true, sessionId: 'ses_ud' }; }, { log });
+
+  // The dedupe file is shared by the tests of this process: it goes back as it was.
+  let kept: string | null = null;
+  try { kept = fs.readFileSync(dedupePath(), 'utf8'); } catch { /* none yet */ }
+  const restore = freeze(UTC_T0);
+  try {
+    addOn(config, { pipeline: 'unreadable-dedupe', cron: '0 * * * *', timezone: 'UTC', project });
+    fs.mkdirSync(path.dirname(dedupePath()), { recursive: true });
+    fs.writeFileSync(dedupePath(), '{ not the registry\n', { mode: 0o600 });
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 30_000;
+    await engine.tick();
+    await engine.tick();
+  } finally {
+    if (kept === null) fs.rmSync(dedupePath(), { force: true });
+    else fs.writeFileSync(dedupePath(), kept, { mode: 0o600 });
+    restore();
+  }
+  expect(launches).toBe(0);
+  const said = log.filter((line) => line.includes('dedupe registry') && line.includes('cannot be read'));
+  expect(said).toHaveLength(1);
 });
 
 test('a schedule add from the model\'s shell refuses and writes nothing', () => {
@@ -944,6 +1102,9 @@ test('a throwing launch is recorded as a failure, not a refusal', async () => {
   try {
     id = addOn(config, { pipeline: 'throw-launch', cron: '0 * * * *', timezone: 'UTC', project });
     await engine.tick();
+    // A tick inside the grace before the slot: the daemon is ticking, not asleep.
+    pipelineClock.now = () => UTC_T0 + 3_600_000 - 1_000;
+    await engine.tick();
     pipelineClock.now = () => UTC_T0 + 3_600_000 + 1_000;
     await engine.tick();
   } finally {
@@ -1017,6 +1178,9 @@ test('a refused schedule fire is said aloud, never swallowed', async () => {
     const added = await client.scheduleAdd({ pipeline: 'schedule-refused', cron: '0 * * * *', timezone: 'UTC', project: rig.root });
     if ('refused' in added) throw new Error(added.refused);
     id = added.id;
+    await client.tickSchedules();
+    // A tick inside the grace before the slot: the daemon is ticking, not asleep.
+    pipelineClock.now = () => UTC_T0 + 3_600_000 - 1_000;
     await client.tickSchedules();
     // The file changed after the person's act: the recorded hash no longer matches, so a
     // schedule may not run it. The refusal is a row in the schedule's ledger and a log line.

@@ -716,10 +716,11 @@ export function scheduleRemove(id: string): { ok: true } | { refused: string } {
 
 // ─── the tick ───────────────────────────────────────────────────────────────
 
-// A run that comes due within this grace of its planned instant was not missed by a
-// sleeping machine; one older than it was. The daemon's tick is far inside it, so an
-// ordinary fire is never read as a catch-up, and a slot older than it is a missed slot —
-// replayed only by an entry that wrote `catchUp: once`.
+// How long without a tick makes the daemon "away": a window whose oldest instant is older
+// than this AND whose tick follows one older than this is a missed window — replayed only
+// by an entry that wrote `catchUp: once`. A window while the daemon keeps ticking is a
+// backlog however old it is: the lane was full, the launch refused, the file was unreadable
+// — the wait is not a sleep, and the slot is never dropped.
 export const CATCHUP_GRACE_MS = 5 * 60_000;
 
 // The claim a catch-up writes for the slots its run covers before the run exists: each
@@ -795,7 +796,11 @@ function dueWindow(kind: EntryKind, entry: Pick<ScheduleEntry, 'timezone'>, stat
     if (entry.timezone === undefined) return { instants: [], dropped: 0, beyondHorizon: false };
     return instantsBetween(kind.cron, entry.timezone.trim(), from, now);
   }
-  if (kind.kind === 'at') return { instants: [kind.ms], dropped: 0, beyondHorizon: false };
+  // An `at` owes its one moment once now has reached it; edited to a moment still ahead,
+  // it owes nothing yet.
+  if (kind.kind === 'at') {
+    return kind.ms <= now ? { instants: [kind.ms], dropped: 0, beyondHorizon: false } : { instants: [], dropped: 0, beyondHorizon: false };
+  }
   const raw = state.anchorAt === undefined ? from : Date.parse(state.anchorAt);
   const anchor = Number.isFinite(raw) ? raw : from;
   const last = Math.floor((now - anchor) / kind.ms);
@@ -810,11 +815,14 @@ function dueWindow(kind: EntryKind, entry: Pick<ScheduleEntry, 'timezone'>, stat
 
 // One tick for the daemon: read the person's entries and the state this machine keeps,
 // find every instant each entry owes from its planned `nextAt` through now, and fire ONE
-// run per entry through the pipeline door. The engine holds no state of its own — the
-// entry file, the state file and the dedupe claims are the state, so a daemon restart
-// continues the same window.
+// run per entry through the pipeline door. The entry file, the state file and the dedupe
+// claims are the schedule's state, so a daemon restart continues the same window; the
+// engine holds only when its last tick ran — the line between a sleep and a wait.
 export class ScheduleEngine {
   private ticking = false;
+  // The clock of the last tick that read the files and could plan anything. A fresh
+  // process has none — it counts as having been away.
+  private lastTickAt: number | undefined;
   // The lines already said about a condition that still holds, so an unreadable file
   // silences every tick after the one that named it.
   private readonly said = new Set<string>();
@@ -848,6 +856,13 @@ export class ScheduleEngine {
         return;
       }
       this.said.delete('dedupe');
+      // Whether the daemon was away before this tick: no tick that could plan ran within
+      // the grace before it (a fresh process counts as away). Only a window that found the
+      // daemon away is a missed window; a window that found it ticking is a backlog, left
+      // to the lane and the door.
+      const prevTickAt = this.lastTickAt;
+      const away = prevTickAt === undefined || now - prevTickAt > CATCHUP_GRACE_MS;
+      this.lastTickAt = now;
       let claims: DedupeRecord[];
       try {
         claims = pruneDedupe(snapshot.records, now);
@@ -886,6 +901,12 @@ export class ScheduleEngine {
           }
           advances.set(id, state);
         }
+        // A spent `at` still names a moment at or before now; one edited to a moment ahead
+        // is live again, and its state follows the file.
+        if (state.spent === true && kind.kind === 'at' && kind.ms > now) {
+          state = { nextAt: new Date(kind.ms).toISOString() };
+          advances.set(id, state);
+        }
         if (state.spent === true || state.nextAt === null) continue;
         const from = Date.parse(state.nextAt);
         if (!Number.isFinite(from)) {
@@ -903,13 +924,18 @@ export class ScheduleEngine {
 
         const due = dueWindow(kind, entry, state, from, now);
         if (!due.instants.length) {
-          // The stored instant fell in a zone's spring-forward gap: advance to the next
-          // real one without firing anything.
-          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
+          // Nothing is owed yet: the stored instant fell in a zone's spring-forward gap, or
+          // the entry's `at:` was edited to a moment still ahead. The state follows the
+          // file to the next real instant without firing anything.
+          advances.set(id, kind.kind === 'at'
+            ? { ...state, nextAt: new Date(kind.ms).toISOString() }
+            : stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
           continue;
         }
         const oldest = due.instants[0]!;
-        const missed = now - oldest > CATCHUP_GRACE_MS;
+        // A missed window: the oldest due instant is older than the grace AND the daemon
+        // was away. A slot late because the lane was full is a backlog, never missed.
+        const missed = away && now - oldest > CATCHUP_GRACE_MS;
         // Slots missed while the host was down are not replayed: an entry opts into one
         // catch-up run with `catchUp: once`.
         if (missed && entry.catchUp !== 'once') {
@@ -946,7 +972,7 @@ export class ScheduleEngine {
         }
         if (release.length) {
           try { forgetDedupe(sourceKey, release); }
-          catch (e) { this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); return; }
+          catch (e) { this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); break; }
         }
         if (stamp.length && stampedSession) {
           try { stampDedupeSession(sourceKey, stamp, stampedSession); }
@@ -979,7 +1005,7 @@ export class ScheduleEngine {
             })));
           } catch (e) {
             this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`);
-            return;
+            break;
           }
         }
 
