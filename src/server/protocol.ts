@@ -847,6 +847,16 @@ export type ScheduleEntryRow = ScheduleSpec & {
   off?: 'file' | 'you';
 };
 
+// A trigger binding as the person's config holds it: the rule a plugin's event names, the
+// pipelines the event starts, whether the person paused the binding, and the project the
+// runs start in (absent — no project).
+export interface TriggerRow {
+  rule: string;
+  pipelines: string[];
+  paused: boolean;
+  project?: string;
+}
+
 // What every launch door lands: the agent file to run as the instructions, the project
 // whose session and shell it starts in, the key that names the work, and the source with
 // its seed and facts. `caughtUp` marks a run that covers slots a slept machine missed.
@@ -1225,6 +1235,13 @@ export interface BrainClient {
   // named until resume.
   schedulePause(id: string): Promise<WriteOutcome>;
   scheduleResume(id: string): Promise<WriteOutcome>;
+  // The person's trigger bindings: the `triggers` subtree of their own config, one row
+  // per rule, sorted by rule. Pause and resume write `triggers.<rule>.paused` through the
+  // same writer `config set` uses; the rule name is trimmed and held to the plain-word
+  // grammar a config path segment needs, and a bad one is refused in the verb's own words.
+  triggersList(): Promise<TriggerRow[]>;
+  triggersPause(rule: string): Promise<WriteOutcome>;
+  triggersResume(rule: string): Promise<WriteOutcome>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.

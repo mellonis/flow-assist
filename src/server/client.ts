@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleEntryRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleEntryRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, TriggerRow, WriteOutcome } from './protocol.js';
 import { CAN_RUN_REASONS, emptyDraw, NO_ROWS, PIPELINE_RUN_REASONS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -134,6 +134,16 @@ const isScheduleRows = (v: unknown): v is ScheduleEntryRow[] => Array.isArray(v)
     && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string')
     && (r.spent === undefined || typeof r.spent === 'boolean')
     && (r.off === undefined || r.off === 'file' || r.off === 'you');
+});
+
+// A trigger binding a reply must carry whole: a malformed list is refused, never drawn
+// with holes (the same rule as the schedule entries and the job rows).
+const isTriggerRows = (v: unknown): v is TriggerRow[] => Array.isArray(v) && v.every((row) => {
+  if (!row || typeof row !== 'object') return false;
+  const r = row as { rule?: unknown; pipelines?: unknown; paused?: unknown; project?: unknown };
+  return typeof r.rule === 'string' && Array.isArray(r.pipelines) && r.pipelines.every((n) => typeof n === 'string')
+    && typeof r.paused === 'boolean'
+    && (r.project === undefined || typeof r.project === 'string');
 });
 
 const isEngineState = (v: unknown): v is EngineState => {
@@ -1145,6 +1155,42 @@ export class SocketBrainClient implements BrainClient {
       this.push(body);
     });
   }
+
+  // A binding's pause is an action, like a schedule's: it goes out once and answers the
+  // write family's fate — applied, or refused in the brain's own words (a rule name it
+  // cannot take).
+  triggersPause(rule: string): Promise<WriteOutcome> {
+    return this.writeOp('triggersPause', { op: 'triggersPause', rule });
+  }
+
+  triggersResume(rule: string): Promise<WriteOutcome> {
+    return this.writeOp('triggersResume', { op: 'triggersResume', rule });
+  }
+
+  // The person's bindings are a READ: a drop asks the daemon again, and the answer is
+  // what their config holds then. A reply without whole rows is refused, never shown as
+  // "no bindings".
+  triggersList(): Promise<TriggerRow[]> {
+    return new Promise<TriggerRow[]>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'triggersList' };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!isTriggerRows(got.triggers)) {
+            reject(new Error('triggersList: the daemon answered without the triggers'));
+            return;
+          }
+          resolve(got.triggers);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
   // The brain's session list is a READ: a drop asks the daemon again on the next
   // connection, and the answer is whatever the brain holds then.
   sessions(): Promise<SessionRow[]> {

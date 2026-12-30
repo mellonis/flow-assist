@@ -94,6 +94,22 @@ test('schedules.disabled is a list of entry ids, unmarked and a daemon root', ()
   expect(isDaemonKey('schedules.disabled')).toBe(true);
 });
 
+// The person's trigger bindings: a rule name is a config path segment (`config set
+// triggers.<rule>.pipelines …` reaches it) and the subtree is the person's alone.
+test('triggers binds a rule to pipelines — unmarked, on the leash and a daemon root', () => {
+  expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: ['release-notes'], project: '/repo' } } }).success).toBe(true);
+  expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: ['release-notes'], paused: true } } }).success).toBe(true);
+  expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: 'release-notes' } } }).success).toBe(false);
+  // A rule with a dot or a slash is refused: the record's key is a plain word.
+  expect(hostConfigSchema.safeParse({ triggers: { 'a.b': { pipelines: ['p'] } } }).success).toBe(false);
+  expect(hostConfigSchema.safeParse({ triggers: { 'a/b': { pipelines: ['p'] } } }).success).toBe(false);
+  const hits = nodes(hostConfigSchema).filter((n) => n.path.startsWith('triggers'));
+  expect(hits.length).toBeGreaterThan(0);
+  for (const { node } of hits) { expect(modelMaySet.has(node)).toBe(false); expect(modelMaySave.has(node)).toBe(false); }
+  expect(isLeashKey('triggers.release-watcher.pipelines')).toBe(true);
+  expect(isDaemonKey('triggers.release-watcher.pipelines')).toBe(true);
+});
+
 test('the host\'s own marks: what the model may set, save, and what waits for a restart', async () => {
   const plugins = await builtinSchemas();
   const marks = (key: string) => {

@@ -338,6 +338,21 @@ export const hostConfigSchema = z.object({
     keepRuns: z.number().int().positive(),
     restWaitMs: z.number().int().positive(),
   }).partial().optional(),
+  // The person's trigger bindings (src/assistant/triggers.ts): one record per rule a
+  // plugin's event names — the pipelines that event starts, the person's own pause flag,
+  // and the project the runs start in (absent — no project). A rule name is a config path
+  // segment, so it is a plain word (`config set triggers.<rule>.pipelines '[…]'` reaches
+  // it); `pipelines` defaults to none — an entry with no pipelines starts nothing. On the
+  // leash and a daemon root: the model never writes it, and `config set triggers.…`
+  // reaches the running daemon.
+  triggers: z.record(
+    z.string().regex(/^[^./]+$/, 'a rule name is a plain word — no "." or "/" in it'),
+    z.object({
+      pipelines: z.array(z.string()).default([]),
+      paused: z.boolean().optional(),
+      project: z.string().optional(),
+    }),
+  ).optional(),
   // Schedules on the daemon (src/assistant/schedules.ts): `disabled` — the entry ids the
   // person turned off, the person's own pause lever over a shared schedule file. On the
   // leash and a daemon root: the model never writes it, and `config set schedules.disabled

@@ -1228,6 +1228,23 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'triggersList': {
+            // The bindings are the person's own config; the text they carry is redacted
+            // like every line that leaves this process.
+            answer(peer, n, { triggers: redactDeep(await hub!.triggersList()) });
+            return;
+          }
+          case 'triggersPause':
+          case 'triggersResume': {
+            // The person's own pause lever writes `triggers.<rule>.paused` in their config;
+            // the brain trims the rule name and holds it to the plain-word grammar.
+            const rule = typeof req.rule === 'string' ? req.rule : '';
+            if (!rule) { refuse(peer, n, `${req.op}: a rule name is required`); return; }
+            const fate = req.op === 'triggersPause' ? await hub!.triggersPause(rule) : await hub!.triggersResume(rule);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'rename': {
             if (!id) { refuse(peer, n, 'rename: an id is required'); return; }
             if (typeof req.title !== 'string') { refuse(peer, n, 'rename: a title is required'); return; }

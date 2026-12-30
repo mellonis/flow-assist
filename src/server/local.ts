@@ -47,7 +47,7 @@ import { purgePluginMemories } from '../runtime/services/memory.js';
 import { pluginListing, pluginRemoveNote, pluginTrustNote, pluginsDirUnknown } from '../loader/plugin-words.js';
 import type { PluginRepo } from '../loader/repo.js';
 import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
-import { inModelShell } from '../config/load.js';
+import { inModelShell, setConfigValue } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget, createShellState, realOf, shellRoots } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
@@ -66,7 +66,8 @@ import { completePath as completeWord, lastWord, listDirectory } from '../config
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, listEntries, scheduleAdd as addEntry, schedulePause as pauseEntry, scheduleRemove as removeEntry, scheduleResume as resumeEntry } from '../assistant/schedules.js';
-import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec } from './protocol.js';
+import { listTriggers, RULE_NAME } from '../assistant/triggers.js';
+import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec, TriggerRow } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -1020,6 +1021,33 @@ export class LocalBrainClient implements BrainClient {
   // planned, the reason a broken one cannot fire, and which lever turned it off.
   async scheduleList(): Promise<ScheduleEntryRow[]> {
     return listEntries({ config: this.brain.config(), plugins: this.agentPlugins() });
+  }
+
+  // The person's trigger bindings, read from their own config: one row per rule, sorted
+  // by rule, a missing or malformed subtree reading as none.
+  async triggersList(): Promise<TriggerRow[]> {
+    return listTriggers(this.brain.config());
+  }
+
+  // The person's own pause lever over a binding: `triggers.<rule>.paused` in their
+  // config, written through the same writer `config set` uses. Pausing sets the flag,
+  // resuming clears it; the binding's pipelines and project are left as they are.
+  async triggersPause(rule: string): Promise<WriteOutcome> {
+    return this.setTriggerPaused('triggersPause', rule, true);
+  }
+
+  async triggersResume(rule: string): Promise<WriteOutcome> {
+    return this.setTriggerPaused('triggersResume', rule, false);
+  }
+
+  // The rule name is trimmed and held to the plain-word grammar a config path segment
+  // needs before anything is written: the person types it and it lands as a key.
+  private setTriggerPaused(verb: string, raw: string, paused: boolean): WriteOutcome {
+    const rule = typeof raw === 'string' ? raw.trim() : '';
+    if (!rule) return { refused: `${verb}: a rule name is required` };
+    if (!RULE_NAME.test(rule)) return { refused: `${verb}: «${rule}» is not a rule name — a plain word, no "." or "/" in it` };
+    const set = setConfigValue(this.brain.config(), `triggers.${rule}.paused`, paused, { scope: 'saved' });
+    return set.ok ? { ok: true } : { refused: `${verb}: ${set.error}` };
   }
 
   // The daemon's own tick, exposed for the brain's interval and a test that moves the
