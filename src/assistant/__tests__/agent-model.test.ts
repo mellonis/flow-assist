@@ -217,6 +217,48 @@ test('the scope\'s model is the model the child runs, under a role the call itse
   expect(fromCall.ok && fromCall.model).toBe('big-model');
 });
 
+// A catalogue for a scope's `model:` ref: RWB is the marked-default provider, holding
+// the first model and a fast holder; ollama holds a local catalogue and no role.
+const REF_AI = {
+  providers: {
+    RWB: { default: true, models: { coder: { role: 'default' }, mini: { role: 'fast' }, cheap: {} } },
+    ollama: { models: { llama3: {}, mistral: {} } },
+  },
+};
+
+test('a scope\'s <provider>/<id> model resolves against that provider, whatever the chat runs on', () => {
+  const scopes = scopesWith({ local: scopeDoc('include: global\nmodel: ollama/llama3\n') });
+  const plan = planFor({ ...agent('a', 'd', 'plugin', 'deep'), scope: 'local' }, { scopes, ai: () => REF_AI, provider: () => 'RWB' });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(plan.model).toBe('ollama/llama3');
+  expect(plan.roleNote).toBe('');
+});
+
+test('a scope\'s class climbs the ladder within the run\'s provider, its note in roleNote', () => {
+  const scopes = scopesWith({ local: scopeDoc('include: global\nmodel: deep\n') });
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), scope: 'local' }, { scopes, ai: () => REF_AI, provider: () => 'RWB' });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  // RWB holds no deep: the nearest class held there is fast.
+  expect(plan.model).toBe('mini');
+  expect(plan.roleNote).toBe('model class "deep" is not held here — using "fast"');
+});
+
+test('a scope\'s model ref the catalogue does not hold is one note and the conversation\'s model', () => {
+  const scopes = scopesWith({ local: scopeDoc('include: global\nmodel: ollama/nope\n') });
+  const plan = planFor({ ...agent('a', 'd', 'plugin', 'deep'), scope: 'local' }, { scopes, ai: () => REF_AI, provider: () => 'RWB' });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect('model' in plan).toBe(false);
+  expect(plan.roleNote).toBe('model "ollama/nope" is not held here — using the conversation\'s model');
+});
+
+test('the role the call names still wins over the scope\'s model ref', () => {
+  const scopes = scopesWith({ local: scopeDoc('include: global\nmodel: ollama/llama3\n') });
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), scope: 'local' }, { scopes, ai: () => REF_AI, provider: () => 'RWB' }, { model: 'fast' });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(plan.model).toBe('mini');
+  expect(plan.roleNote).toBe('');
+});
+
 test('a built-in scope resolves with no file at all: global allows every tool and names no group', () => {
   const plan = planFor({ ...agent('a', 'd', 'plugin'), tools: ['notes'], scope: 'global' }, { scopes: scopesWith({}) });
   if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);

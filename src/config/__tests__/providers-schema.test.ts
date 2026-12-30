@@ -1,7 +1,8 @@
-// The `ai.providers` schema: exactly one provider marked `default: true`, at most one
-// role carrier per role (and one `role: 'default'` across the whole map) — the
-// invariants the schema itself refuses; the restart mark that reaches every leaf of the
-// node; and the ladder provenance `config get` names for an unset catalogue leaf.
+// The `ai.providers` schema: exactly one provider marked `default: true` and one
+// `role: 'default'` carrier across the whole map (none is refused, two are refused) —
+// the invariants the schema itself refuses, while several models may carry the same
+// other role; the restart mark that reaches every leaf of the node; and the ladder
+// provenance `config get` names for an unset catalogue leaf.
 import { describe, expect, test } from 'bun:test';
 import { hostConfigSchema } from '../schema';
 import { configMarks, configSource } from '../load';
@@ -60,16 +61,26 @@ describe('the role marks', () => {
       RWB2: { models: { big: { role: 'default' } } },
     })).toContain('ai.providers marks 2 first models (RWB/coder, RWB2/big) — at most one');
   });
-  test('two models with the same role in ONE provider are refused, naming provider and role', () => {
-    expect(issues({
-      RWB: { default: true, models: { a: { role: 'fast' }, b: { role: 'fast' } } },
-    })).toContain('ai.providers.RWB marks 2 models with role "fast" — at most one per provider');
+  test('two models with the same role in ONE provider are accepted — a role is a request, not a key', () => {
+    const res = providers({
+      RWB: { default: true, models: { d: { role: 'default' }, a: { role: 'fast' }, b: { role: 'fast' } } },
+    });
+    expect(res.success).toBe(true);
   });
   test('the same role in each of two providers is valid', () => {
     expect(providers({
-      RWB: { default: true, models: { a: { role: 'fast' } } },
+      RWB: { default: true, models: { a: { role: 'fast' }, d: { role: 'default' } } },
       RWB2: { models: { b: { role: 'fast' } } },
     }).success).toBe(true);
+  });
+  test('a map with no role: default anywhere is refused at load, naming the rule', () => {
+    expect(issues({
+      RWB: { default: true, models: { a: { role: 'fast' }, b: { role: 'deep' } } },
+      RWB2: { models: { c: {} } },
+    })).toContain('ai.providers marks no first model — one model must carry role: default');
+  });
+  test('a map with no models at all is refused for the missing first model too', () => {
+    expect(issues({ one: { default: true, wire: 'openai' } })).toContain('ai.providers marks no first model — one model must carry role: default');
   });
   test('no providers key is valid — the node is optional', () => {
     expect(parseAi({}).success).toBe(true);
@@ -133,7 +144,7 @@ describe('the ladder provenance of an unset catalogue leaf', () => {
 test('a base may carry `input` — the modality its models inherit (entry wins)', () => {
   // The base rung for images (images.ts's `modelTakesImages`) was dead by schema: zod
   // stripped the field before any ladder could read it. Now it survives the parse.
-  const res = providers({ P: { default: true, base: { input: ['text', 'image'] }, models: { m: {} } } });
+  const res = providers({ P: { default: true, base: { input: ['text', 'image'] }, models: { m: { role: 'default' } } } });
   expect(res.success).toBe(true);
   expect(res.success ? res.data?.providers?.P?.base?.input : undefined).toEqual(['text', 'image']);
 });

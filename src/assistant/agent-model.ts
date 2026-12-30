@@ -8,7 +8,7 @@ import { resolveAgent, type FoundAgent, type FoundAgents } from './agent-find.js
 import { agentRef, agentToolGroups, leashOf } from './agent-start.js';
 import { resolveAgentScope, scopeChainHashes, scopeChainOf, type ResolvedScope } from './scope-resolve.js';
 import type { FoundScopes } from './scope-find.js';
-import { roleStart } from './model-roles.js';
+import { parseModelRef, resolveModelRef, roleStart } from './model-roles.js';
 import type { AutoMode } from './auto.js';
 import type { AgentRef, TaskWrites } from './conversation-types.js';
 import type { OnAsk } from './agent-rules.js';
@@ -75,10 +75,20 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   // The record covers the agent file and every scope file its chain stands on: a start
   // is trusted only while both are the ones the person started.
   if (!agentTrusted(scope ? { ...agent, scopes: chain } : agent)) return { ok: false, message: `subagent: @${id} is not trusted here — ask the person to start @${id} once` };
-  // The call's role wins over the scope's and the file's; the role resolves within the
-  // starting conversation's provider, a role that provider does not hold is one note, and
-  // the agent runs on the conversation's model.
-  const started = roleStart(starter.ai?.() ?? {}, call.model?.trim() || scope?.model || agent.model, starter.provider?.());
+  // The call's role wins over the scope's and the file's. The call and the file name a
+  // ROLE, resolved within the starting conversation's provider; a scope's `model:` is a
+  // model ref (`parseModelRef`) — a class climbs the ladder within that provider, and a
+  // `<provider>/<id>` ref resolves against the provider it names whatever the chat runs.
+  // Anything unresolved is one note and the agent runs on the conversation's model.
+  const ai = starter.ai?.() ?? {};
+  const fromCall = call.model?.trim();
+  const started = fromCall
+    ? roleStart(ai, fromCall, starter.provider?.())
+    : scope?.model
+      ? resolveModelRef(ai, parseModelRef(scope.model), starter.provider?.())
+      : agent.model
+        ? roleStart(ai, agent.model, starter.provider?.())
+        : {};
   if (call.args !== undefined && !isMap(call.args)) return { ok: false, message: `subagent: args must be an object of parameter values for @${id}` };
   const given = (call.args ?? {}) as Record<string, unknown>;
   const declared = agent.params.map((p) => p.name);
@@ -118,8 +128,8 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     ...(started.model ? { model: started.model } : {}),
     roleNote: started.note ?? '',
     ...(scope ? { scope } : {}),
-    // The notes a resolved scope produces (a shadowed name, an unresolved model ref)
-    // collect here; a scope that raises none leaves this empty.
+    // The notes a resolved scope produces (a shadowed name) collect here; a scope that
+    // raises none leaves this empty.
     scopeNote: '',
   };
 }

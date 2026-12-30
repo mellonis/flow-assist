@@ -79,10 +79,10 @@ test('yes applies the change to the running config — a key read at start waits
   external(local(), {});
   arm();
   const config = loadConfig();
-  external(local(), { shell: { autoRun: true }, ai: { providers: { one: { default: true, baseUrl: 'http://other.example/v1' } } } });
+  external(local(), { shell: { autoRun: true }, ai: { providers: { one: { default: true, baseUrl: 'http://other.example/v1', models: { m: { role: 'default' } } } } } });
   const [change] = checkConfigFiles();
   const res = applyConfigChange(config, change!);
-  expect(res).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.one.baseUrl', 'ai.providers.one.default'] });
+  expect(res).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.one.baseUrl', 'ai.providers.one.default', 'ai.providers.one.models.m.role'] });
   expect((config.shell as { autoRun?: boolean }).autoRun).toBe(true);
   expect((config.ai as { providers?: Record<string, unknown> } | undefined)?.providers).toBeUndefined();
   expect((loadConfig().ai as { providers?: Record<string, { baseUrl?: string }> }).providers?.one?.baseUrl).toBe('http://other.example/v1');
@@ -212,9 +212,9 @@ test('a coherent change in the same file still applies once the incoherence is g
   const [change] = checkConfigFiles();
   applyConfigChange(config, change!);
   expect(checkConfigFiles()).toEqual([]);
-  external(local(), { ai: { providers: { a: { default: true } } }, shell: { autoRun: true } });
+  external(local(), { ai: { providers: { a: { default: true, models: { m: { role: 'default' } } } } }, shell: { autoRun: true } });
   const [fixed] = checkConfigFiles();
   expect(fixed!.refused).toBeUndefined();
-  expect(applyConfigChange(config, fixed!)).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.a.default'] });
+  expect(applyConfigChange(config, fixed!)).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.a.default', 'ai.providers.a.models.m.role'] });
   expect((config.shell as { autoRun?: boolean }).autoRun).toBe(true);
 });

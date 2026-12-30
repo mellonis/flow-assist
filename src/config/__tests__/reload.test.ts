@@ -97,8 +97,9 @@ test('a reload whose files hold the removed flat keys is refused, and nothing is
 
 test('a reload whose ai subtree holds is applied as before', () => {
   arm();
-  const running: Record<string, unknown> = { ai: { providers: { one: { default: true } }, maxTokens: 1 } };
-  external(local(), JSON.stringify({ ai: { providers: { one: { default: true } }, maxTokens: 2 } }));
+  const provider = { default: true, models: { m: { role: 'default' } } };
+  const running: Record<string, unknown> = { ai: { providers: { one: provider }, maxTokens: 1 } };
+  external(local(), JSON.stringify({ ai: { providers: { one: provider }, maxTokens: 2 } }));
   expect(reloadConfig(running)).toEqual({ applied: ['ai.maxTokens'], needsRestart: [] });
   expect((running.ai as { maxTokens?: number }).maxTokens).toBe(2);
 });

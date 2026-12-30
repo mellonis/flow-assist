@@ -91,10 +91,12 @@ const PROVIDER_ENTRY = z.object({
 type ProviderEntry = z.output<typeof PROVIDER_ENTRY>;
 
 // What `ai.providers` must hold as a whole, over and above each record's own shape:
-// exactly one provider marked `default: true`, one `role: 'default'` carrier across the
-// whole map, and at most one carrier of every other role within a provider. Anything
-// else reads ambiguously at resolution, so the schema refuses it instead of a reader
-// guessing.
+// exactly one provider marked `default: true`, and exactly one `role: 'default'`
+// carrier across the whole map — the first model a conversation without one of its own
+// runs, so a map carrying none is refused at load instead of resolving to nothing.
+// Several models MAY carry the same other role, within one provider or across
+// providers: the roles are a request's vocabulary, and a run that asks for a class
+// walks the ladder to whatever its provider holds.
 const invariants = (val: Record<string, ProviderEntry>, ctx: z.RefinementCtx): void => {
   const marked = Object.entries(val).filter(([, p]) => p.default === true).map(([id]) => id);
   if (marked.length === 0) {
@@ -105,20 +107,10 @@ const invariants = (val: Record<string, ProviderEntry>, ctx: z.RefinementCtx): v
   // The first model — what a conversation without one of its own runs.
   const firsts = Object.entries(val).flatMap(([pid, p]) =>
     Object.entries(p.models ?? {}).filter(([, m]) => m.role === 'default').map(([mid]) => `${pid}/${mid}`));
-  if (firsts.length > 1) {
+  if (firsts.length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'ai.providers marks no first model — one model must carry role: default' });
+  } else if (firsts.length > 1) {
     ctx.addIssue({ code: 'custom', message: `ai.providers marks ${firsts.length} first models (${firsts.join(', ')}) — at most one` });
-  }
-  // The roles an agent file or the subagent tool asks for: one holder each, per provider.
-  for (const [pid, p] of Object.entries(val)) {
-    const holders = new Map<string, string[]>();
-    for (const [mid, m] of Object.entries(p.models ?? {})) {
-      if (m.role && m.role !== 'default') holders.set(m.role, [...(holders.get(m.role) ?? []), mid]);
-    }
-    for (const [role, ids] of holders) {
-      if (ids.length > 1) {
-        ctx.addIssue({ code: 'custom', message: `ai.providers.${pid} marks ${ids.length} models with role "${role}" — at most one per provider` });
-      }
-    }
   }
 };
 
@@ -137,8 +129,8 @@ export const hostConfigSchema = z.object({
     // `id/model` where `id` is a key of `ai.providers`; a bare id is the provider marked
     // `default: true`. An id is a plain word — a dot or a slash in it would make it
     // unaddressable through the dot-key config CLI and silently degrade what a model ref
-    // (`<id>/<model>`) parses to. Exactly one record is marked and the role marks hold
-    // one carrier each (the invariants above); the endpoint changes together or not at
+    // (`<id>/<model>`) parses to. Exactly one record is marked and one model carries
+    // `role: 'default'` (the invariants above); the endpoint changes together or not at
     // all — laid on a running app one key at a time, the next request would send the old
     // token to a new host — so the whole node waits for the next start.
     providers: z.record(z.string().regex(/^[^./]+$/), PROVIDER_ENTRY, { error: 'a provider id is a plain word — no "." or "/" in it' }).superRefine(invariants).register(appliesOnRestart, {}).optional(),
