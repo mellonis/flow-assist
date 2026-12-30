@@ -25,6 +25,13 @@ export interface TriggerRunHost {
   log: (line: string) => void;
 }
 
+// What one event did: the pipelines it started and, for each of the rest, why. `reason`
+// is free text in the `code: message` shape the door's reasons take (`cap-reached: …`,
+// `invalid-args: …`) and an engine-level code for a skip the door never saw
+// (`refused-rule: …`, `invalid-payload: …`, `not-found: …`, `invalid-args: …`,
+// `already-started: …`, `unreadable-registry: …`). A skip of the event itself — a bad
+// rule or an unreadable payload — names the rule in `pipeline`, since no pipeline was
+// involved.
 export interface TriggerOutcome {
   started: string[];
   skipped: Array<{ pipeline: string; reason: string }>;
@@ -48,12 +55,12 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
   const refusedRule = ruleRefusal(rule);
   if (refusedRule !== null) {
     env.log(`${TRIGGER_RULE_REFUSED} plugin «${plugin}»: ${refusedRule}`);
-    return { started: [], skipped: [{ pipeline: rule, reason: refusedRule }] };
+    return { started: [], skipped: [{ pipeline: rule, reason: `refused-rule: ${refusedRule}` }] };
   }
   const parsed = parseEventPayload(event.payload ?? {});
   if (!parsed.ok) {
     env.log(`plugin «${plugin}» raised the event «${rule}» with an unreadable payload: ${parsed.message}`);
-    return { started: [], skipped: [{ pipeline: rule, reason: parsed.message }] };
+    return { started: [], skipped: [{ pipeline: rule, reason: `invalid-payload: ${parsed.message}` }] };
   }
   const { captures, dryRun } = parsed;
   // A binding that is absent, paused or names no pipeline starts nothing: an inert
@@ -61,9 +68,20 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
   const binding = listTriggers(env.config).find((row) => row.rule === rule);
   if (!binding || binding.paused || binding.pipelines.length === 0) return { started: [], skipped: [] };
 
-  // The definitions read as the door reads them — over the env's own project, never the
-  // binding's (the binding's project is the run's, on the caller).
-  const found = findPipelines({ config: env.config, cwd: env.cwd ?? null, plugins: env.plugins ?? [] });
+  // The door reads the definitions for the project the run starts in: a binding that
+  // names a project reads that project's `.flow-assist/pipelines` (and its agents)
+  // beside the person's and the plugins'; a binding with none reads only those, as the
+  // env's own `cwd` (null for a trigger) stands. The same `door` goes to `findPipelines`
+  // and `runPipeline`, so both look at one set of definitions.
+  const door: PipelineDoorEnv = {
+    config: env.config,
+    cwd: binding.project ?? env.cwd ?? null,
+    plugins: env.plugins ?? [],
+    launch: env.launch,
+    activeCount: env.activeCount,
+    recordTrust: env.recordTrust,
+  };
+  const found = findPipelines({ config: door.config, cwd: door.cwd ?? null, plugins: door.plugins ?? [] });
   // The ledger's source names the rule as its `key`; the door's caller names it `rule`.
   const sourceKey = sourceKeyOf({ kind: 'event', plugin, key: rule });
   const caller: PipelineCaller = { kind: 'event', plugin, rule, ...(binding.project !== undefined ? { project: binding.project } : {}) };
@@ -73,7 +91,7 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
   for (const name of binding.pipelines) {
     const entry = found.pipelines.find((p) => p.name === name);
     if (!entry || entry.def === undefined) {
-      skipped.push({ pipeline: name, reason: entry?.broken ?? `no pipeline named «${name}»` });
+      skipped.push({ pipeline: name, reason: `not-found: ${entry?.broken ?? `no pipeline named «${name}»`}` });
       continue;
     }
     const def = entry.def;
@@ -82,7 +100,7 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
     if (!bound.ok) {
       // A missing required capture (or a value off its type) is an ordinary event for
       // this pipeline: it does not start, and nothing is claimed.
-      skipped.push({ pipeline: name, reason: bound.message });
+      skipped.push({ pipeline: name, reason: `invalid-args: ${bound.message}` });
       continue;
     }
     const dedupeKey = eventDedupeKey(plugin, rule, name, bound.values);
@@ -91,15 +109,15 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
     if (!dryRun) {
       const lookup = seenDedupe(sourceKey, dedupeKey);
       if (lookup.unreadable) {
-        skipped.push({ pipeline: name, reason: 'the dedupe registry cannot be read' });
+        skipped.push({ pipeline: name, reason: 'unreadable-registry: the dedupe registry cannot be read' });
         continue;
       }
       if (lookup.seen) {
-        skipped.push({ pipeline: name, reason: `already started (session ${lookup.seen.sessionId})` });
+        skipped.push({ pipeline: name, reason: `already-started: a run for it already started (session ${lookup.seen.sessionId})` });
         continue;
       }
     }
-    const out = await runPipeline(env, caller, name, bound.values, {
+    const out = await runPipeline(door, caller, name, bound.values, {
       ...(dryRun ? { dryRun: true } : {}),
       dedupeKey,
     });

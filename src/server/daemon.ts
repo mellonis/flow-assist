@@ -295,15 +295,23 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
     };
     // A rule the trigger engine refuses is said once per (plugin, rule): a plugin pushing
-    // the same bad rule in a loop says it once, not on every event. Other engine lines —
-    // a dropped capture, a failed claim release — pass through every time.
+    // the same bad rule in a loop says it once, not on every event. The pair is the full
+    // plugin name and the full rule — never the clipped line the log prints — so two long
+    // rules sharing a prefix each say their own refusal, and past its cap the set starts
+    // over rather than grow without bound. Other engine lines — a dropped capture, a
+    // failed claim release — pass through every time, redacted as every line leaving the
+    // daemon is.
+    const SAID_REFUSALS_MAX = 256;
     const saidTriggerRefusals = new Set<string>();
+    const saidRefusal = (plugin: string, rule: string): boolean => {
+      const key = `${plugin}\u0000${rule}`;
+      if (saidTriggerRefusals.has(key)) return true;
+      if (saidTriggerRefusals.size >= SAID_REFUSALS_MAX) saidTriggerRefusals.clear();
+      saidTriggerRefusals.add(key);
+      return false;
+    };
     const triggerLog = (line: string): void => {
-      if (line.startsWith(TRIGGER_RULE_REFUSED)) {
-        if (saidTriggerRefusals.has(line)) return;
-        saidTriggerRefusals.add(line);
-      }
-      (daemonServices.pushLog as ((line: string) => void) | undefined)?.(line);
+      (daemonServices.pushLog as ((line: string) => void) | undefined)?.(redactSecrets(line));
     };
     const pushPluginEvent = (event: StampedPluginEvent): void => {
       broadcast({
@@ -319,7 +327,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // The event starts the pipelines the person's config binds to its rule: the rule
       // rides the event's kind, the captures its payload. The fanout above stands whatever
       // the rule says — an event with no binding still reaches every attached app.
-      const host = { ...hub!.pipelineDoor(), log: triggerLog };
+      const log = (line: string): void => {
+        if (line.startsWith(TRIGGER_RULE_REFUSED) && saidRefusal(event.plugin, event.kind)) return;
+        triggerLog(line);
+      };
+      const host = { ...hub!.pipelineDoor(), log };
       void fireTrigger(host, { plugin: event.plugin, rule: event.kind, payload: event.payload })
         .catch((e: unknown) => {
           triggerLog(`[${event.plugin}] the trigger for rule «${event.kind}» failed: ${e instanceof Error ? e.message : String(e)}`);

@@ -61,10 +61,32 @@ function pipelineDef(name: string, agent: string, args = ''): void {
 
 // The event source may only launch an agent file the person's record accepts; a test
 // records it the way the person's own start does.
-function trust(rig: Rig, id: string): void {
-  const hit = resolveAgent(id, findAgents({ config: rig.config as Parameters<typeof findAgents>[0]['config'], cwd: rig.root, plugins: [] }));
+function trust(rig: Rig, id: string, cwd: string = rig.root): void {
+  const hit = resolveAgent(id, findAgents({ config: rig.config as Parameters<typeof findAgents>[0]['config'], cwd, plugins: [] }));
   if (!hit.ok) throw new Error(hit.message);
   if (!recordAgentStart(hit.agent)) throw new Error(`could not record trust in @${id}`);
+}
+
+// A project inside the rig's shell root: a git repository whose own pipelines and agents
+// live under `.flow-assist/`, as a real project's do. The rig removes its root at close.
+function projectRepo(rig: Rig, name: string): string {
+  const proj = path.join(rig.root, name);
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  return proj;
+}
+
+function projectAgent(proj: string, name: string, params: string[] = []): void {
+  const dir = path.join(proj, '.flow-assist', 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const header = params.length ? `params: ${params.join(', ')}\n` : '';
+  const body = params.length ? `Handle the event for ${params.map((p) => `{{${p}}}`).join(' ')} and report.` : 'Handle the event and report.';
+  fs.writeFileSync(path.join(dir, `${name}.md`), `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n${header}---\n${body}\n`);
+}
+
+function projectPipeline(proj: string, name: string, agent: string, args = ''): void {
+  const dir = path.join(proj, '.flow-assist', 'pipelines');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${name}.yaml`), `description: ${name} pipeline\nagent: ${agent}\n${args}`);
 }
 
 // A brain on the rig's host — its scripted model, its config and services, its own
@@ -288,5 +310,45 @@ test('a rule with a dot is refused and logged', async () => {
   expect(out.skipped).toHaveLength(1);
   expect(out.skipped[0]!.reason).toContain('.');
   expect(rig.log.some((line) => line.includes('bad.rule') && line.includes('notes'))).toBe(true);
+  expect(readDedupe()).toEqual([]);
+});
+
+test("a binding's project reads that project's pipeline definitions", async () => {
+  const model = new ScriptedModel();
+  finishes(model, 'trg-proj-pipe');
+  const { rig, client } = (() => {
+    const built = brainOn(model);
+    return built;
+  })();
+  // The project's own agent and pipeline: read only for a binding that names the project.
+  const proj = projectRepo(rig, 'proj-repo');
+  projectAgent(proj, 'trg-proj-pipe', ['version']);
+  projectPipeline(proj, 'proj-pipe', 'trg-proj-pipe', VERSION_ARG);
+  trust(rig, 'trg-proj-pipe', proj);
+  // The binding is written after the brain exists, as the person's config would hold it.
+  (rig.config as Record<string, unknown>).triggers = { 'release-watcher': { pipelines: ['proj-pipe'], project: proj } };
+
+  const out = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '2.2.4' } });
+  expect(out).toEqual({ started: ['proj-pipe'], skipped: [] });
+  const claim = readDedupe().find((r) => r.dedupeKey === eventKey('notes', 'release-watcher', 'proj-pipe', { version: '2.2.4' }));
+  expect(claim?.params).toEqual({ version: '2.2.4' });
+});
+
+test("a binding with no project reads only the person's and the plugins' definitions", async () => {
+  const model = new ScriptedModel();
+  const { rig, client } = brainOn(model);
+  const proj = projectRepo(rig, 'proj-repo-2');
+  projectAgent(proj, 'trg-proj-only', ['version']);
+  projectPipeline(proj, 'proj-only', 'trg-proj-only', VERSION_ARG);
+  trust(rig, 'trg-proj-only', proj);
+  // The same pipeline name, bound with no project: the project's file is not read for it.
+  (rig.config as Record<string, unknown>).triggers = { 'release-watcher': { pipelines: ['proj-only'] } };
+
+  const out = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' } });
+  expect(out.started).toEqual([]);
+  expect(out.skipped).toHaveLength(1);
+  expect(out.skipped[0]!.pipeline).toBe('proj-only');
+  expect(out.skipped[0]!.reason).toContain('not-found');
+  expect(out.skipped[0]!.reason).toContain('proj-only');
   expect(readDedupe()).toEqual([]);
 });

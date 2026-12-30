@@ -696,7 +696,9 @@ export class PipelineRuns {
     }
     this.active.add(sessionId);
     const chain: TriggerChain = { sessionId, deferrals: [] };
-    this.chains.set(chainId(sourceKey, spec.dedupeKey), chain);
+    // A rehearsal writes no claim and shares no chain: its dedupe key may be a real
+    // event's, and that run's live chain stays as it is.
+    if (!spec.dryRun) this.chains.set(chainId(sourceKey, spec.dedupeKey), chain);
     this.runStates.set(sessionId, {
       driver: 'auto',
       stoodDown: false,
@@ -965,7 +967,9 @@ export class PipelineRuns {
       try { appendRun(row, bounds.keepRuns); } catch (e) {
         this.log(`pipeline ${spec.dedupeKey}: the runs ledger could not be written: ${e instanceof Error ? e.message : String(e)}`);
       }
-      this.chains.delete(chainId(sourceKey, spec.dedupeKey));
+      // A chain entry this run made is dropped; one another run holds stays.
+      const chainKey = chainId(sourceKey, spec.dedupeKey);
+      if (this.chains.get(chainKey)?.sessionId === sessionId) this.chains.delete(chainKey);
       this.active.delete(sessionId);
       this.runStates.delete(sessionId);
       if (!c.closed) {
