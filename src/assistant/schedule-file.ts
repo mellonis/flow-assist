@@ -18,10 +18,22 @@
 //     enabled: false              # optional; false turns the entry off for everyone
 //
 // An entry written without `id:` gets a uuid, written once back into the file on the
-// first read (the text around it — comments, unknown keys — is kept). A file the host
-// cannot write names the entry by a hash of what identifies it (pipeline, kind, line,
-// timezone, project) instead: a fallback, since editing the line changes the id that the
-// person's own pause state (`schedules.disabled`) names.
+// first read (comments and unknown keys around it stay). The write-back is verified
+// before it lands: the text still has to parse to the same list with only the new `id:`
+// lines added, or nothing is written. A block whose head cannot take an `id:` — a flow
+// map, a scalar — keeps its id in the hash instead, as does every entry when the file
+// cannot be written. "A file the host could not write" means an unwritable state
+// directory: the write is a temp beside the file renamed over it, so a read-only file
+// itself is replaced as soon as the directory allows the rename. A write-back racing
+// another writer (the daemon beside a CLI) is last-writer-wins; a write based on text
+// that already moved is skipped, and the next read mints what is missing. The hash of
+// (pipeline, kind, line, timezone, project) is a fallback, not the design: editing the
+// line changes the id that the person's own pause state (`schedules.disabled`) names.
+//
+// Appending and removing splice the text by the entry's line span, so comments, unknown
+// keys, formatting and the entries beside a faulty one stay as they are. Rewriting the
+// file from the parsed list (`writePersonEntries`) is for a whole new list, and it
+// refuses an entry that would not read back.
 //
 // A file that cannot be read is never an empty one: the read answers `unreadable` and a
 // tick fires nothing from it. YAML that does not parse, or a root that is not a list of
@@ -84,21 +96,51 @@ export function schedulesFilePath(): string {
 // The daemon's per-entry state, beside the claims. Resolved on every call.
 const stateFilePath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules-state.json');
 
-// A private file written whole: a temp beside it, renamed over it.
+// A private file written whole: a temp beside it, renamed over it, the temp removed when
+// the rename does not go through. The parent is made 0700 only where it does not exist —
+// `writePrivate` in workspace.ts chmods the parent on every write, which would reopen a
+// sealed state directory and let a write through where the host cannot write.
 function writePrivate(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
-  fs.renameSync(tmp, file);
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    throw e;
+  }
 }
 
-// One entry's span in the file's text: the 1-based line of its `- `, the last line that
-// belongs to it, and the indent its keys stand at.
+// Two parsed values are the same: the same keys and values, key order aside.
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((v, i) => same(v, b[i]));
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a as Record<string, unknown>);
+    const kb = Object.keys(b as Record<string, unknown>);
+    if (ka.length !== kb.length) return false;
+    return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k)
+      && same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  }
+  return false;
+}
+
+// One entry's span in the file's text: the 1-based line of its `- `, the last content
+// line that belongs to it, the column of the dash, and the column its keys stand at —
+// read from the lines themselves, so a block indented unlike its neighbours is seen.
+// `spliceable` says an `id:` can be put at the block's head without changing how the rest
+// reads; a flow map, a scalar and a nested sequence carry no key column.
 interface Block {
   start: number;
   end: number;
   indent: number;
-  contentIndent: number;
+  keyIndent: number | null;
+  spliceable: boolean;
 }
 
 interface ContentLine {
@@ -122,6 +164,8 @@ function contentLines(raw: string): ContentLine[] {
 }
 
 const isSeqItem = (text: string): boolean => /^-(?:\s|$)/.test(text);
+// A mapping key as the entry writes one: a plain word or a quoted string, then `: `.
+const KEY_TEXT = /^(?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*'):(?:\s|$)/;
 
 // The top-level sequence's items, or null when the root is not a plain sequence (the
 // parsed value decides the file's shape; this only locates the lines).
@@ -130,26 +174,46 @@ function blocksOf(raw: string): Block[] | null {
   if (lines.length === 0) return [];
   const root = lines[0]!.indent;
   if (!isSeqItem(lines[0]!.text)) return null;
-  const blocks: Block[] = [];
+  const spans: Array<{ start: number; end: number; lines: ContentLine[] }> = [];
   for (const line of lines) {
     if (line.indent === root && isSeqItem(line.text)) {
-      const afterDash = line.text.slice(1);
-      const body = afterDash.trimStart();
-      const contentIndent = root + 1 + (afterDash.length - body.length);
-      blocks.push({ start: line.n, end: line.n, indent: root, contentIndent });
+      spans.push({ start: line.n, end: line.n, lines: [line] });
       continue;
     }
     if (line.indent <= root) return null;
-    blocks[blocks.length - 1]!.end = line.n;
+    const last = spans[spans.length - 1]!;
+    last.end = line.n;
+    last.lines.push(line);
   }
-  return blocks;
+  return spans.map((span) => describeBlock(root, span.start, span.end, span.lines));
+}
+
+function describeBlock(indent: number, start: number, end: number, lines: ContentLine[]): Block {
+  const blank: Block = { start, end, indent, keyIndent: null, spliceable: false };
+  const first = lines[0]!;
+  const afterDash = first.text.slice(1);
+  const body = afterDash.trimStart();
+  const rest = lines.slice(1);
+  if (body === '') {
+    // A dash alone: its keys stand at the indent of the lines under it.
+    if (rest.length === 0) return blank;
+    const keyIndent = rest[0]!.indent;
+    const keys = rest.filter((l) => l.indent === keyIndent);
+    const ok = keys.every((l) => KEY_TEXT.test(l.text)) && rest.every((l) => l.indent >= keyIndent);
+    return { start, end, indent, keyIndent: ok ? keyIndent : null, spliceable: ok };
+  }
+  if (body.startsWith('{') || body.startsWith('[') || isSeqItem(body) || !KEY_TEXT.test(body)) return blank;
+  // An inline mapping: the first key stands just after the dash, the rest below it.
+  const keyIndent = indent + 1 + (afterDash.length - body.length);
+  const ok = rest.every((l) => l.indent >= keyIndent && (l.indent !== keyIndent || KEY_TEXT.test(l.text)));
+  return { start, end, indent, keyIndent, spliceable: ok };
 }
 
 // The line a key stands on inside one block, or undefined when the block does not hold
-// it. Only the entry's own key indent is read, so a key of the same name under `args:`
+// it. Only the entry's own key column is read, so a key of the same name under `args:`
 // does not answer for it.
 function keyLine(raw: string, block: Block | null, key: string): number | undefined {
-  if (!block) return undefined;
+  if (!block || block.keyIndent === null) return undefined;
   const rows = raw.split('\n');
   for (let i = block.start - 1; i < block.end; i++) {
     const row = rows[i]!.endsWith('\r') ? rows[i]!.slice(0, -1) : rows[i]!;
@@ -160,9 +224,10 @@ function keyLine(raw: string, block: Block | null, key: string): number | undefi
       const afterDash = rest.slice(1);
       const body = afterDash.trimStart();
       rest = body;
+      if (rest === '') continue;
       indent = lead + 1 + (afterDash.length - body.length);
     }
-    if (indent !== block.contentIndent) continue;
+    if (indent !== block.keyIndent) continue;
     const at = /^([A-Za-z0-9_-]+):(?:\s|$)/.exec(rest);
     if (at && at[1] === key) return i + 1;
   }
@@ -209,6 +274,7 @@ function identityKey(entry: EntrySeed): string {
 }
 
 // One entry of the parsed list, read into the shape with every fault named by its line.
+// The same judgments hold for an entry about to be written (`parseFaults`).
 function parseEntryItem(
   value: unknown,
   block: Block | null,
@@ -274,6 +340,10 @@ function parseEntryItem(
     } else {
       const read: Record<string, string> = {};
       for (const [name, v] of Object.entries(r.args as Record<string, unknown>)) {
+        if (name.trim() === '') {
+          fail('args', 'an argument name is empty');
+          continue;
+        }
         if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') read[name] = String(v);
         else fail('args', `args.${name} is literal text`);
       }
@@ -314,9 +384,25 @@ function parseEntryItem(
   return entry;
 }
 
+// The faults an entry carries as a write would read it: the same judgments a read makes,
+// so an entry that would not read back is never written.
+function parseFaults(entry: ScheduleEntry): string[] {
+  const errors: Array<{ line: number; message: string }> = [];
+  const raw: Record<string, unknown> = { ...entry };
+  delete raw.origin;
+  delete raw.id;
+  parseEntryItem(raw, null, '', errors);
+  return errors.map((e) => e.message);
+}
+
+const idFault = (id: unknown): string | null =>
+  typeof id === 'string' && AGENT_NAME.test(id) ? null : `the id «${String(id)}» is not an id — letters, digits and - only`;
+
 // The `id:` lines written into the entries that lack one, in one pass over the text:
 // the entry's first line becomes `- id: <uuid>` and the text it carried moves to the
-// next line at the entry's key indent. Comments and unknown keys are untouched.
+// next line at the entry's key column; a bare dash gets the `id:` line under it.
+// Comments and unknown keys are untouched. Only a `spliceable` block is passed in, and
+// the caller verifies the result before it writes.
 function insertIds(raw: string, inserts: Array<{ block: Block; id: string }>): string {
   const rows = raw.split('\n');
   const ordered = [...inserts].sort((a, b) => b.block.start - a.block.start);
@@ -325,65 +411,100 @@ function insertIds(raw: string, inserts: Array<{ block: Block; id: string }>): s
     const original = rows[idx] ?? '';
     const cr = original.endsWith('\r') ? '\r' : '';
     const row = cr === '' ? original : original.slice(0, -1);
-    const pad = ' '.repeat(block.contentIndent);
-    const afterDash = row.slice(block.indent + 1);
-    const body = afterDash.trimStart();
+    const pad = ' '.repeat(block.keyIndent!);
+    const body = row.slice(block.indent + 1).trimStart();
     if (body === '') {
       rows.splice(idx + 1, 0, `${pad}id: ${id}${cr}`);
       continue;
     }
-    rows[idx] = `${' '.repeat(block.indent)}- id: ${id}${cr}`;
+    // The `id:` key stands at the entry's own key column, however wide the gap after its dash.
+    rows[idx] = `${' '.repeat(block.indent)}-${' '.repeat(block.keyIndent! - block.indent - 1)}id: ${id}${cr}`;
     rows.splice(idx + 1, 0, `${pad}${body}${cr}`);
   }
   return rows.join('\n');
 }
 
+// The text with the entry at `block` taken out: its lines go, every other line stays.
+function spliceOut(raw: string, block: Block): string {
+  const rows = raw.split('\n');
+  rows.splice(block.start - 1, block.end - block.start + 1);
+  return rows.join('\n');
+}
+
+// The entries as the file reads them, with an `id:` added where one was inserted, must
+// equal what the text holds: same length, same items, nothing else moved.
+function insertedReadBack(next: string, before: readonly unknown[], inserted: ReadonlyArray<{ index: number; id: string }>): boolean {
+  const parsed = parseYaml(next);
+  if (!parsed.ok || !Array.isArray(parsed.value)) return false;
+  if (parsed.value.length !== before.length) return false;
+  const byIndex = new Map(inserted.map((i) => [i.index, i.id]));
+  for (let i = 0; i < before.length; i++) {
+    const id = byIndex.get(i);
+    const expected = id === undefined ? before[i] : { ...(before[i] as Record<string, unknown>), id };
+    if (!same(parsed.value[i], expected)) return false;
+  }
+  return true;
+}
+
+// Where a readable entry sits in the file: its index in the parsed list and its block.
+interface Span {
+  id: string;
+  index: number;
+  block: Block | null;
+}
+
 interface PersonRead {
   file: ScheduleFile;
   unreadable: boolean;
+  // The text as read (null when the file is absent), the parsed list, where each
+  // readable entry sits in it, and whether the file is a block sequence at all.
+  raw: string | null;
+  items: unknown[] | null;
+  spans: Span[];
+  blockStyle: boolean;
 }
 
 // One read of the file at `file`, with the uuids written back for entries that lack an
 // id (and the hash fallback when the write does not go through).
 function readPersonFileAt(file: string): PersonRead {
   const errors: Array<{ line: number; message: string }> = [];
+  const empty: PersonRead = { file: { path: file, entries: [], errors }, unreadable: false, raw: null, items: null, spans: [], blockStyle: true };
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return { file: { path: file, entries: [], errors: [] }, unreadable: false };
-    return {
-      file: { path: file, entries: [], errors: [{ line: 1, message: `the file cannot be read (${code ?? 'error'})` }] },
-      unreadable: true,
-    };
+    if (code === 'ENOENT') return empty;
+    errors.push({ line: 1, message: `the file cannot be read (${code ?? 'error'})` });
+    return { ...empty, file: { path: file, entries: [], errors }, unreadable: true };
   }
 
   const parsed = parseYaml(raw);
   if (!parsed.ok) {
     const m = /^line (\d+): ([\s\S]*)$/.exec(parsed.error);
-    const error = m ? { line: Number(m[1]), message: m[2]! } : { line: 1, message: parsed.error };
-    return { file: { path: file, entries: [], errors: [error] }, unreadable: true };
+    errors.push(m ? { line: Number(m[1]), message: m[2]! } : { line: 1, message: parsed.error });
+    return { ...empty, file: { path: file, entries: [], errors }, raw, unreadable: true };
   }
-  if (parsed.value === null) return { file: { path: file, entries: [], errors: [] }, unreadable: false };
+  if (parsed.value === null) {
+    return { file: { path: file, entries: [], errors: [] }, unreadable: false, raw, items: [], spans: [], blockStyle: blocksOf(raw) !== null };
+  }
   if (!Array.isArray(parsed.value)) {
-    return {
-      file: { path: file, entries: [], errors: [{ line: 1, message: 'the schedule file is not a list of entries' }] },
-      unreadable: true,
-    };
+    errors.push({ line: 1, message: 'the schedule file is not a list of entries' });
+    return { ...empty, file: { path: file, entries: [], errors }, raw, unreadable: true };
   }
 
-  const blocks = blocksOf(raw) ?? [];
-  const parsedItems: Array<{ seed: EntrySeed; block: Block | null }> = [];
+  const blocks = blocksOf(raw);
+  const blockList = blocks ?? [];
+  const parsedItems: Array<{ seed: EntrySeed; block: Block | null; index: number }> = [];
   for (let i = 0; i < parsed.value.length; i++) {
-    const block = blocks[i] ?? null;
+    const block = blockList[i] ?? null;
     const seed = parseEntryItem(parsed.value[i], block, raw, errors);
-    if (seed !== null) parsedItems.push({ seed, block });
+    if (seed !== null) parsedItems.push({ seed, block, index: i });
   }
 
   // The ids a file names itself: the `NAME` grammar, once each.
   const used = new Map<string, number>();
-  const identified: Array<{ seed: EntrySeed; block: Block | null }> = [];
+  const identified: Array<{ seed: EntrySeed; block: Block | null; index: number }> = [];
   for (const item of parsedItems) {
     const { seed, block } = item;
     if (seed.id === undefined) {
@@ -404,33 +525,40 @@ function readPersonFileAt(file: string): PersonRead {
     identified.push(item);
   }
 
-  // An entry with no id gets a uuid, written once into the file; a file the host cannot
-  // write leaves the entry named by the hash of its identity.
+  // An entry with no id gets a uuid, written once into the file. The write lands only
+  // when the very text it was built on is still there (a concurrent writer wins and the
+  // next read mints again) and when the result reads back as the same list with the new
+  // `id:` lines added. A block that cannot take an `id:` at its head, and every entry
+  // when the write does not go through, is named by the hash of its identity.
   const missing = identified.filter((item) => item.seed.id === undefined);
-  let written = false;
-  const minted = new Map<EntrySeed, string>();
-  if (missing.length > 0) {
-    const inserts: Array<{ block: Block; id: string }> = [];
-    for (const item of missing) {
-      const id = crypto.randomUUID();
-      minted.set(item.seed, id);
-      if (item.block) inserts.push({ block: item.block, id });
-    }
-    if (inserts.length === missing.length) {
-      try {
-        writePrivate(file, insertIds(raw, inserts));
-        written = true;
-      } catch {
-        written = false;
+  const minted = new Map<(typeof missing)[number], string>();
+  for (const item of missing) minted.set(item, crypto.randomUUID());
+  const inserts = missing
+    .filter((item) => item.block?.spliceable === true)
+    .map((item) => ({ item, block: item.block!, id: minted.get(item)!, index: item.index }));
+  const landed = new Map<(typeof missing)[number], string>();
+  if (inserts.length > 0) {
+    try {
+      if (fs.readFileSync(file, 'utf8') === raw) {
+        const next = insertIds(raw, inserts.map(({ block, id }) => ({ block, id })));
+        if (insertedReadBack(next, parsed.value, inserts)) {
+          writePrivate(file, next);
+          for (const insert of inserts) landed.set(insert.item, insert.id);
+        }
       }
+    } catch {
+      // The write does not go through: every entry without an id takes its hash below.
     }
   }
 
-  const entries: ScheduleEntry[] = identified.map(({ seed }) => {
-    const id = seed.id ?? (written ? minted.get(seed)! : hashIdentity(seed));
-    return { id, ...seed, origin: { kind: 'person' as const, path: file } };
-  });
-  return { file: { path: file, entries, errors }, unreadable: false };
+  const entries: ScheduleEntry[] = [];
+  const spans: Span[] = [];
+  for (const item of identified) {
+    const id = item.seed.id ?? landed.get(item) ?? hashIdentity(item.seed);
+    entries.push({ id, ...item.seed, origin: { kind: 'person' as const, path: file } });
+    spans.push({ id, index: item.index, block: item.block });
+  }
+  return { file: { path: file, entries, errors }, unreadable: false, raw, items: parsed.value, spans, blockStyle: blocks !== null };
 }
 
 // The person's entries, every fault named, and whether the file could be read at all. An
@@ -464,14 +592,30 @@ export function entryIdOf(entry: EntrySeed, path: string): string {
 }
 
 // A scalar as the file writes it: quoted when the plain form would read back as another
-// value or not at all.
+// value, carry a character the reader treats as structure or as whitespace, or not read
+// at all. `JSON.stringify` escapes every control character the reader unescapes.
 function scalar(text: string): string {
-  if (text === '' || /^\s|\s$/.test(text)) return JSON.stringify(text);
+  if (text === '' || /^\s|\s$/.test(text) || /[\x00-\x1f\x7f]/.test(text)) return JSON.stringify(text);
   if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(text)) return JSON.stringify(text);
-  if (text.includes(': ') || text.includes(' #') || text.includes('\t') || text.includes('\n')) return JSON.stringify(text);
+  if (text.includes(': ') || text.includes(' #')) return JSON.stringify(text);
   if (/^(?:true|false|null|~)$/.test(text)) return JSON.stringify(text);
   if (/^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(text)) return JSON.stringify(text);
   return text;
+}
+
+// An entry as the file's own keys, without the origin — what a read of it must give back.
+function plainEntry(entry: ScheduleEntry): Record<string, unknown> {
+  const out: Record<string, unknown> = { id: entry.id, pipeline: entry.pipeline };
+  if (entry.project !== undefined) out.project = entry.project;
+  if (entry.timezone !== undefined) out.timezone = entry.timezone;
+  if (entry.cron !== undefined) out.cron = entry.cron;
+  if (entry.at !== undefined) out.at = entry.at;
+  if (entry.every !== undefined) out.every = entry.every;
+  if (entry.args && Object.keys(entry.args).length > 0) out.args = entry.args;
+  if (entry.catchUp !== undefined) out.catchUp = entry.catchUp;
+  if (entry.dryRun === true) out.dryRun = true;
+  if (entry.enabled !== undefined) out.enabled = entry.enabled;
+  return out;
 }
 
 // The entries as the file's text: one block sequence, the keys in the file's own order.
@@ -499,47 +643,87 @@ function stringifyEntries(entries: readonly ScheduleEntry[]): string {
   return out.length === 0 ? '' : `${out.join('\n')}\n`;
 }
 
-// The person's entries written whole: 0600, atomic, parents made.
+// The person's entries written whole: 0600, atomic, parents made. Every entry is checked
+// as a read would check it, and an entry that would not read back refuses the write.
 export function writePersonEntries(entries: readonly ScheduleEntry[]): void {
+  const faults: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const bad = idFault(entry.id);
+    if (bad !== null) faults.push(bad);
+    else if (seen.has(entry.id)) faults.push(`the id «${entry.id}» is used twice`);
+    else seen.add(entry.id);
+    faults.push(...parseFaults(entry));
+  }
+  if (faults.length > 0) throw new Error(`writePersonEntries: ${faults.join('; ')} — nothing is written`);
   writePrivate(schedulesFilePath(), stringifyEntries(entries));
 }
 
-// One entry added at the end of the person's file. A file that cannot be read is not
-// overwritten, and an entry that could not be read back is refused before any write.
+// One entry added at the end of the person's file, as a block appended to the text: the
+// comments, unknown keys and entries beside it stay as they are. A file that cannot be
+// read is not written, and the result must read back as the list as it stood plus the entry.
 export function appendPersonEntry(entry: ScheduleEntry): void {
   const file = schedulesFilePath();
   const read = readPersonFileAt(file);
   if (read.unreadable) throw new Error(`the schedule file ${file} cannot be read — nothing is written`);
-  const entries = read.file.entries;
-  if (!AGENT_NAME.test(entry.id)) throw new Error(`the id «${entry.id}» is not an id — letters, digits and - only`);
-  if (entries.some((e) => e.id === entry.id)) throw new Error(`a schedule entry with the id «${entry.id}» is already in ${file}`);
-  if (kindOfEntry(entry) === null) throw new Error('an entry is exactly one of cron, at or every');
-  writePrivate(file, stringifyEntries([...entries, { ...entry, origin: { kind: 'person', path: file } }]));
+  const faults: string[] = [];
+  const bad = idFault(entry.id);
+  if (bad !== null) faults.push(bad);
+  else if (read.file.entries.some((e) => e.id === entry.id)) faults.push(`a schedule entry with the id «${entry.id}» is already in ${file}`);
+  faults.push(...parseFaults(entry));
+  if (faults.length > 0) throw new Error(`${faults.join('; ')} — nothing is written`);
+  if (!read.blockStyle) throw new Error(`the schedule file ${file} is not a block list of entries — edit it by hand`);
+
+  const text = stringifyEntries([entry]);
+  const raw = read.raw ?? '';
+  const next = raw === '' || raw.endsWith('\n') ? raw + text : `${raw}\n${text}`;
+  const before = read.items ?? [];
+  const parsed = parseYaml(next);
+  const value = parsed.ok && Array.isArray(parsed.value) ? parsed.value : null;
+  const ok = value !== null && value.length === before.length + 1
+    && before.every((item, i) => same(value[i], item))
+    && same(value[before.length], plainEntry(entry));
+  if (!ok) throw new Error(`the new entry did not read back from ${file} — nothing is written`);
+  writePrivate(file, next);
 }
 
-// One entry taken out of the person's file by its id.
+// One entry taken out of the person's file by its id, as its lines cut from the text:
+// the comments, unknown keys and other entries stay as they are, a faulty entry included.
 export function removePersonEntry(id: string): { ok: true } | { refused: string } {
   const file = schedulesFilePath();
   const read = readPersonFileAt(file);
   if (read.unreadable) return { refused: `the schedule file ${file} cannot be read — nothing is written` };
-  const entries = read.file.entries;
-  const kept = entries.filter((e) => e.id !== id);
-  if (kept.length === entries.length) return { refused: `no schedule entry has the id «${id}»` };
+  const span = read.spans.find((s) => s.id === id);
+  if (!span) return { refused: `no schedule entry has the id «${id}»` };
+  if (!span.block) return { refused: `the entry «${id}» is not a block entry in ${file} — edit it by hand` };
+  const before = read.items ?? [];
+  const next = spliceOut(read.raw ?? '', span.block);
+  const rest = before.filter((_, i) => i !== span.index);
+  const parsed = parseYaml(next);
+  const ok = parsed.ok && Array.isArray(parsed.value)
+    && parsed.value.length === rest.length
+    && parsed.value.every((item, i) => same(item, rest[i]));
+  if (!ok) return { refused: `removing «${id}» from ${file} did not read back — nothing is written` };
   try {
-    writePrivate(file, stringifyEntries(kept));
+    writePrivate(file, next);
   } catch (e) {
     return { refused: e instanceof Error ? e.message : String(e) };
   }
   return { ok: true };
 }
 
-function isEntryState(v: unknown): v is EntryState {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+// One state entry as the file holds it: `nextAt` absent reads as null (nothing planned
+// yet), a value of the wrong sort makes the state unreadable.
+function stateOf(v: unknown): EntryState | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const r = v as Record<string, unknown>;
-  if (!(r.nextAt === null || typeof r.nextAt === 'string')) return false;
-  if (r.anchorAt !== undefined && typeof r.anchorAt !== 'string') return false;
-  if (r.spent !== undefined && typeof r.spent !== 'boolean') return false;
-  return true;
+  if (r.nextAt !== undefined && r.nextAt !== null && typeof r.nextAt !== 'string') return null;
+  if (r.anchorAt !== undefined && typeof r.anchorAt !== 'string') return null;
+  if (r.spent !== undefined && typeof r.spent !== 'boolean') return null;
+  const state: EntryState = { nextAt: typeof r.nextAt === 'string' ? r.nextAt : null };
+  if (r.anchorAt !== undefined) state.anchorAt = r.anchorAt;
+  if (r.spent !== undefined) state.spent = r.spent;
+  return state;
 }
 
 // The daemon's per-entry state by id; a state file that cannot be read is never an empty
@@ -560,8 +744,9 @@ export function readScheduleState(): { states: Record<string, EntryState>; unrea
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { states: {}, unreadable: true };
   const pairs: Array<[string, EntryState]> = [];
   for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!isEntryState(value)) return { states: {}, unreadable: true };
-    pairs.push([id, value]);
+    const state = stateOf(value);
+    if (state === null) return { states: {}, unreadable: true };
+    pairs.push([id, state]);
   }
   return { states: Object.fromEntries(pairs), unreadable: false };
 }

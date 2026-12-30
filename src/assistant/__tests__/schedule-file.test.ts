@@ -253,6 +253,178 @@ test('append adds an entry and remove takes one away, refusing an unknown id', (
   expect('refused' in refused ? refused.refused : '').toContain('nope');
 });
 
+test('a flow-mapped entry keeps its hash id and the file is not broken by an insertion', () => {
+  const text = '- {pipeline: flow-one, every: 1h}\n- pipeline: plain\n  every: 2h\n';
+  write(text);
+  const read = readScheduleFiles();
+  expect(read.unreadable).toBe(false);
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.pipeline)).toEqual(['flow-one', 'plain']);
+  const flow = read.entries[0]!;
+  expect(flow.id).not.toMatch(UUID);
+  expect(flow.every).toBe('1h');
+  const plainId = read.entries[1]!.id;
+  expect(plainId).toMatch(UUID);
+  const after = fs.readFileSync(file(), 'utf8');
+  expect(parseYaml(after).ok).toBe(true);
+  expect(after).toContain(`id: ${plainId}`);
+  const again = readScheduleFiles();
+  expect(again.unreadable).toBe(false);
+  expect(again.entries.map((e) => e.id)).toEqual([flow.id, plainId]);
+});
+
+test('a dash-alone entry takes its id on a line of its own and the file still parses', () => {
+  write('-\n  pipeline: alone\n  every: 1h\n- pipeline: next\n  every: 2h\n');
+  const read = readScheduleFiles();
+  expect(read.unreadable).toBe(false);
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.pipeline)).toEqual(['alone', 'next']);
+  const id = read.entries[0]!.id;
+  expect(id).toMatch(UUID);
+  const text = fs.readFileSync(file(), 'utf8');
+  expect(text).toContain(`  id: ${id}`);
+  expect(parseYaml(text).ok).toBe(true);
+  const again = readScheduleFiles();
+  expect(again.errors).toEqual([]);
+  expect(again.entries.map((e) => e.id)).toEqual([id, read.entries[1]!.id]);
+});
+
+test('a wide gap after the dash keeps the keys in one column when the id is written', () => {
+  write('-   pipeline: wide\n    every: 1h\n');
+  const read = readScheduleFiles();
+  expect(read.unreadable).toBe(false);
+  expect(read.errors).toEqual([]);
+  expect(read.entries[0]!.id).toMatch(UUID);
+  const text = fs.readFileSync(file(), 'utf8');
+  expect(parseYaml(text).ok).toBe(true);
+  expect(text).toContain(`-   id: ${read.entries[0]!.id}`);
+  expect(readScheduleFiles().entries[0]!.id).toBe(read.entries[0]!.id);
+});
+
+test('append and remove splice the file, keeping comments, unknown keys and faulty entries', () => {
+  write(
+    '# my schedules\n'
+    + '- id: a\n'
+    + '  pipeline: p\n'
+    + '  every: 1h\n'
+    + '  note: keep me\n'
+    + '\n'
+    + '# one that is wrong\n'
+    + '- pipeline: bad\n'
+    + '  cron: "0 9 * * *"\n'
+    + '  every: 1h\n'
+    + '# the tail\n',
+  );
+  const before = readScheduleFiles();
+  expect(before.entries.map((e) => e.id)).toEqual(['a']);
+  expect(before.errors.length).toBe(1);
+
+  appendPersonEntry({ id: 'b', pipeline: 'p', every: '2h', origin: origin() });
+  const appended = fs.readFileSync(file(), 'utf8');
+  expect(appended).toContain('# my schedules');
+  expect(appended).toContain('  note: keep me');
+  expect(appended).toContain('# one that is wrong');
+  expect(appended).toContain('cron: "0 9 * * *"');
+  const afterAppend = readScheduleFiles();
+  expect(afterAppend.entries.map((e) => e.id)).toEqual(['a', 'b']);
+  expect(afterAppend.errors.length).toBe(1);
+
+  expect(removePersonEntry('a')).toEqual({ ok: true });
+  const afterRemove = fs.readFileSync(file(), 'utf8');
+  expect(afterRemove).not.toContain('note: keep me');
+  expect(afterRemove).toContain('# my schedules');
+  expect(afterRemove).toContain('# one that is wrong');
+  expect(afterRemove).toContain('every: 1h');
+  const end = readScheduleFiles();
+  expect(end.entries.map((e) => e.id)).toEqual(['b']);
+  expect(end.errors.length).toBe(1);
+});
+
+test('append after a file without a trailing newline keeps both entries', () => {
+  write('- id: a\n  pipeline: p\n  every: 1h');
+  appendPersonEntry({ id: 'b', pipeline: 'p', every: '2h', origin: origin() });
+  const read = readScheduleFiles();
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.id)).toEqual(['a', 'b']);
+});
+
+test('a CRLF file reads, and an id written back keeps its line ends', () => {
+  write('- pipeline: crlf\r\n  every: 1h\r\n- pipeline: tail\r\n  every: 2h\r\n');
+  const read = readScheduleFiles();
+  expect(read.unreadable).toBe(false);
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.pipeline)).toEqual(['crlf', 'tail']);
+  expect(read.entries[0]!.id).toMatch(UUID);
+  expect(read.entries[1]!.id).toMatch(UUID);
+  const text = fs.readFileSync(file(), 'utf8');
+  expect(text).toContain('\r\n');
+  expect(text.split('\n').filter((l) => l !== '' && !l.endsWith('\r'))).toEqual([]);
+  const again = readScheduleFiles();
+  expect(again.errors).toEqual([]);
+  expect(again.entries.map((e) => e.id)).toEqual(read.entries.map((e) => e.id));
+});
+
+test('args values and names that would read back as another value are quoted', () => {
+  writePersonEntries([
+    {
+      id: 'quoted',
+      pipeline: 'p',
+      every: '1h',
+      args: { flag: 'true', count: '1', note: 'a: b', hash: 'x # y', empty: '', pad: ' lead', 'a b': 'v: 1', 'cr': 'a\rb', 'star': '*' },
+      origin: origin(),
+    },
+  ]);
+  expect(parseYaml(fs.readFileSync(file(), 'utf8')).ok).toBe(true);
+  const read = readScheduleFiles();
+  expect(read.errors).toEqual([]);
+  expect(read.entries[0]!.args).toEqual({
+    flag: 'true', count: '1', note: 'a: b', hash: 'x # y', empty: '', pad: ' lead', 'a b': 'v: 1', cr: 'a\rb', star: '*',
+  });
+});
+
+test('an entry with a fault is refused on write and on append, and nothing is written', () => {
+  const text = '- id: a\n  pipeline: p\n  every: 1h\n';
+  write(text);
+  expect(() => writePersonEntries([{ id: 'two', pipeline: 'p', cron: '0 9 * * *', every: '1h', origin: origin() }])).toThrow(/kind/);
+  expect(() => writePersonEntries([{ id: 'a', pipeline: 'p', every: '1h', origin: origin() }, { id: 'a', pipeline: 'p', every: '2h', origin: origin() }])).toThrow(/twice/);
+  expect(() => writePersonEntries([{ id: 'bad id', pipeline: 'p', every: '1h', origin: origin() }])).toThrow(/bad id/);
+  expect(() => appendPersonEntry({ id: 'two', pipeline: 'p', cron: '0 9 * * *', every: '1h', origin: origin() })).toThrow(/kind/);
+  expect(() => appendPersonEntry({ id: 'bad id', pipeline: 'p', every: '1h', origin: origin() })).toThrow(/bad id/);
+  expect(() => appendPersonEntry({ id: 'x', pipeline: 'p', every: '1h', catchUp: 'always' as unknown as 'once', origin: origin() })).toThrow(/catchUp/);
+  expect(() => appendPersonEntry({ id: 'x', pipeline: 'p', every: '1h', args: { '': 'v' }, origin: origin() })).toThrow(/argument name/);
+  expect(() => appendPersonEntry({ id: 'x', pipeline: 'p', every: '1h', enabled: 'yes' as unknown as boolean, origin: origin() })).toThrow(/enabled/);
+  expect(fs.readFileSync(file(), 'utf8')).toBe(text);
+});
+
+test('remove refuses a flow-mapped entry, while an entry appended beside it still reads', () => {
+  const text = '- {pipeline: flow-one, every: 1h}\n';
+  write(text);
+  const read = readScheduleFiles();
+  const id = read.entries[0]!.id;
+  const removed = removePersonEntry(id);
+  expect('refused' in removed ? removed.refused : '').toContain(id);
+  expect(fs.readFileSync(file(), 'utf8')).toBe(text);
+
+  appendPersonEntry({ id: 'b', pipeline: 'p', every: '1h', origin: origin() });
+  const appended = fs.readFileSync(file(), 'utf8');
+  expect(appended).toContain('- {pipeline: flow-one, every: 1h}');
+  const after = readScheduleFiles();
+  expect(after.unreadable).toBe(false);
+  expect(after.errors).toEqual([]);
+  expect(after.entries.map((e) => e.pipeline)).toEqual(['flow-one', 'p']);
+  expect(removePersonEntry('b')).toEqual({ ok: true });
+  expect(fs.readFileSync(file(), 'utf8')).toBe(text);
+});
+
+test('a state entry without nextAt reads as nextAt null', () => {
+  fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
+  fs.writeFileSync(stateFile(), JSON.stringify({ a: { anchorAt: '2024-06-01T00:00:00.000Z', spent: false } }));
+  expect(readScheduleState()).toEqual({
+    states: { a: { nextAt: null, anchorAt: '2024-06-01T00:00:00.000Z', spent: false } },
+    unreadable: false,
+  });
+});
+
 test('entryIdOf answers the explicit id, the uuid in the file, and a hash for an entry the file does not hold', () => {
   write('- pipeline: release-notes\n  cron: "0 9 * * *"\n');
   const inFile = entryIdOf({ pipeline: 'release-notes', cron: '0 9 * * *' }, file());
