@@ -160,6 +160,29 @@ test('pause writes triggers.<rule>.paused true and resume clears it', async () =
   expect(bindings(rig.config)['release-watcher']?.pipelines).toEqual(['release-notes']);
 });
 
+test('remove unsets a binding the saved config holds and names the file for one written in config.json', async () => {
+  const { rig, client } = brainOn({ triggers: { 'release-watcher': { pipelines: ['release-notes'] } } });
+  // A binding the daemon wrote into the person's saved config goes from it.
+  expect(await client.triggersPause('saved-rule')).toEqual({ ok: true });
+  expect(await client.triggersRemove('saved-rule')).toEqual({ ok: true });
+  expect(bindings(rig.config)['saved-rule']).toBeUndefined();
+  expect((await client.triggersList()).map((r) => r.rule)).toEqual(['release-watcher']);
+  const local = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as Record<string, unknown>;
+  expect(bindings(local)['saved-rule']).toBeUndefined();
+
+  // One the person wrote in config.json is named, not touched: the daemon writes
+  // config.local.json alone.
+  expect(await client.triggersRemove('release-watcher')).toEqual({
+    refused: `triggersRemove: the binding «release-watcher» is in ${path.join(hostStateDir(), 'config.json')} — remove it there`,
+  });
+  expect(bindings(rig.config)['release-watcher']).toEqual({ pipelines: ['release-notes'] });
+
+  expect(await client.triggersRemove('ghost-rule')).toEqual({ refused: 'triggersRemove: no binding named «ghost-rule»' });
+  const dotted = await client.triggersRemove('bad.rule');
+  if (!('refused' in dotted)) throw new Error('a dotted rule must be refused');
+  expect(dotted.refused).toContain('triggersRemove');
+});
+
 test('a bad rule name is refused on pause and resume, and nothing is written', async () => {
   const { client } = brainOn({ triggers: { 'release-watcher': { pipelines: ['release-notes'] } } });
 

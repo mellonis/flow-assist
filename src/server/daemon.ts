@@ -1232,6 +1232,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'pipelineRemove': {
+            // A definition removed from the person's own files only: the brain looks the
+            // definition up in the project the caller names (or among the person's and the
+            // plugins' own), refuses a project's or a plugin's with the file to edit, and
+            // removes the person's file alone. Its words leave this process redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineRemove: a name is required'); return; }
+            if (req.project !== undefined && (typeof req.project !== 'string' || !req.project.trim())) { refuse(peer, n, 'pipelineRemove: a project must be a directory path'); return; }
+            const project = typeof req.project === 'string' ? req.project : undefined;
+            const removed = await hub!.pipelineRemove(req.name, project);
+            if ('refused' in removed) refuse(peer, n, redactSecrets(removed.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'pipelineRecover': {
             // The pickup sweep: the brain resumes the open pipeline runs from its own
             // record, under its own voice. The reply names the sessions it resumed, or the
@@ -1289,6 +1302,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const rule = typeof req.rule === 'string' ? req.rule : '';
             if (!rule) { refuse(peer, n, `${req.op}: a rule name is required`); return; }
             const fate = req.op === 'triggersPause' ? await hub!.triggersPause(rule) : await hub!.triggersResume(rule);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'triggersRemove': {
+            // A binding taken out of the person's config: the brain trims the rule name
+            // and holds it to the same grammar a pause holds it to.
+            const rule = typeof req.rule === 'string' ? req.rule : '';
+            if (!rule) { refuse(peer, n, 'triggersRemove: a rule name is required'); return; }
+            const fate = await hub!.triggersRemove(rule);
             if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
             else answer(peer, n);
             return;

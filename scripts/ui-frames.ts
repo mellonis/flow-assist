@@ -29,6 +29,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil } from '../src/__tests__/helpers/scripted.ts';
 import { checkCount, checkFrameExpect, heldLine, missedLines, noChecks, totalsLine, type FrameExpect } from '../src/__tests__/helpers/ui-expect.ts';
+import { hostStateDir } from '../src/config/load.ts';
+import { writePersonPipeline, personPipelinesDir } from '../src/assistant/pipeline-defs.ts';
 import type { Make } from '../src/loader/plugin.ts';
 
 const argv = process.argv.slice(2);
@@ -528,6 +530,35 @@ async function diffViewer() {
   ui.app.unmount();
 }
 Object.assign(scenarios, { diff: diffViewer });
+
+// The pipeline desk: `P` over the chat draws the three tab labels and the person's
+// pipelines, Enter opens the detail panel over the row, and Tab steps the scope ring.
+async function deskScenario() {
+  const agents = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  const agent = path.join(agents, 'ui-frame-agent.md');
+  const def = path.join(personPipelinesDir(), 'ui-frame-demo.yaml');
+  fs.writeFileSync(agent, '---\ndescription: ui-frame agent\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
+  writePersonPipeline('ui-frame-demo', { agent: 'ui-frame-agent', description: 'the desk frame' });
+  try {
+    const ui = await boot(new ScriptedModel());
+    await ui.press('P');
+    await settleUntil(() => ui.backend.lastFrame.includes('ui-frame-demo'), 400, 'the desk rows');
+    ui.frame('P: the desk on its Pipelines tab', { has: ['Flow Assist · Desk · on · 1', 'Pipelines (1)', 'Schedules (0)', 'Triggers (0)', '› ui-frame-demo', 'agent: ui-frame-agent'] });
+    await ui.press('return');
+    await settleUntil(() => ui.backend.lastFrame.includes('allow:'), 400, 'the detail panel');
+    ui.frame('Enter: the detail panel over the pipeline', { has: ['Flow Assist · Desk · Pipelines · detail', 'description: the desk frame', 'allow: no plugin', 'state: on', 'schedules: none', 'bindings: none', 'no runs yet'] });
+    await ui.press('escape');
+    await ui.press('tab');
+    await settle(4);
+    ui.frame('Tab: the off scope, empty', { has: ['Flow Assist · Desk · off · 0 of 1', '1 on — Tab shows all'] });
+    ui.app.unmount();
+  } finally {
+    fs.rmSync(agent, { force: true });
+    fs.rmSync(def, { force: true });
+  }
+}
+Object.assign(scenarios, { desk: deskScenario });
 
 // Scenarios that boot at a size of their own say it in their frames; the rest draw at
 // the size `--size` names (100×28 by default).

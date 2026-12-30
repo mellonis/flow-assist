@@ -8,13 +8,14 @@
 // (`Conversation.afterTurn`). Its work is to name conversations by a stable id, to tell
 // the read side when one of them changes, and to turn what a conversation reports into
 // data events.
+import path from 'node:path';
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
 import { findScopes } from '../assistant/scope-find.js';
 import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv } from '../assistant/pipeline-door.js';
-import { findPipelines } from '../assistant/pipeline-defs.js';
+import { findPipelines, removePersonPipeline } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
 import type { AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
@@ -47,7 +48,7 @@ import { purgePluginMemories } from '../runtime/services/memory.js';
 import { pluginListing, pluginRemoveNote, pluginTrustNote, pluginsDirUnknown } from '../loader/plugin-words.js';
 import type { PluginRepo } from '../loader/repo.js';
 import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
-import { inModelShell, setConfigValue, unsetConfigValue } from '../config/load.js';
+import { hostStateDir, inModelShell, setConfigValue, unsetConfigValue } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget, createShellState, realOf, shellRoots } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
@@ -973,6 +974,30 @@ export class LocalBrainClient implements BrainClient {
     return this.setPipelineOff('pipelineEnable', name, project, false);
   }
 
+  // A definition removed from the person's own files: the entry the list read must be a
+  // person's own (`<host state>/pipelines/<name>.yaml`). A project's or a plugin's entry
+  // is refused with the file to edit — the daemon never deletes a shared file — and a
+  // name no definition carries is refused in the verb's words, writing nothing.
+  async pipelineRemove(name: string, project?: string): Promise<WriteOutcome> {
+    return this.removePipeline('pipelineRemove', name, project);
+  }
+
+  private removePipeline(verb: string, raw: string, project: string | undefined): WriteOutcome {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name) return { refused: `${verb}: a name is required` };
+    const config = this.brain.config();
+    const found = findPipelines({ config, cwd: project ?? null, plugins: this.agentPlugins() });
+    const entry = found.pipelines.find((p) => p.name === name);
+    if (!entry) return { refused: `${verb}: no pipeline named «${name}»` };
+    const origin = entry.def?.origin ?? entry.origin;
+    if (!origin) return { refused: `${verb}: «${name}» has no definition file to remove` };
+    if (origin.kind !== 'person') {
+      return { refused: `${verb}: «${name}» is not in the person files — remove it in ${origin.path}` };
+    }
+    const out = removePersonPipeline(name, origin.path);
+    return 'ok' in out ? out : { refused: `${verb}: ${out.refused}` };
+  }
+
   private setPipelineOff(verb: string, raw: string, project: string | undefined, off: boolean): WriteOutcome {
     const name = typeof raw === 'string' ? raw.trim() : '';
     if (!name) return { refused: `${verb}: a name is required` };
@@ -1097,11 +1122,32 @@ export class LocalBrainClient implements BrainClient {
     return this.setTriggerPaused('triggersResume', rule, false);
   }
 
+  // A binding taken out of the person's own config: `triggers.<rule>` is unset from the
+  // saved layer, the same writer `config set` uses. A rule name the pause grammar refuses
+  // is refused here in the same words, and a rule the config does not bind is refused
+  // rather than written.
+  async triggersRemove(rule: string): Promise<WriteOutcome> {
+    const clean = this.ruleName('triggersRemove', rule);
+    if (typeof clean !== 'string') return clean;
+    const config = this.brain.config();
+    if (!listTriggers(config).some((r) => r.rule === clean)) {
+      return { refused: `triggersRemove: no binding named «${shownRule(clean)}»` };
+    }
+    const unset = unsetConfigValue(config, `triggers.${clean}`, { scope: 'saved' });
+    if (!unset.ok) return { refused: `triggersRemove: ${unset.error}` };
+    // A binding the person wrote in `config.json` is named, never touched: the daemon
+    // writes `config.local.json` alone (docs/config.md), and the binding still reads.
+    if (listTriggers(this.brain.config()).some((r) => r.rule === clean)) {
+      return { refused: `triggersRemove: the binding «${shownRule(clean)}» is in ${path.join(hostStateDir(), 'config.json')} — remove it there` };
+    }
+    return { ok: true };
+  }
+
   // The rule name is trimmed and held to the plain-word grammar a config path segment
   // needs before anything is written: the person types it and it lands as a key. The
   // grammar admits a newline or a control character, which no rule name is; and a name
   // longer than `TRIGGER_RULE_MAX` is a pasted paragraph, not a rule.
-  private setTriggerPaused(verb: string, raw: string, paused: boolean): WriteOutcome {
+  private ruleName(verb: string, raw: string): string | { refused: string } {
     const rule = typeof raw === 'string' ? raw.trim() : '';
     if (!rule) return { refused: `${verb}: a rule name is required` };
     if (rule.length > TRIGGER_RULE_MAX) {
@@ -1110,6 +1156,12 @@ export class LocalBrainClient implements BrainClient {
     if (/[\u0000-\u001f\u007f]/.test(rule) || !RULE_NAME.test(rule)) {
       return { refused: `${verb}: the rule «${shownRule(rule)}» is not a rule name — a plain word, no "." or "/" in it` };
     }
+    return rule;
+  }
+
+  private setTriggerPaused(verb: string, raw: string, paused: boolean): WriteOutcome {
+    const rule = this.ruleName(verb, raw);
+    if (typeof rule !== 'string') return rule;
     const config = this.brain.config();
     // A resume of a binding that holds nothing but the pause flag (a rule no pipeline is
     // bound to) takes the entry out of the saved layer instead of writing `paused: false`

@@ -376,6 +376,26 @@ function stringifyDoc(def: PipelineDoc): string {
   return `${lines.join('\n')}\n`;
 }
 
+// One person-level definition removed: `<host state>/pipelines/<name>.yaml` alone — the
+// file the person owns, never a project's or a plugin's. The name is held to the pipeline
+// grammar before a path is made, and a file that is not the person's own is refused with
+// the path it should be removed in. A file that is not there refuses in the verb's words.
+export function removePersonPipeline(name: string, file?: string): { ok: true } | { refused: string } {
+  if (!AGENT_NAME.test(name)) return { refused: `«${name}» is not a pipeline name — letters, digits and - only` };
+  const target = path.join(personPipelinesDir(), `${name}.yaml`);
+  if (file !== undefined && path.resolve(file) !== path.resolve(target)) {
+    return { refused: `«${name}» is not in the person's own pipelines — remove it in ${file}` };
+  }
+  try {
+    fs.unlinkSync(target);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { refused: `no pipeline file at ${target}` };
+    return { refused: `could not remove ${target}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  return { ok: true };
+}
+
 // One person-level definition written whole: `<host state>/pipelines/<name>.yaml`, 0600,
 // a temp beside it renamed over it, parents made. The name is held to the same grammar a
 // read holds a file's name to, and the text is run through the same reader the files are

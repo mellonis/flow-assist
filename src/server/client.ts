@@ -1088,6 +1088,13 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('pipelineDisable', { op: 'pipelineDisable', name, ...(project === undefined ? {} : { project }) });
   }
 
+  // A definition removed from the person's own files: an action like the levers, answered
+  // with the write family's fate (a refusal in the brain's own words, the file to edit
+  // among them).
+  pipelineRemove(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineRemove', { op: 'pipelineRemove', name, ...(project === undefined ? {} : { project }) });
+  }
+
   // The pickup sweep: an action — the daemon resumes the open runs and names the sessions.
   // A frame that dies with the connection is never repeated: a second sweep after a
   // reconnect finds the resumed runs live and leaves them alone.
@@ -1176,6 +1183,12 @@ export class SocketBrainClient implements BrainClient {
 
   triggersResume(rule: string): Promise<WriteOutcome> {
     return this.writeOp('triggersResume', { op: 'triggersResume', rule });
+  }
+
+  // A binding removed from the person's config: an action, answered with the write
+  // family's fate.
+  triggersRemove(rule: string): Promise<WriteOutcome> {
+    return this.writeOp('triggersRemove', { op: 'triggersRemove', rule });
   }
 
   // The person's bindings are a READ: a drop asks the daemon again, and the answer is

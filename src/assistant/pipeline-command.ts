@@ -222,7 +222,9 @@ function pipelineListRow(entry: PipelineEntry, config: Record<string, unknown>):
 
 const sourceText = (s: AgentSource): string => (s.kind === 'plugin' ? `plugin ${s.plugin}` : s.kind);
 
-const agentLine = (a: FoundAgent): string => {
+// The three lines the detail draws of the agent file, its arguments and who may run it —
+// `/pipeline show` and the desk's detail panel read the same words.
+export const agentLine = (a: FoundAgent): string => {
   const parts = [a.id, sourceText(a.source)];
   if (a.params.length) parts.push(paramsText(a.params));
   if (a.scope) parts.push(`scope ${a.scope}`);
@@ -231,7 +233,7 @@ const agentLine = (a: FoundAgent): string => {
   return parts.join(' · ');
 };
 
-const argsLine = (args: Record<string, ArgSpec>): string =>
+export const argsLine = (args: Record<string, ArgSpec>): string =>
   Object.entries(args)
     .map(([name, spec]) => {
       const notes: string[] = [spec.type];
@@ -241,7 +243,7 @@ const argsLine = (args: Record<string, ArgSpec>): string =>
     })
     .join(', ');
 
-const allowLine = (def: PipelineDef): string => {
+export const allowLine = (def: PipelineDef): string => {
   if (def.allow === '*') return 'any plugin';
   return def.allow.length ? def.allow.join(', ') : 'no plugin';
 };

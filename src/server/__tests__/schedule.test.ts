@@ -440,6 +440,32 @@ test('the pipeline lever writes pipelines.disabled through the daemon, idempoten
   expect(rig.config.pipelines).toEqual({ disabled: [] });
 });
 
+// The remove verb: a person's own definition file goes, a project's is refused with the
+// file to edit (it stays), and a name no definition carries is refused in the verb's words.
+test('the pipeline remove verb deletes only a person\'s own file and names the file to edit otherwise', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('remove-agent');
+  const mine = personPipeline('remove-mine', 'remove-agent');
+  const projectDir = path.join(rig.root, '.flow-assist', 'pipelines');
+  fs.mkdirSync(projectDir, { recursive: true });
+  const projectFile = path.join(projectDir, 'remove-project.yaml');
+  fs.writeFileSync(projectFile, 'description: project remove\nagent: remove-agent\n');
+
+  expect(await client.pipelineRemove('remove-mine')).toEqual({ ok: true });
+  expect(fs.existsSync(mine)).toBe(false);
+  expect((await client.pipelineList()).rows.some((p) => p.name === 'remove-mine')).toBe(false);
+  expect(await client.pipelineRemove('remove-mine')).toEqual({ refused: 'pipelineRemove: no pipeline named «remove-mine»' });
+  expect(await client.pipelineRemove('no-such')).toEqual({ refused: 'pipelineRemove: no pipeline named «no-such»' });
+
+  // The project's own definition is refused with the file to edit, and stays where it is.
+  expect(await client.pipelineRemove('remove-project', rig.root)).toEqual({
+    refused: `pipelineRemove: «remove-project» is not in the person files — remove it in ${projectFile}`,
+  });
+  expect(fs.existsSync(projectFile)).toBe(true);
+});
+
 test('resume clears the pause and advances nextAt past now', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'never runs' }]);

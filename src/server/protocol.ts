@@ -1214,6 +1214,11 @@ export interface BrainClient {
   // carries is refused in the verb's own words, writing nothing.
   pipelineEnable(name: string, project?: string): Promise<WriteOutcome>;
   pipelineDisable(name: string, project?: string): Promise<WriteOutcome>;
+  // A definition removed from the person's own files: `<host state>/pipelines/<name>.yaml`
+  // and nothing else. A definition a project file or a plugin holds is refused with the
+  // file to edit — the desk never deletes a shared file — and the definition is looked up
+  // in `project` when one is named, as the levers above look it up.
+  pipelineRemove(name: string, project?: string): Promise<WriteOutcome>;
   // A trigger for a live chain: the source fired again while its run works. The message
   // lands in that run (mid-turn or at its next boundary, as a message framed as data) and
   // never starts a twin. A key with no live run refuses in the trigger's own words — the
@@ -1250,6 +1255,10 @@ export interface BrainClient {
   triggersList(): Promise<TriggerRow[]>;
   triggersPause(rule: string): Promise<WriteOutcome>;
   triggersResume(rule: string): Promise<WriteOutcome>;
+  // A binding taken out of the person's config: `triggers.<rule>` is unset from the saved
+  // layer. A rule name the pause grammar refuses is refused here in the same words, and a
+  // rule the person's config does not name is refused rather than written.
+  triggersRemove(rule: string): Promise<WriteOutcome>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.
