@@ -84,7 +84,7 @@ import { keepSpoke } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
 import { resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
-import { findScopes } from '../assistant/scope-find.js';
+import { findScopes, resolveScopeName } from '../assistant/scope-find.js';
 import { resolveAgentScope, scopeChainOf, type ResolvedScope } from '../assistant/scope-resolve.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, maxAutoOf } from '../assistant/agent-start.js';
@@ -108,6 +108,7 @@ import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, fa
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
+import { scopeClearNote, scopeCompletions, scopeListing, scopeSetNote } from '../assistant/scope-command.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -645,6 +646,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const promisesNow = (): PromiseItem[] => engineSeen.current.promises;
           const promptsNow = (): string[] => engineSeen.current.prompts;
           const cwdNow = (): string | undefined => engineSeen.current.shellCwd;
+          const scopesNow = () => findScopes({
+            config: host.config as Record<string, unknown>,
+            cwd: cwdNow() ?? null,
+            plugins: (host.services as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+          });
+          // `/scope <name>` names the scope the next `/subagent @name` start in this
+          // conversation uses. It is display state of the chat's own, never written to the
+          // config or the session, keyed to the conversation it was set in so a switch
+          // leaves it behind; a start that uses it clears it, a message or a tool round
+          // never does.
+          const pendingScopeRef = ui.useRef<{ of: string; name: string } | null>(null);
+          const pendingScopeNow = (): string | null => (pendingScopeRef.current?.of === convId() ? pendingScopeRef.current.name : null);
+          const setPendingScope = (name: string | null): void => {
+            pendingScopeRef.current = name === null ? null : { of: convId(), name };
+          };
+          const clearPendingScope = (name: string): void => {
+            if (pendingScopeRef.current?.of === convId() && pendingScopeRef.current.name === name) pendingScopeRef.current = null;
+          };
           // The display's auto mode is the read side's (`snap.autoMode`); the engine verb's
           // `autoMode` carries the same value in a fresh read outside a push. A key may
           // move it before the push that says it moved, so the last target a key asked for
@@ -1531,6 +1550,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // command's panel groups these rows by provider; the completion list has
                 // no group to draw.
                 ? { ...c, values: () => modelRows(host.config.ai, target().providerOf()).map((r) => ({ value: r.name, label: r.label })) }
+                : c.name === 'scope'
+                  // The scopes found now: the built-ins, the files in the three places, and
+                  // `none` to clear the pending choice.
+                  ? { ...c, values: () => scopeCompletions(scopesNow(), pendingScopeNow()) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
                 ? { ...c, complete: (before: string[]): Array<{ value: string; label: string }> => {
@@ -2512,6 +2535,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (id === snap.sessionId) {
               // No second conversation on its file and no park: its turn and its tasks go on
               // in it, and its lock stays where it is.
+              setPendingScope(null);
               setError(null);
               applySessionView({ draft: fieldDraft() });
               (host.services as Record<string, any>).showMessage?.(`Resumed «${snap.title || 'session'}»`);
@@ -2713,6 +2737,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // once), and the brain's on-screen pointer follows.
           const adopt = (id: string) => {
             endWatch();
+            setPendingScope(null);
             convRef.current?.dispose();
             const next = new ChatTarget(client, id);
             convRef.current = next;
@@ -2782,6 +2807,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setCursor(0);
             setBangLevel(0); // a fresh conversation opens on a plain prompt
             setError(null);
+            setPendingScope(null);
             setElapsedMs(0);
             restoreView();
             // A fresh conversation opens the panel as its own: no cursor, no folds, no
@@ -3640,6 +3666,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The saved sessions; with a number — go back to that one. The session
                 // being left is written first, so it is on the list to come back to, and
                 // the list is the brain's own read.
+                setPendingScope(null);
                 persist(convId());
                 // A read that fails is the chat's own error line, as at every other call:
                 // `/resume` awaited here, so a rejection would otherwise be unhandled.
@@ -3877,6 +3904,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 });
                 return;
               }
+              case 'scope': {
+                // The scope the next `/subagent @name` start uses, in this chat only. Bare
+                // lists the built-ins and the scopes found; none/off clears it; a name it
+                // cannot resolve is an error and leaves the field and the pending choice.
+                const wanted = arg.trim();
+                if (!wanted) {
+                  setField('');
+                  void target().note(scopeListing(scopesNow(), pendingScopeNow()));
+                  host.notify();
+                  return;
+                }
+                const lower = wanted.toLowerCase();
+                if (lower === 'none' || lower === 'off') {
+                  setPendingScope(null);
+                  setField('');
+                  void target().note(scopeClearNote());
+                  host.notify();
+                  return;
+                }
+                const got = resolveScopeName(wanted, scopesNow());
+                if (!got.ok) {
+                  setError(`/scope: ${got.message}${got.reason === 'unknown' ? ' — /scope lists them' : ''}`);
+                  return;
+                }
+                const name = got.scope.id;
+                setPendingScope(name);
+                setField('');
+                void target().note(scopeSetNote(name));
+                host.notify();
+                return;
+              }
               case 'subagent':
               case 'sub': {
                 // A job of the person's beside the chat: each write asks, its answer a row of the
@@ -4013,16 +4071,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); host.notify(); return; }
                     const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
                     if (blocked) { setError(blocked); host.notify(); return; }
-                    // The scope files the file's `scope:` resolves through now: the person's
+                    // The scope files the effective scope resolves through now: the person's
                     // start records them beside the agent file, and the record covers both.
-                    const foundScopes = findScopes({
-                      config: host.config as Record<string, unknown>,
-                      cwd: cwdNow() ?? null,
-                      plugins: (host.services as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
-                    });
-                    const chain = scopeChainOf(agent, foundScopes);
+                    // A pending `/scope` choice overrides the file's own `scope:` for this
+                    // start; an unknown one refuses the start and stays pending to be fixed.
+                    const foundScopes = scopesNow();
+                    const pending = pendingScopeNow();
+                    const scopeName = pending ?? agent.scope;
+                    const chain = scopeChainOf(scopeName ? { scope: scopeName } : {}, foundScopes);
                     let scope: ResolvedScope | undefined;
-                    if (agent.scope) {
+                    if (pending !== null) {
+                      const resolved = resolveAgentScope(pending, foundScopes);
+                      if (!resolved.ok) { setError(`/subagent: pending scope — ${resolved.message}`); host.notify(); return; }
+                      scope = resolved.scope;
+                    } else if (agent.scope) {
                       const resolved = resolveAgentScope(agent.scope, foundScopes);
                       if (!resolved.ok) { setError(`/subagent: @${id} ${resolved.message}`); host.notify(); return; }
                       scope = resolved.scope;
@@ -4064,7 +4126,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the
