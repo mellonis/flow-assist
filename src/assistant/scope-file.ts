@@ -20,7 +20,7 @@ import path from 'node:path';
 import type { TaskWrites } from './conversation-types.js';
 import type { AgentAuto } from './agent-file.js';
 
-export type ScopeSource = { kind: 'project' } | { kind: 'person' } | { kind: 'plugin'; plugin: string };
+export type ScopeSource = { kind: 'project' } | { kind: 'person' } | { kind: 'plugin'; plugin: string } | { kind: 'builtin' };
 export type SkillsMode = 'none' | 'listed' | 'preload';
 export type DropPart = 'agents-md' | 'memory' | 'agents-list' | 'children' | 'summary' | 'screens';
 
