@@ -2675,19 +2675,19 @@ export interface HeadStripLayout { rows: number; open: boolean; screens: ChatHea
 const HEAD_MIN_TRANSCRIPT_ROWS = 3;
 export function headStripLayout(head: ChatHead | null | undefined, boxH: number, besides: number): HeadStripLayout {
   if (!head || head.where === '') return { rows: 0, open: false, screens: [] };
-  if (!head.open) return { rows: 1, open: false, screens: [] };
+  // A blank row under the strip keeps it off the conversation under it, folded or not.
+  if (!head.open) return { rows: 2, open: false, screens: [] };
   const room = boxH - 3 - besides;
   const allowance = room - HEAD_MIN_TRANSCRIPT_ROWS;
-  // Where the session is, the details, and the blank row that keeps the open strip off
-  // the conversation under it. The on-screen group is its heading plus one row per
-  // screen, and is drawn only when there is a screen to list — an empty group says
-  // nothing and costs a row.
+  // Where the session is, the details, and the blank row under them. The on-screen group
+  // is its heading plus one row per screen, and is drawn only when there is a screen to
+  // list — an empty group says nothing and costs a row.
   const fixed = 1 + head.details.length + 1;
   const groupHeading = head.screens.length > 0 ? 1 : 0;
   const cap = Math.max(0, allowance - fixed - groupHeading);
   const screens = head.screens.slice(0, Math.min(head.screens.length, cap));
   const rows = fixed + (screens.length ? 1 + screens.length : 0);
-  return rows <= allowance ? { rows, open: true, screens } : { rows: 1, open: false, screens: [] };
+  return rows <= allowance ? { rows, open: true, screens } : { rows: 2, open: false, screens: [] };
 }
 
 // What `renderChatModal` reads to measure its column; the chat's key handler passes the
@@ -3234,7 +3234,8 @@ export function renderChatModal({
   // conversation moves.
   // One row folded; unfolded, the rows stand on the panel ground (`fieldBg`) in the
   // chat's own ink — a strip that is asking to be read is not dimmed. The ground paints
-  // its own ink, so it sets it.
+  // its own ink, so it sets it. A blank row under the strip keeps it off the
+  // conversation in both states, and is counted by `headStripLayout`.
   const headStrip = head && headLayout.rows > 0
     ? h(Box, {
         key: 'head',
@@ -3260,10 +3261,8 @@ export function renderChatModal({
             }, ` ${s.current ? '▸' : ' '} ${s.focus ? '⏎' : ' '} ${s.label}`)),
           ] : []),
           ...head.details.map((d, i) => h(Text, { key: `head-detail-${i}`, wrap: 'truncate', selectable: false }, ` · ${d.label}  ${d.value}`)),
-          // One blank row under the open strip, so it stands apart from the conversation
-          // under it (counted by `headStripLayout`).
-          h(Text, { key: 'head-gap', selectable: false }, ''),
-        ] : []))
+        ] : []),
+        h(Text, { key: 'head-gap', selectable: false }, ''))
     : null;
   const chatColumn = h(Box, { key: 'chat-column', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
     headStrip,

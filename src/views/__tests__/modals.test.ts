@@ -68,6 +68,10 @@ test('the head strip is a note row at the top of what is drawn — never a messa
   expect(note).toBeLessThan(rows.findIndex((r) => r.includes('hello')));
   // Closed, it says how to unfold it — the key from its binding and the screen count.
   expect(rows[note]).toContain('▸ info');
+  // A blank row under it keeps the strip off the conversation, folded as it is open.
+  expect(rows[note + 1]).not.toContain('hello');
+  expect(rows[note + 1].replace(/[│\s]/g, '')).toBe('');
+  expect(rows.findIndex((r) => r.includes('hello'))).toBeGreaterThan(note + 1);
   // Without it the frame is as before — the title bar is never restyled.
   const plain = new TestBackend(80, 24);
   const h2 = await render(h(renderChatModal, { ...baseChat, width: 80, height: 24, messages: [{ role: 'user', content: 'hello' }] }), plain);
@@ -129,7 +133,8 @@ test('the head strip stays closed when opening it would leave fewer than three t
   expect(capped.headLayout.rows).toBe(1 + 1 + 2 + 1 + 1);
   const tiny = chatRoom({ width: 80, height: 10, input: '', head });
   expect(tiny.headLayout.open).toBe(false);
-  expect(tiny.headLayout.rows).toBe(1);
+  // folded: the where row and the blank row under it
+  expect(tiny.headLayout.rows).toBe(2);
 });
 
 test('the open head strip stands on the panel ground in the chat ink; folded it is dim and groundless', async () => {
