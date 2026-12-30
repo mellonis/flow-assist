@@ -319,6 +319,34 @@ test('args that is not a mapping of specs is broken, naming the key', () => {
   ]);
 });
 
+test('a pattern that does not compile marks the definition broken', () => {
+  const w = world();
+  const file = projectFile(w, 'bad-pattern', 'agent: a\nargs:\n  version:\n    type: string\n    pattern: "("\n');
+  projectFile(w, 'good', 'agent: a\nargs:\n  version:\n    type: string\n    pattern: "^[0-9]+$"\n');
+  const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
+  expect(found.pipelines.map((p) => [p.name, p.def ? 'ok' : p.broken])).toEqual([
+    ['bad-pattern', 'args.version: pattern «(» does not compile'],
+    ['good', 'ok'],
+  ]);
+  expect(found.pipelines[0]!.agent).toBe('a');
+  expect(found.errors).toEqual([{ path: file, message: 'args.version: pattern «(» does not compile' }]);
+});
+
+test('an enum on a non-string argument marks it broken', () => {
+  const w = world();
+  projectFile(w, 'bad-enum', 'agent: a\nargs:\n  count:\n    type: number\n    enum:\n      - one\n');
+  projectFile(w, 'bad-default', 'agent: a\nargs:\n  count:\n    type: number\n    default: many\n');
+  const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
+  expect(found.pipelines.map((p) => [p.name, p.broken])).toEqual([
+    ['bad-default', 'args.count: default «many» is not a number'],
+    ['bad-enum', 'args.count: an enum belongs to a string argument — the type is number'],
+  ]);
+  expect(found.errors.map((e) => e.message)).toEqual([
+    'args.count: default «many» is not a number',
+    'args.count: an enum belongs to a string argument — the type is number',
+  ]);
+});
+
 test('disabled reads as a boolean and seed as free text that is never an argument', () => {
   const w = world();
   projectFile(w, 'off', 'agent: a\ndisabled: true\nseed: start from the draft\n');

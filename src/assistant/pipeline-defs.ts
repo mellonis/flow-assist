@@ -23,6 +23,7 @@ import { realOf, shellRoots, within } from './shell.js';
 import { AGENT_NAME } from './agent-file.js';
 import { AGENT_FILE_CAP, isLinkOut, type PluginAgentSource } from './agent-find.js';
 import { parseYaml } from './yaml-lite.js';
+import { checkArgSpecs } from './pipeline-args.js';
 
 export const PROJECT_PIPELINES_DIR = path.join('.flow-assist', 'pipelines');
 
@@ -124,6 +125,12 @@ export function findPipelines({
     const agent = agentTextOf(parsed.value);
     const read = readDef(parsed.value, name, origin);
     if (!read.ok) { report(file, read.reason); return { name, ...(agent !== undefined ? { agent } : {}), broken: read.reason }; }
+    // The specs' own rules — a pattern that compiles, an enum and a default that fit the
+    // type — are the argument checks' word; an argument that breaks them is broken here,
+    // when the files are read, not at launch. The agreement with the agent file's `params`
+    // needs the agent file, which this module does not resolve.
+    const fault = checkArgSpecs(read.def.args);
+    if (fault !== null) { report(file, fault); return { name, ...(agent !== undefined ? { agent } : {}), broken: fault }; }
     return { name, ...(agent !== undefined ? { agent } : {}), def: read.def };
   };
   const yamlFiles = (dir: string): string[] => {
