@@ -14,7 +14,7 @@ export type CompletionData = {
   config?: unknown;
   // Names for `plugins install|trust|remove|update`.
   pluginNames?: readonly string[];
-  // Registry ids for `schedule remove|history`.
+  // Entry ids for `schedule remove|history|pause|resume`.
   scheduleIds?: readonly string[];
 };
 
@@ -26,8 +26,8 @@ const SERVE_VERBS = ['--stop', '--restart', '--reload', '-d', '--detach'];
 
 const PLUGINS_VERBS = ['ls', 'list', 'install', 'trust', 'remove', 'update'];
 
-const SCHEDULE_SUBS = ['add', 'remove', 'list', 'ls', 'history'];
-const SCHEDULE_ADD_FLAGS = ['-p', '--project', '--tz', '--seed', '--param'];
+const SCHEDULE_SUBS = ['add', 'remove', 'list', 'ls', 'history', 'pause', 'resume'];
+const SCHEDULE_ADD_FLAGS = ['-p', '--project', '--tz', '--arg', '--id', '--at', '--every', '--dry-run', '--no-catch-up'];
 
 const SHELLS = ['zsh', 'bash', 'fish'];
 
@@ -78,9 +78,11 @@ function scheduleCandidates(prior: readonly string[], prefix: string, data: Comp
   const sub = (prior[1] ?? '').toLowerCase();
   if (!sub) return filter(SCHEDULE_SUBS, prefix);
   if (!SCHEDULE_SUBS.includes(sub)) return [];
-  if (sub === 'remove' || sub === 'history') return prior.length === 2 ? filter(data.scheduleIds ?? [], prefix) : [];
-  // `add <cron line> <agent file>`: the positionals are for the shell's own file
-  // completion to fill in later; the flags may come after any of them.
+  if (sub === 'remove' || sub === 'history' || sub === 'pause' || sub === 'resume') {
+    return prior.length === 2 ? filter(data.scheduleIds ?? [], prefix) : [];
+  }
+  // `add <line> <pipeline>`: the positionals are for the shell's own completion to fill
+  // in later; the flags may come after any of them.
   if (sub === 'add') return filter(without(SCHEDULE_ADD_FLAGS, prior.slice(2)), prefix);
   return [];
 }

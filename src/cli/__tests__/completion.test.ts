@@ -77,10 +77,13 @@ test('serve offers --force only beside the verbs that take it', () => {
 });
 
 test('schedule completes its verbs and then ids, add takes its flags', () => {
-  expect(new Set(completionCandidates(['schedule'], ''))).toEqual(new Set(['add', 'remove', 'list', 'ls', 'history']));
-  expect(completionCandidates(['schedule', 'remove'], '', { scheduleIds: ['s1', 's2'] })).toEqual(['s1', 's2']);
+  expect(new Set(completionCandidates(['schedule'], ''))).toEqual(new Set(['add', 'remove', 'list', 'ls', 'history', 'pause', 'resume']));
+  for (const sub of ['remove', 'history', 'pause', 'resume']) {
+    expect(completionCandidates(['schedule', sub], '', { scheduleIds: ['s1', 's2'] })).toEqual(['s1', 's2']);
+  }
   expect(completionCandidates(['schedule', 'history'], 's1', { scheduleIds: ['s1', 's2'] })).toEqual(['s1']);
-  expect(completionCandidates(['schedule', 'add'], '--')).toEqual(['--project', '--tz', '--seed', '--param']);
+  expect(completionCandidates(['schedule', 'pause'], 'm', { scheduleIds: ['morning-digest'] })).toEqual(['morning-digest']);
+  expect(completionCandidates(['schedule', 'add'], '--')).toEqual(['--project', '--tz', '--arg', '--id', '--at', '--every', '--dry-run', '--no-catch-up']);
   expect(completionCandidates(['schedule', 'add'], '-p')).toEqual(['-p']);
 });
 

@@ -53,13 +53,13 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { listEntries, scheduleAdd, scheduleHistoryLines, scheduleRemove, type ScheduleEnv } from './assistant/schedules.js';
+import { listEntries, scheduleAdd, scheduleHistoryLines, schedulePause as schedulePauseLocal, scheduleRemove, scheduleResume as scheduleResumeLocal, type ScheduleEnv } from './assistant/schedules.js';
 import { attachDaemon, daemonAnswers, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
-import type { PipelineLaunchSpec, ReloadOutcome, ScheduleEntryRow, ScheduleSpec } from './server/protocol.js';
+import type { PipelineLaunchSpec, ReloadOutcome, ScheduleEntryRow, ScheduleSpec, WriteOutcome } from './server/protocol.js';
 import { randomUUID } from 'node:crypto';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
@@ -885,6 +885,10 @@ export type ScheduleCliDeps = {
   host?: ScheduleEnv;
   // The entries read `add` echoes back; a test hands one that fails to pin the refusal.
   list?: () => ScheduleEntryRow[];
+  // The brain client the pause/resume levers cross when a daemon answers; a test hands its
+  // own to watch the verb it spoke.
+  client?: Pick<SocketBrainClient, 'schedulePause' | 'scheduleResume'>;
+  attach?: (socket: string) => Promise<AttachOutcome>;
 };
 
 // The value a flag took, or the refusal naming the flag and the word it met: a value that
@@ -895,16 +899,46 @@ function flagValue(flag: string, value: string | undefined): string | { refused:
   return value;
 }
 
-// `-p/--project <dir>`, `--tz <zone>`, `--seed <text>` and a repeatable `--param
-// <name>=<value>` after the positional words; any other flag is a usage refusal, never a
-// quietly ignored word. The names a file declares are checked by the launch and the
-// schedule's own add — the command line only carries what it was told.
-function scheduleFlags(args: readonly string[]): { positional: string[]; project?: string; tz?: string; seed?: string; params?: Record<string, string> } | { refused: string } {
+// The flags after the positional words: `add` takes `-p/--project`, `--tz`, `--arg`,
+// `--id`, `--dry-run`, `--no-catch-up` and the two kind flags `--at` / `--every`;
+// `pipeline run` takes `-p/--project` and `--param`. Any other flag is a usage refusal,
+// never a quietly ignored word. The names a file declares are checked by the launch and
+// the schedule's own add — the command line only carries what it was told.
+const WALL_AT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/;
+
+type ScheduleFlagResult = {
+  positional: string[];
+  project?: string;
+  tz?: string;
+  args?: Record<string, string>;
+  params?: Record<string, string>;
+  at?: string;
+  every?: string;
+  id?: string;
+  dryRun?: true;
+  noCatchUp?: true;
+} | { refused: string };
+
+function scheduleFlags(args: readonly string[], opts: { mode?: 'schedule' | 'pipeline' } = {}): ScheduleFlagResult {
+  const pipelineMode = opts.mode === 'pipeline';
   const positional: string[] = [];
   let project: string | undefined;
   let tz: string | undefined;
-  let seed: string | undefined;
+  let at: string | undefined;
+  let every: string | undefined;
+  let id: string | undefined;
+  let argsValues: Record<string, string> | undefined;
   let params: Record<string, string> | undefined;
+  let dryRun = false;
+  let noCatchUp = false;
+  const pair = (flag: string, value: string): { name: string; text: string } | { refused: string } => {
+    const what = flag === '--arg' ? 'an argument' : 'a parameter';
+    const eq = value.indexOf('=');
+    if (eq <= 0) return { refused: `${flag}: write ${what} as <name>=<value> (met "${value}")` };
+    const name = value.slice(0, eq).trim();
+    if (!name) return { refused: `${flag}: ${what} needs a name (met "${value}")` };
+    return { name, text: value.slice(eq + 1) };
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '-p' || arg === '--project') {
@@ -912,32 +946,62 @@ function scheduleFlags(args: readonly string[]): { positional: string[]; project
       if (typeof value !== 'string') return value;
       i += 1;
       project = value;
-    } else if (arg === '--param') {
-      const value = flagValue('--param', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      const eq = value.indexOf('=');
-      if (eq <= 0) return { refused: `--param: write a parameter as <name>=<value> (met "${value}")` };
-      const name = value.slice(0, eq).trim();
-      if (!name) return { refused: `--param: a parameter needs a name (met "${value}")` };
-      params = { ...(params ?? {}), [name]: value.slice(eq + 1) };
-    } else if (arg === '--tz') {
+    } else if (arg === '--tz' && !pipelineMode) {
       const value = flagValue('--tz', args[i + 1]);
       if (typeof value !== 'string') return value;
       i += 1;
       tz = value;
-    } else if (arg === '--seed') {
-      const value = flagValue('--seed', args[i + 1]);
+    } else if (arg === '--arg' && !pipelineMode) {
+      const value = flagValue('--arg', args[i + 1]);
       if (typeof value !== 'string') return value;
       i += 1;
-      seed = value;
+      const parsed = pair('--arg', value);
+      if ('refused' in parsed) return parsed;
+      argsValues = { ...(argsValues ?? {}), [parsed.name]: parsed.text };
+    } else if (arg === '--param' && pipelineMode) {
+      const value = flagValue('--param', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      const parsed = pair('--param', value);
+      if ('refused' in parsed) return parsed;
+      params = { ...(params ?? {}), [parsed.name]: parsed.text };
+    } else if (arg === '--at' && !pipelineMode) {
+      const value = flagValue('--at', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      at = value;
+    } else if (arg === '--every' && !pipelineMode) {
+      const value = flagValue('--every', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      every = value;
+    } else if (arg === '--id' && !pipelineMode) {
+      const value = flagValue('--id', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      id = value;
+    } else if (arg === '--dry-run' && !pipelineMode) {
+      dryRun = true;
+    } else if (arg === '--no-catch-up' && !pipelineMode) {
+      noCatchUp = true;
     } else if (arg.startsWith('-')) {
       return { refused: `unknown flag "${arg}"` };
     } else {
       positional.push(arg);
     }
   }
-  return { positional, ...(project !== undefined ? { project } : {}), ...(tz !== undefined ? { tz } : {}), ...(seed !== undefined ? { seed } : {}), ...(params !== undefined ? { params } : {}) };
+  return {
+    positional,
+    ...(project !== undefined ? { project } : {}),
+    ...(tz !== undefined ? { tz } : {}),
+    ...(argsValues !== undefined ? { args: argsValues } : {}),
+    ...(params !== undefined ? { params } : {}),
+    ...(at !== undefined ? { at } : {}),
+    ...(every !== undefined ? { every } : {}),
+    ...(id !== undefined ? { id } : {}),
+    ...(dryRun ? { dryRun: true as const } : {}),
+    ...(noCatchUp ? { noCatchUp: true as const } : {}),
+  };
 }
 
 export async function runSchedule(args: string[], config: Record<string, unknown>, io: ConfigIo = consoleIo, deps: ScheduleCliDeps = {}): Promise<void> {
@@ -953,22 +1017,27 @@ export async function runSchedule(args: string[], config: Record<string, unknown
       process.exitCode = 2;
       return;
     }
-    if (parsed.positional.length !== 2) { printUsage(io.err); process.exitCode = 2; return; }
-    if (parsed.seed !== undefined) {
-      // The seed is the pipeline definition's (`seed:`), not an entry's: a flag that named
-      // one on an entry would be silently ignored.
-      io.err('schedule add: the draft seed belongs to the pipeline definition (seed:), not the entry');
-      process.exitCode = 2;
-      return;
+    const byKind = parsed.at !== undefined || parsed.every !== undefined;
+    if (parsed.positional.length !== (byKind ? 1 : 2)) { printUsage(io.err); process.exitCode = 2; return; }
+    const pipeline = byKind ? parsed.positional[0]! : parsed.positional[1]!;
+    const cron = byKind ? undefined : parsed.positional[0]!;
+    // The machine's own zone unless the person names one: a cron line or a bare wall time
+    // reads the wall the person lives on, not UTC.
+    let timezone = parsed.tz;
+    if (timezone === undefined && (cron !== undefined || (parsed.at !== undefined && WALL_AT.test(parsed.at.trim())))) {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     }
     const spec: ScheduleSpec = {
-      pipeline: parsed.positional[1]!,
-      cron: parsed.positional[0]!,
-      // The machine's own zone unless the person names one: a cron line reads the wall the
-      // person lives on, not UTC.
-      timezone: parsed.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(parsed.id !== undefined ? { id: parsed.id } : {}),
+      pipeline,
+      ...(cron !== undefined ? { cron } : {}),
+      ...(parsed.at !== undefined ? { at: parsed.at } : {}),
+      ...(parsed.every !== undefined ? { every: parsed.every } : {}),
+      ...(timezone !== undefined ? { timezone } : {}),
       ...(parsed.project !== undefined ? { project: parsed.project } : {}),
-      ...(parsed.params !== undefined ? { args: parsed.params } : {}),
+      ...(parsed.args !== undefined ? { args: parsed.args } : {}),
+      ...(parsed.noCatchUp ? {} : { catchUp: 'once' as const }),
+      ...(parsed.dryRun ? { dryRun: true as const } : {}),
       enabled: true,
     };
     const added = scheduleAdd(host, spec);
@@ -1011,12 +1080,59 @@ export async function runSchedule(args: string[], config: Record<string, unknown
       return;
     }
     if (!rows.length) { io.out('no schedules'); return; }
+    io.out('id  kind  pipeline  next  off-by');
     for (const row of rows) {
       const kind = row.cron !== undefined ? row.cron : row.at !== undefined ? `at ${row.at}` : row.every !== undefined ? `every ${row.every}` : 'no kind';
-      const zone = row.timezone !== undefined ? `  ${row.timezone}` : '';
-      const off = row.off !== undefined ? `  (off: ${row.off})` : '';
+      const next = row.nextAt ?? 'not planned';
+      const off = row.off ?? '';
       const broken = row.broken !== undefined ? `  broken: ${row.broken}` : '';
-      io.out(redactSecrets(`${row.id}  ${kind}  ${row.pipeline}${zone}  next ${row.nextAt ?? 'not planned'}${off}${broken}`));
+      io.out(redactSecrets(`${row.id}  ${kind}  ${row.pipeline}  ${next}  ${off}${broken}`.trimEnd()));
+    }
+    return;
+  }
+
+  if (sub === 'pause' || sub === 'resume') {
+    if (rest.length !== 1) { printUsage(io.err); process.exitCode = 2; return; }
+    const verb = sub;
+    const rawId = rest[0]!;
+    let lever: Pick<SocketBrainClient, 'schedulePause' | 'scheduleResume'>;
+    let close = (): void => {};
+    if (deps.client !== undefined) {
+      lever = deps.client;
+    } else {
+      const socket = daemonSocketPath(hostStateDir());
+      if (await daemonAnswers(socket)) {
+        const attached = await (deps.attach ?? attachDaemon)(socket);
+        if (attached.kind !== 'up') {
+          if (attached.kind === 'refused') {
+            io.err(attached.reason === 'wire'
+              ? `flow-assist: the daemon at ${socket} speaks another wire — this build cannot attach to it`
+              : 'flow-assist serve --stop');
+          } else io.err(redactSecrets(attached.error));
+          process.exitCode = 1;
+          return;
+        }
+        lever = attached.client;
+        close = () => attached.client.closeConnection();
+      } else {
+        // No daemon answers: the lever lands in the person's settings file for the next
+        // start, through the same writer the daemon's own verb uses.
+        lever = {
+          schedulePause: async (id) => schedulePauseLocal(config, id),
+          scheduleResume: async (id) => scheduleResumeLocal(config, id),
+        };
+      }
+    }
+    try {
+      const outcome: WriteOutcome = verb === 'pause' ? await lever.schedulePause(rawId) : await lever.scheduleResume(rawId);
+      if ('refused' in outcome) {
+        io.err(redactSecrets(outcome.refused));
+        process.exitCode = 1;
+        return;
+      }
+      io.out(`schedule ${rawId.trim()} ${verb === 'pause' ? 'paused' : 'resumed'}`);
+    } finally {
+      close();
     }
     return;
   }
@@ -1051,14 +1167,14 @@ export interface PipelineCliDeps {
 export async function runPipeline(args: string[], io: ConfigIo = consoleIo, deps: PipelineCliDeps = {}): Promise<void> {
   const sub = (args[0] ?? '').toLowerCase();
   if (sub !== 'run') { printUsage(io.err); process.exitCode = 2; return; }
-  const parsed = scheduleFlags(args.slice(1));
+  const parsed = scheduleFlags(args.slice(1), { mode: 'pipeline' });
   if (!parsed || 'refused' in parsed) {
     if (parsed && 'refused' in parsed) io.err(redactSecrets(parsed.refused));
     printUsage(io.err);
     process.exitCode = 2;
     return;
   }
-  if (parsed.positional.length !== 1 || parsed.tz !== undefined || parsed.seed !== undefined) {
+  if (parsed.positional.length !== 1) {
     printUsage(io.err);
     process.exitCode = 2;
     return;
@@ -1313,10 +1429,12 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       '                                    holds — nothing else takes it',
       '  flow-assist config <cmd> ...      get|set|unset|help — one key at a time',
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
-      '  flow-assist schedule <cmd> ...    add|remove|list|history — one entry per',
-      '                                    pipeline with its own kind; add records trust',
-      '                                    in the pipeline\'s agent file; --param fills',
-      '                                    an argument, -p its project, --tz its zone',
+      '  flow-assist schedule <cmd> ...    add|remove|list|history|pause|resume — one entry',
+      '                                    per pipeline; add <line> <pipeline> or --at',
+      '                                    <instant> / --every <n><unit>; --arg <name>=<value>,',
+      '                                    --id <slug>, -p/--project <path>, --tz <zone>,',
+      '                                    --dry-run, --no-catch-up; add records trust in',
+      '                                    the pipeline\'s agent file',
       '  flow-assist pipeline run <file>   Start a run as the person; -p <project>',
       '                                    --param <name>=<value> fills its parameters',
       '  flow-assist completion <zsh|bash|fish>',
