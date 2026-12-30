@@ -116,9 +116,10 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     prompt: extra ? `${body}\n\n${AGENT_FOLLOW_UP}\n${extra}` : body,
     head: extra ? `${filled}\n\n${AGENT_FOLLOW_UP}\n${extra}` : filled,
     mode: leashOf(agent.auto, scope?.auto ?? null, starter.cap()),
-    // What a run of the agent may change: the file's own `writes`, the worker default
-    // where the key is omitted.
-    writes: agent.writes ?? 'ask',
+    // What a run of the agent may change: the scope's `writes` when it states one (the
+    // last scope in its chain wins), else the file's own, the worker default where both
+    // are omitted.
+    writes: scope?.writes ?? agent.writes ?? 'ask',
     agent: agentRef(agent, id),
     onAsk: agent.onAsk,
     toolGroups: groups.groups,

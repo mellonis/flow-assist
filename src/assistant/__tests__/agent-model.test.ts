@@ -313,3 +313,24 @@ test('the trust question carries the writes of its file — the loudest grant th
   // The key omitted reads as `ask`, and the request says that too.
   expect(agentTrustRequest(agent('c', 'd', 'project'), 'c', 'reads', false).line).toContain('writes: ask');
 });
+
+test('a scope\'s writes overrides the file\'s — the last scope in the chain wins, a file alone keeps its own', () => {
+  const scopes = scopesWith({
+    deny: scopeDoc('include: global\nwrites: deny\n'),
+    ask: scopeDoc('include: global\nwrites: ask\n'),
+  });
+  const withAllow = { ...agent('a', 'd', 'plugin'), writes: 'allow' as const };
+  const plain = planFor(withAllow, { scopes });
+  expect(plain.ok && plain.writes).toBe('allow');
+  const scoped = planFor({ ...withAllow, scope: 'deny' }, { scopes });
+  expect(scoped.ok && scoped.writes).toBe('deny');
+  const scopedAsk = planFor({ ...withAllow, scope: 'ask' }, { scopes });
+  expect(scopedAsk.ok && scopedAsk.writes).toBe('ask');
+  // A scope that states none leaves the file's own in place; a file that states none
+  // falls to the worker default.
+  const noWrites = scopeDoc('include: global\n');
+  const quiet = planFor({ ...withAllow, scope: 'quiet' }, { scopes: scopesWith({ quiet: noWrites }) });
+  expect(quiet.ok && quiet.writes).toBe('allow');
+  const bare = planFor(agent('b', 'd', 'plugin'), { scopes });
+  expect(bare.ok && bare.writes).toBe('ask');
+});

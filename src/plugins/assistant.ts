@@ -89,7 +89,7 @@ import { resolveAgentScope, scopeChainOf, type ResolvedScope } from '../assistan
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
-import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, providerNameOf, providersOf, roleStart } from '../assistant/model-roles.js';
+import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, parseModelRef, providerNameOf, providersOf, resolveModelRef, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
@@ -4096,8 +4096,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     const mode = leashOf(agent.auto, scope?.auto ?? null, maxAutoOf(host.config));
                     // The file's role names the model the child runs, resolved within the
                     // conversation's provider; one that provider does not hold is a note,
-                    // and the work starts on the conversation's model.
-                    const started = roleStart(host.config.ai, agent.model, target().providerOf());
+                    // and the work starts on the conversation's model. A scope's `model:` is a
+                    // model ref — a class climbs the ladder within that provider and a
+                    // `<provider>/<id>` ref resolves against the provider it names.
+                    const started = scope?.model
+                      ? resolveModelRef(host.config.ai, parseModelRef(scope.model), target().providerOf())
+                      : roleStart(host.config.ai, agent.model, target().providerOf());
                     const typed = `/${cmd.trim()}`;
                     // The file's skills preload only under the scope's `preload` mode (or with no
                     // scope, as today): `listed` shows the index alone and `none` drops both.
@@ -4126,7 +4130,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the
