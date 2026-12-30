@@ -3,6 +3,14 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+- **The unfolded head strip stands on the panel ground and is not dimmed.** It reads as
+  the block it is (where the session is, the screens, the session's details) instead of
+  quiet chrome, one blank row under it keeps it off the conversation, and the `· on screen`
+  group is drawn only when a plugin reports a screen — an empty heading promised a list
+  that was not there.
+
 ## 0.3.0 — 2026-12-30
 
 - **A sticky head strip above the chat (#191).** The where-line (`"title" · last 16:36 ·

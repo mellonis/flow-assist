@@ -67,7 +67,7 @@ const ask = async (model: ScriptedModel, ui: UI, text: string) => {
 const noteOnce = async (ui: UI, text: string) => {
   if (text.startsWith('model: ')) {
     const detail = `· model  ${text.slice('model: '.length)}`;
-    if (!ui.backend.lastFrame.includes('· on screen')) ui.backend.press({ name: 'g', ctrl: true }); await settle();
+    if (!ui.backend.lastFrame.includes('▾ info')) ui.backend.press({ name: 'g', ctrl: true }); await settle();
     await settleUntil(() => said(ui, detail) === 1);
     expect(said(ui, detail)).toBe(1);
     return;
