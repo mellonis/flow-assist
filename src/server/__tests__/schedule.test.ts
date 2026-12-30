@@ -21,9 +21,9 @@ import {
   appendPersonEntry, readScheduleFiles, readScheduleState, scheduleStatePath, schedulesFilePath,
   writePersonEntries, writeScheduleState,
 } from '../../assistant/schedule-file.ts';
-import { appendRun, dedupePath, readDedupe, readRuns, recordDedupe, recordDedupeMany } from '../../assistant/runs-ledger.ts';
+import { appendRun, dedupePath, pipelinesDir, readDedupe, readRuns, recordDedupe, recordDedupeMany } from '../../assistant/runs-ledger.ts';
 import { pipelineClock } from '../../assistant/pipeline-runs.ts';
-import { MODEL_SHELL_ENV, hostStateDir } from '../../config/load.ts';
+import { MODEL_SHELL_ENV, acceptedConfigPath, hostStateDir } from '../../config/load.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleSpec } from '../protocol.ts';
 
@@ -34,6 +34,12 @@ const WINDOW_MAX = 2000;
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 const brains: Brain[] = [];
+// The person's files a test writes under the host settings directory. Under `bun test`
+// that directory is one temp directory for the whole process, so an agent file, a pipeline
+// definition or a run row left behind is one every other test file in the process reads:
+// each written file and made directory is removed when its test ends.
+const written: string[] = [];
+const madeDirs: string[] = [];
 beforeEach(() => {
   // Every test starts with no entry, no state and no trust record: a schedule of the
   // previous one must never fire in this one's tick, and an entry added by hand must be
@@ -56,15 +62,25 @@ beforeEach(() => {
 afterEach(() => {
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
+  for (const file of written.splice(0)) fs.rmSync(file, { force: true });
+  for (const dir of madeDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  // The files the host's own verbs write into the shared state directory leave with the
+  // test too: the next test file in the process reads the same directory.
+  for (const file of [schedulesFilePath(), scheduleStatePath(), agentTrustPath(), path.join(hostStateDir(), 'config.local.json'), acceptedConfigPath(), dedupePath()]) {
+    fs.rmSync(file, { force: true });
+  }
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
 });
 
 // A person's agent file under the host's own state directory (a temp directory of this
-// test process): the file a pipeline names.
+// test process): the file a pipeline names. It goes into `written`, so `afterEach` takes
+// it out of the shared state directory.
 function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): string {
   const dir = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  written.push(file);
   return file;
 }
 
@@ -74,6 +90,7 @@ function agentFileWithParams(name: string): string {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name}\nauto: reads\nwrites: ask\nparams: ticket, version?\n---\nWork the ticket {{ticket}} at version {{version}}.\n`);
+  written.push(file);
   return file;
 }
 
@@ -84,22 +101,27 @@ function agentFileVersioned(name: string): string {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name}\nauto: reads\nwrites: ask\nparams: version?\n---\nWrite the notes for version {{version}}.\n`);
+  written.push(file);
   return file;
 }
 
 // A person-level pipeline definition: a name, the agent file it runs under and its extra
-// lines (`args`, `seed`, a fault that breaks it).
+// lines (`args`, `seed`, a fault that breaks it). It goes into `written` like the agent
+// file beside it.
 function personPipeline(name: string, agent: string, extra: string[] = []): string {
   const dir = path.join(hostStateDir(), 'pipelines');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.yaml`);
   fs.writeFileSync(file, [`description: ${name}`, `agent: ${agent}`, ...extra].join('\n') + '\n');
+  written.push(file);
   return file;
 }
 
-// A plugin of the test's own: its manifest and the files it lists.
+// A plugin of the test's own: its manifest and the files it lists. Its directory goes into
+// `madeDirs`, so `afterEach` removes it whole.
 function plugin(name: string, manifest: Record<string, unknown>, files: Record<string, string>): { name: string; dir: string } {
   const dir = fs.mkdtempSync(path.join(hostStateDir(), 'plug-'));
+  madeDirs.push(dir);
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name, ...manifest }));
   for (const [rel, text] of Object.entries(files)) {
     const file = path.join(dir, rel);
@@ -134,9 +156,11 @@ function freeze(at: number): () => void {
 }
 
 // A schedule project of the test's own, held to the config's shell roots: the tick's
-// config is this and nothing else.
+// config is this and nothing else. The directory goes into `madeDirs`, so `afterEach`
+// removes it whole.
 function scheduleProject(prefix: string): { project: string; config: Record<string, unknown> } {
   const project = fs.mkdtempSync(path.join(hostStateDir(), prefix));
+  madeDirs.push(project);
   return { project, config: { shell: { roots: [project] } } };
 }
 

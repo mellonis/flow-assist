@@ -1,8 +1,9 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, resolveInteractiveSocket, runDaemonTui, runDaemonTuiAttached, runPipeline, runSchedule, runServeReload } from '../../main';
 import { hostConfigSchema } from '../../config/schema';
-import { validateConfigWriteValue, hostStateDir } from '../../config/load';
-import { appendRun } from '../../assistant/runs-ledger';
+import { acceptedConfigPath, validateConfigWriteValue, hostStateDir } from '../../config/load';
+import { agentTrustPath } from '../../assistant/agent-trust.ts';
+import { appendRun, pipelinesDir } from '../../assistant/runs-ledger';
 import { readScheduleFiles, scheduleStatePath, schedulesFilePath, writePersonEntries, writeScheduleState } from '../../assistant/schedule-file.ts';
 import { pipelineClock } from '../../assistant/pipeline-runs.ts';
 import fs from 'node:fs';
@@ -10,6 +11,21 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DetachOutcome } from '../../server/daemon';
 import type { PipelineLaunchSpec } from '../../server/protocol';
+
+// The person's files a test writes under the host settings directory. Under `bun test`
+// that directory is one temp directory for the whole process, so an agent file, a pipeline
+// definition or a run row left behind is one every other test file in the process reads:
+// each written file is removed when its test ends.
+const written: string[] = [];
+afterEach(() => {
+  for (const file of written.splice(0)) fs.rmSync(file, { force: true });
+  // The files the schedule verbs write into the shared state directory leave with the
+  // test too: the next test file in the process reads the same directory.
+  clearScheduleState();
+  fs.rmSync(agentTrustPath(), { force: true });
+  fs.rmSync(acceptedConfigPath(), { force: true });
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+});
 
 test('the wheel is reported unless ui.mouse is explicitly false, and the key can be set', () => {
   expect(mouseEnabled({})).toBe(true);
@@ -327,17 +343,21 @@ test('outside the app a settings file changed since it was last accepted is not 
   const path = await import('node:path');
   const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-guard-'));
   const dir = path.join(xdg, 'flow-assist');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Pondering'] } }));
-  const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
-  const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
-  const run = () => spawnSync('bun', [cli, 'config', 'get', 'ui.verbs'], { env, encoding: 'utf8' });
-  expect(run().stdout).toContain('Pondering'); // the first start accepts the file
-  fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Scheming'] } }));
-  const second = run();
-  expect(second.stdout).toContain('Pondering');
-  expect(second.stdout).not.toContain('Scheming');
-  expect(second.stderr).toContain('flow-assist: config.local.json changed outside flow-assist since it was last accepted (ui.verbs) — not used; start flow-assist to review it');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Pondering'] } }));
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = () => spawnSync('bun', [cli, 'config', 'get', 'ui.verbs'], { env, encoding: 'utf8' });
+    expect(run().stdout).toContain('Pondering'); // the first start accepts the file
+    fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Scheming'] } }));
+    const second = run();
+    expect(second.stdout).toContain('Pondering');
+    expect(second.stdout).not.toContain('Scheming');
+    expect(second.stderr).toContain('flow-assist: config.local.json changed outside flow-assist since it was last accepted (ui.verbs) — not used; start flow-assist to review it');
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
 });
 
 // `schedule add|list|remove|history` are the person's rows: the entries are a file in the
@@ -354,11 +374,15 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
   const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
   const agents = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(agents, { recursive: true });
-  fs.writeFileSync(path.join(agents, 'cli-nightly.md'), '---\ndescription: nightly\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  const agent = path.join(agents, 'cli-nightly.md');
+  fs.writeFileSync(agent, '---\ndescription: nightly\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
   // The pipeline the entry names: the person's own definition over the agent file.
   const definitions = path.join(hostStateDir(), 'pipelines');
   fs.mkdirSync(definitions, { recursive: true });
-  fs.writeFileSync(path.join(definitions, 'cli-nightly.yaml'), 'description: nightly\nagent: cli-nightly\n');
+  const definition = path.join(definitions, 'cli-nightly.yaml');
+  fs.writeFileSync(definition, 'description: nightly\nagent: cli-nightly\n');
+  // Both files leave the shared state directory when the test ends.
+  written.push(agent, definition);
   const config = { shell: { roots: [root] } };
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-nightly', '-p', root, '--tz', 'UTC'], config, io);
@@ -411,10 +435,14 @@ test('a schedule add whose next-at read fails says so, never "never"', async () 
   const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
   const agents = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(agents, { recursive: true });
-  fs.writeFileSync(path.join(agents, 'cli-readback.md'), '---\ndescription: readback\nauto: reads\nwrites: ask\n---\nTidy.\n');
+  const agent = path.join(agents, 'cli-readback.md');
+  fs.writeFileSync(agent, '---\ndescription: readback\nauto: reads\nwrites: ask\n---\nTidy.\n');
   const definitions = path.join(hostStateDir(), 'pipelines');
   fs.mkdirSync(definitions, { recursive: true });
-  fs.writeFileSync(path.join(definitions, 'cli-readback.yaml'), 'description: readback\nagent: cli-readback\n');
+  const definition = path.join(definitions, 'cli-readback.yaml');
+  fs.writeFileSync(definition, 'description: readback\nagent: cli-readback\n');
+  // Both files leave the shared state directory when the test ends.
+  written.push(agent, definition);
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-readback', '-p', root, '--tz', 'UTC'], { shell: { roots: [root] } }, io, {
       list: () => { throw new Error('the schedule file /state/schedules.yaml cannot be read'); },
@@ -431,18 +459,26 @@ test('a schedule add whose next-at read fails says so, never "never"', async () 
 
 // A temp project for a schedule's root, the two pipelines the CLI's commands name, and
 // the person's own schedule/state files wiped clean: every schedule test starts from none.
+// The agent and pipeline files it writes go into `written`, so `afterEach` takes them out
+// of the shared state directory.
 function writeScheduleFixtures(names: readonly string[]): void {
   const agents = path.join(hostStateDir(), 'agents');
   const definitions = path.join(hostStateDir(), 'pipelines');
   fs.mkdirSync(agents, { recursive: true });
   fs.mkdirSync(definitions, { recursive: true });
   if (names.includes('release-notes')) {
-    fs.writeFileSync(path.join(agents, 'release-notes.md'), '---\ndescription: release notes\nauto: reads\nwrites: ask\nparams: version?\n---\nWrite the notes for version {{version}}.\n');
-    fs.writeFileSync(path.join(definitions, 'release-notes.yaml'), 'description: release notes\nagent: release-notes\nargs:\n  version:\n    type: string\n    required: false\n');
+    const agent = path.join(agents, 'release-notes.md');
+    const definition = path.join(definitions, 'release-notes.yaml');
+    fs.writeFileSync(agent, '---\ndescription: release notes\nauto: reads\nwrites: ask\nparams: version?\n---\nWrite the notes for version {{version}}.\n');
+    fs.writeFileSync(definition, 'description: release notes\nagent: release-notes\nargs:\n  version:\n    type: string\n    required: false\n');
+    written.push(agent, definition);
   }
   if (names.includes('nightly-check')) {
-    fs.writeFileSync(path.join(agents, 'nightly-check.md'), '---\ndescription: nightly check\nauto: reads\nwrites: ask\n---\nCheck the workspace.\n');
-    fs.writeFileSync(path.join(definitions, 'nightly-check.yaml'), 'description: nightly check\nagent: nightly-check\n');
+    const agent = path.join(agents, 'nightly-check.md');
+    const definition = path.join(definitions, 'nightly-check.yaml');
+    fs.writeFileSync(agent, '---\ndescription: nightly check\nauto: reads\nwrites: ask\n---\nCheck the workspace.\n');
+    fs.writeFileSync(definition, 'description: nightly check\nagent: nightly-check\n');
+    written.push(agent, definition);
   }
 }
 

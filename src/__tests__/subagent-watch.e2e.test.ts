@@ -611,10 +611,11 @@ test('a click on a watched fold line folds the watch\'s rows; a drag and a click
   ui.backend.mouse('up', toolX, toolAt);
   await settle(8);
   expect(watching(ui)).toBe(true);
-  // A click on the watched fold line opens the block in the watch's own rows.
+  // A click on the watched fold line opens the block in the watch's own rows: the wait is
+  // on the opened marker, so a click whose redraw lands late is still waited for.
   ui.backend.mouse('down', stepX, stepAt);
   ui.backend.mouse('up', stepX, stepAt);
-  await settle(8);
+  await settleUntil(() => frameOf(ui).includes('▾ + 1 tool'));
   expect(frameOf(ui)).toContain('WATI step');
   expect(watching(ui)).toBe(true);
   await ui.press('escape');
@@ -644,13 +645,15 @@ test('a click on the watched trail\'s cap opens it while the room is open', asyn
   // The key opens the room: the trail is open, its cap on the earlier calls stays
   // folded — a cap follows neither the room nor a level, only a click.
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(8);
+  await settleUntil(() => frameOf(ui).includes('… 2 earlier calls'));
   expect(frameOf(ui)).toContain('… 2 earlier calls');
   const capAt = rowsOf(ui).findIndex((r) => r.includes('earlier calls'));
   expect(capAt).toBeGreaterThan(0);
+  // The click lifts the cap: the wait is on the cap line leaving the frame, so a redraw
+  // that lands late is still waited for.
   ui.backend.mouse('down', 12, capAt);
   ui.backend.mouse('up', 12, capAt);
-  await settle(8);
+  await settleUntil(() => !frameOf(ui).includes('earlier calls'));
   expect(frameOf(ui)).not.toContain('earlier calls');
   expect(frameOf(ui)).toContain('▸ datetime → ok');
   expect(watching(ui)).toBe(true);
@@ -682,7 +685,9 @@ test('a click that opens a watched block puts its first row at the top of the wa
   expect(lineAt).toBeGreaterThan(0);
   ui.backend.mouse('down', 12, lineAt);
   ui.backend.mouse('up', 12, lineAt);
-  await settle(8);
+  // The wait is on the opened block's marker: the click has opened the trail and its
+  // list has come to rest on the block's first row.
+  await settleUntil(() => frameOf(ui).includes('▾ 14 tools:'));
   // The opened block's first row is the list's own top row: the question above it has
   // scrolled out of the list.
   const rows = rowsOf(ui);
