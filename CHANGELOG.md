@@ -21,6 +21,12 @@ What each version of flow-assist brought, newest first. The version is the one i
   screen lists the key and says when nothing is drawn yet). The frame border is back to
   `ƒ Flow Assist (model)`.
 
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.3.0`
+  published first, `@flow-assist/remote@0.3.0` second — remote pins the vocabulary
+  package by its exact version (0.3.0), so the vocabulary is on npm before the
+  package that names it. The GitHub release carries the four cross-compiled binaries
+  and the bundled plugins' tarballs.
+
 - **Scopes: a named lens on what a run sees (#185).** A scope file — project
   `.flow-assist/scopes/*.md`, person `~/.config/flow-assist/scopes/*.md`, or a plugin's
   `manifest.scopes`, named `<plugin>/<name>` — is a header and no body, with `description`,
