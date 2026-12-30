@@ -396,24 +396,88 @@ test('an entry with a fault is refused on write and on append, and nothing is wr
   expect(fs.readFileSync(file(), 'utf8')).toBe(text);
 });
 
-test('remove refuses a flow-mapped entry, while an entry appended beside it still reads', () => {
-  const text = '- {pipeline: flow-one, every: 1h}\n';
+test('a flow-mapped entry removes by its line beside another entry, and the last entry leaves an empty file', () => {
+  write('# head\n- {pipeline: flow-one, every: 1h}\n- id: plain\n  pipeline: p\n  every: 2h\n# tail\n');
+  const read = readScheduleFiles();
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.pipeline)).toEqual(['flow-one', 'p']);
+  const flowId = read.entries[0]!.id;
+  expect(removePersonEntry(flowId)).toEqual({ ok: true });
+  const text = fs.readFileSync(file(), 'utf8');
+  expect(text).toContain('# head');
+  expect(text).toContain('id: plain');
+  expect(text).not.toContain('flow-one');
+  expect(text).toContain('# tail');
+  expect(readScheduleFiles().entries.map((e) => e.pipeline)).toEqual(['p']);
+
+  expect(removePersonEntry('plain')).toEqual({ ok: true });
+  expect(fs.readFileSync(file(), 'utf8')).not.toContain('plain');
+  expect(readScheduleFiles()).toEqual({ entries: [], errors: [], unreadable: false });
+});
+
+test('removing the sole entry empties the file and keeps its comments', () => {
+  write('# only one\n- id: only\n  pipeline: p\n  every: 1h\n');
+  expect(removePersonEntry('only')).toEqual({ ok: true });
+  expect(fs.readFileSync(file(), 'utf8')).toBe('# only one\n');
+  expect(readScheduleFiles()).toEqual({ entries: [], errors: [], unreadable: false });
+
+  write('- id: only\n  pipeline: p\n  every: 1h\n');
+  expect(removePersonEntry('only')).toEqual({ ok: true });
+  expect(fs.readFileSync(file(), 'utf8')).toBe('');
+  expect(readScheduleFiles()).toEqual({ entries: [], errors: [], unreadable: false });
+});
+
+test('remove refuses an entry in a JSON list, whose lines carry no block span', () => {
+  const text = JSON.stringify([{ id: 'a', pipeline: 'p', every: '1h' }]);
   write(text);
   const read = readScheduleFiles();
-  const id = read.entries[0]!.id;
-  const removed = removePersonEntry(id);
-  expect('refused' in removed ? removed.refused : '').toContain(id);
+  expect(read.unreadable).toBe(false);
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.id)).toEqual(['a']);
+  const removed = removePersonEntry('a');
+  expect('refused' in removed ? removed.refused : '').toContain('a');
   expect(fs.readFileSync(file(), 'utf8')).toBe(text);
+});
 
-  appendPersonEntry({ id: 'b', pipeline: 'p', every: '1h', origin: origin() });
+test('append and remove keep the ids the uuid write-back put into the file', () => {
+  write('- pipeline: x\n  every: 1h\n');
+  appendPersonEntry({ id: 'b', pipeline: 'p', every: '2h', origin: origin() });
   const appended = fs.readFileSync(file(), 'utf8');
-  expect(appended).toContain('- {pipeline: flow-one, every: 1h}');
-  const after = readScheduleFiles();
-  expect(after.unreadable).toBe(false);
-  expect(after.errors).toEqual([]);
-  expect(after.entries.map((e) => e.pipeline)).toEqual(['flow-one', 'p']);
+  const afterAppend = readScheduleFiles();
+  expect(afterAppend.errors).toEqual([]);
+  expect(afterAppend.entries.map((e) => e.pipeline)).toEqual(['x', 'p']);
+  expect(afterAppend.entries[0]!.id).toMatch(UUID);
+  expect(afterAppend.entries[1]!.id).toBe('b');
+  expect(appended).toContain(`id: ${afterAppend.entries[0]!.id}`);
+  expect(readScheduleFiles().entries.map((e) => e.id)).toEqual(afterAppend.entries.map((e) => e.id));
+
+  fs.rmSync(file(), { force: true });
+  write('- pipeline: x\n  every: 1h\n- id: b\n  pipeline: p\n  every: 2h\n');
   expect(removePersonEntry('b')).toEqual({ ok: true });
+  const afterRemove = readScheduleFiles();
+  expect(afterRemove.errors).toEqual([]);
+  expect(afterRemove.entries.map((e) => e.pipeline)).toEqual(['x']);
+  expect(afterRemove.entries[0]!.id).toMatch(UUID);
+  expect(fs.readFileSync(file(), 'utf8')).toContain(`id: ${afterRemove.entries[0]!.id}`);
+  expect(readScheduleFiles().entries.map((e) => e.id)).toEqual(afterRemove.entries.map((e) => e.id));
+});
+
+test('a write refuses a non-string arg value with a named fault, not a crash', () => {
+  const text = '- id: a\n  pipeline: p\n  every: 1h\n';
+  write(text);
+  expect(() => appendPersonEntry({ id: 'x', pipeline: 'p', every: '1h', args: { a: 1 as unknown as string }, origin: origin() })).toThrow(/args\.a is literal text/);
+  expect(() => writePersonEntries([{ id: 'x', pipeline: 'p', every: '1h', args: { a: null as unknown as string }, origin: origin() }])).toThrow(/args\.a is literal text/);
   expect(fs.readFileSync(file(), 'utf8')).toBe(text);
+});
+
+test('append onto a CRLF file keeps the file line ends', () => {
+  write('- id: a\r\n  pipeline: p\r\n  every: 1h\r\n');
+  appendPersonEntry({ id: 'b', pipeline: 'p', every: '2h', origin: origin() });
+  const text = fs.readFileSync(file(), 'utf8');
+  expect(text.split('\n').filter((l) => l !== '' && !l.endsWith('\r'))).toEqual([]);
+  const read = readScheduleFiles();
+  expect(read.errors).toEqual([]);
+  expect(read.entries.map((e) => e.id)).toEqual(['a', 'b']);
 });
 
 test('a state entry without nextAt reads as nextAt null', () => {

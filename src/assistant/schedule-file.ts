@@ -96,6 +96,10 @@ export function schedulesFilePath(): string {
 // The daemon's per-entry state, beside the claims. Resolved on every call.
 const stateFilePath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules-state.json');
 
+// How many times one read reads the file again after writing ids back into it. A second
+// pass finds the ids already there; a writer that keeps stripping them stops the loop.
+const WRITE_BACK_READS_MAX = 3;
+
 // A private file written whole: a temp beside it, renamed over it, the temp removed when
 // the rename does not go through. The parent is made 0700 only where it does not exist —
 // `writePrivate` in workspace.ts chmods the parent on every write, which would reopen a
@@ -385,14 +389,22 @@ function parseEntryItem(
 }
 
 // The faults an entry carries as a write would read it: the same judgments a read makes,
-// so an entry that would not read back is never written.
+// so an entry that would not read back is never written. `args` is held to text on both
+// sides — the reader would take a bare number for text, the writer would not survive it.
 function parseFaults(entry: ScheduleEntry): string[] {
   const errors: Array<{ line: number; message: string }> = [];
   const raw: Record<string, unknown> = { ...entry };
   delete raw.origin;
   delete raw.id;
   parseEntryItem(raw, null, '', errors);
-  return errors.map((e) => e.message);
+  const faults = new Set(errors.map((e) => e.message));
+  if (entry.args !== undefined && entry.args !== null && typeof entry.args === 'object' && !Array.isArray(entry.args)) {
+    for (const [name, value] of Object.entries(entry.args as Record<string, unknown>)) {
+      if (typeof name !== 'string' || name.trim() === '') faults.add('an argument name is empty');
+      if (typeof value !== 'string') faults.add(`args.${name} is literal text`);
+    }
+  }
+  return [...faults];
 }
 
 const idFault = (id: unknown): string | null =>
@@ -465,8 +477,10 @@ interface PersonRead {
 }
 
 // One read of the file at `file`, with the uuids written back for entries that lack an
-// id (and the hash fallback when the write does not go through).
-function readPersonFileAt(file: string): PersonRead {
+// id (and the hash fallback when the write does not go through). A read whose write-back
+// lands reads the text again, so the raw text, the parsed items and the spans a caller
+// splices against all carry the ids the file now holds. `depth` bounds that re-read.
+function readPersonFileAt(file: string, depth = 0): PersonRead {
   const errors: Array<{ line: number; message: string }> = [];
   const empty: PersonRead = { file: { path: file, entries: [], errors }, unreadable: false, raw: null, items: null, spans: [], blockStyle: true };
   let raw: string;
@@ -537,13 +551,16 @@ function readPersonFileAt(file: string): PersonRead {
     .filter((item) => item.block?.spliceable === true)
     .map((item) => ({ item, block: item.block!, id: minted.get(item)!, index: item.index }));
   const landed = new Map<(typeof missing)[number], string>();
-  if (inserts.length > 0) {
+  // A write is always followed by a re-read, so the text, the items and the spans this
+  // read answers with all carry the ids the file now holds.
+  if (inserts.length > 0 && depth < WRITE_BACK_READS_MAX) {
     try {
       if (fs.readFileSync(file, 'utf8') === raw) {
         const next = insertIds(raw, inserts.map(({ block, id }) => ({ block, id })));
         if (insertedReadBack(next, parsed.value, inserts)) {
           writePrivate(file, next);
           for (const insert of inserts) landed.set(insert.item, insert.id);
+          return readPersonFileAt(file, depth + 1);
         }
       }
     } catch {
@@ -632,7 +649,7 @@ function stringifyEntries(entries: readonly ScheduleEntry[]): string {
     if (e.every !== undefined) lines.push(`every: ${scalar(e.every)}`);
     if (e.args && Object.keys(e.args).length > 0) {
       lines.push('args:');
-      for (const [name, value] of Object.entries(e.args)) lines.push(`  ${scalar(name)}: ${scalar(value)}`);
+      for (const [name, value] of Object.entries(e.args)) lines.push(`  ${scalar(String(name))}: ${scalar(String(value))}`);
     }
     if (e.catchUp !== undefined) lines.push(`catchUp: ${e.catchUp}`);
     if (e.dryRun === true) lines.push('dryRun: true');
@@ -674,9 +691,13 @@ export function appendPersonEntry(entry: ScheduleEntry): void {
   if (faults.length > 0) throw new Error(`${faults.join('; ')} — nothing is written`);
   if (!read.blockStyle) throw new Error(`the schedule file ${file} is not a block list of entries — edit it by hand`);
 
-  const text = stringifyEntries([entry]);
   const raw = read.raw ?? '';
-  const next = raw === '' || raw.endsWith('\n') ? raw + text : `${raw}\n${text}`;
+  // A file written with CRLF line ends keeps them: the new block takes the file's own.
+  const crlf = raw.includes('\r\n');
+  const block = stringifyEntries([entry]);
+  const text = crlf ? block.replaceAll('\n', '\r\n') : block;
+  const nl = crlf ? '\r\n' : '\n';
+  const next = raw === '' || raw.endsWith('\n') ? raw + text : `${raw}${nl}${text}`;
   const before = read.items ?? [];
   const parsed = parseYaml(next);
   const value = parsed.ok && Array.isArray(parsed.value) ? parsed.value : null;
@@ -699,10 +720,12 @@ export function removePersonEntry(id: string): { ok: true } | { refused: string 
   const before = read.items ?? [];
   const next = spliceOut(read.raw ?? '', span.block);
   const rest = before.filter((_, i) => i !== span.index);
+  // An emptied document (or one left with comments only) parses to null: no entries.
   const parsed = parseYaml(next);
-  const ok = parsed.ok && Array.isArray(parsed.value)
-    && parsed.value.length === rest.length
-    && parsed.value.every((item, i) => same(item, rest[i]));
+  const value = parsed.ok ? (parsed.value === null ? [] : parsed.value) : null;
+  const ok = Array.isArray(value)
+    && value.length === rest.length
+    && value.every((item, i) => same(item, rest[i]));
   if (!ok) return { refused: `removing «${id}» from ${file} did not read back — nothing is written` };
   try {
     writePrivate(file, next);
