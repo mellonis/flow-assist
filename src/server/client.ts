@@ -19,7 +19,7 @@ import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
 import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
-import { emptyDraw, NO_ROWS } from './protocol.js';
+import { CAN_RUN_REASONS, emptyDraw, NO_ROWS, PIPELINE_RUN_REASONS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
 // not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
@@ -261,12 +261,11 @@ const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}
   ...(typeof body.n === 'number' ? { n: body.n } : {}),
 });
 
-// The door's reasons a run may answer with, and the narrower set `canRun` answers: a reply
-// carrying any other word is no result this client reads.
-const RUN_REFUSAL_REASONS = ['not-found', 'not-allowed', 'disabled', 'invalid-args', 'cap-reached', 'agent-not-found'] as const;
-const CAN_RUN_REASONS = ['not-found', 'not-allowed', 'disabled', 'cap-reached', 'agent-not-found'] as const;
-type RunRefusalReason = typeof RUN_REFUSAL_REASONS[number];
-type CanRunRefusalReason = typeof CAN_RUN_REASONS[number];
+// Whether a reply's word is one of the door's reasons: the lists come from `./protocol.ts`,
+// the same ones the unions are derived from, so a reason added there is read here too.
+function reasonOf<T extends string>(list: readonly T[], value: unknown): T | null {
+  return typeof value === 'string' && (list as readonly string[]).includes(value) ? value as T : null;
+}
 
 // The door's run result as the daemon's reply carries it: the session a started run lives
 // in, or a refusal's reason and message; anything else is no result at all.
@@ -275,9 +274,8 @@ function runResultOf(value: unknown): PipelineRunResult | null {
   const v = value as Record<string, unknown>;
   if (v.ok === true) return typeof v.sessionId === 'string' && v.sessionId ? { ok: true, sessionId: v.sessionId } : null;
   if (v.ok !== false || typeof v.message !== 'string') return null;
-  return RUN_REFUSAL_REASONS.includes(v.reason as RunRefusalReason)
-    ? { ok: false, reason: v.reason as RunRefusalReason, message: v.message }
-    : null;
+  const reason = reasonOf(PIPELINE_RUN_REASONS, v.reason);
+  return reason === null ? null : { ok: false, reason, message: v.message };
 }
 
 // The door's `canRun` word as the daemon's reply carries it: yes, or a refusal's reason
@@ -287,9 +285,8 @@ function canRunOf(value: unknown): CanRun | null {
   const v = value as Record<string, unknown>;
   if (v.ok === true) return { ok: true };
   if (v.ok !== false || typeof v.message !== 'string') return null;
-  return CAN_RUN_REASONS.includes(v.reason as CanRunRefusalReason)
-    ? { ok: false, reason: v.reason as CanRunRefusalReason, message: v.message }
-    : null;
+  const reason = reasonOf(CAN_RUN_REASONS, v.reason);
+  return reason === null ? null : { ok: false, reason, message: v.message };
 }
 
 // What a reply means to the caller that waits for it: `take` reads what the verb's answer
@@ -1011,6 +1008,7 @@ export class SocketBrainClient implements BrainClient {
             entry: got.entry as PipelineEntry,
             ...(got.agent && typeof got.agent === 'object' && !Array.isArray(got.agent) ? { agent: got.agent as FoundAgent } : {}),
             schedules: Array.isArray(got.schedules) ? got.schedules as ScheduleRow[] : [],
+            ...(typeof got.scheduleError === 'string' && got.scheduleError ? { scheduleError: got.scheduleError } : {}),
             runs: Array.isArray(got.runs) ? got.runs as RunRow[] : [],
           });
         },

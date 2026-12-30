@@ -866,22 +866,29 @@ export interface PipelineLaunchSpec {
 // daemon already stopping.
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
 
+// The reasons the door answers a refusal with, as runtime lists: the unions below are
+// derived from them, and a client checking a reply off the wire reads the same lists, so
+// a reason added here reaches every reader at once. `canRun` answers the narrower set —
+// `not-found`: no definition of that name, or one too broken to use; `not-allowed`: a
+// plugin the definition's `allow` does not name; `disabled`: the definition's own
+// `disabled: true` or the person's `pipelines.disabled` list; `agent-not-found`: the
+// definition's agent file is absent, unreadable, broken or untrusted; `cap-reached`: every
+// concurrency lane is busy (`pipelines.maxConcurrent`). A run adds `invalid-args` when the
+// caller's values do not bind to the definition's arguments.
+export const CAN_RUN_REASONS = ['not-found', 'not-allowed', 'disabled', 'agent-not-found', 'cap-reached'] as const;
+export const PIPELINE_RUN_REASONS = [...CAN_RUN_REASONS, 'invalid-args'] as const;
+export type CanRunReason = typeof CAN_RUN_REASONS[number];
+export type PipelineRunReason = typeof PIPELINE_RUN_REASONS[number];
+
 // What the door answers before a launch: whether a pipeline may run for this caller at all.
-// `not-found` — no definition of that name, or one too broken to use; `not-allowed` — a
-// plugin the definition's `allow` does not name; `disabled` — the definition's own
-// `disabled: true` or the person's `pipelines.disabled` list; `agent-not-found` — the
-// definition's agent file is absent, unreadable, broken or untrusted; `cap-reached` —
-// every concurrency lane is busy (`pipelines.maxConcurrent`).
 export type CanRun =
   | { ok: true }
-  | { ok: false; reason: 'not-found' | 'not-allowed' | 'disabled' | 'agent-not-found' | 'cap-reached'; message: string };
+  | { ok: false; reason: CanRunReason; message: string };
 
-// What a run through the door did: the session it started, or why it did not start —
-// `canRun`'s reasons and `invalid-args` when the caller's values do not bind to the
-// definition's arguments.
+// What a run through the door did: the session it started, or why it did not start.
 export type PipelineRunResult =
   | { ok: true; sessionId: string }
-  | { ok: false; reason: 'not-found' | 'not-allowed' | 'disabled' | 'invalid-args' | 'cap-reached' | 'agent-not-found'; message: string };
+  | { ok: false; reason: PipelineRunReason; message: string };
 
 // A trigger for a chain that is already live: the same key and source the launch claimed,
 // with the facts the source supplies now. It delivers to the run; it never starts one.
@@ -987,9 +994,11 @@ export interface PipelineListReply {
 // definition entry, the agent file the definition names (resolved in the project the run
 // would start in; absent when it names none or does not resolve), the schedules the daemon
 // has read that start it, and the ledger rows that carry its name across the lanes. A name
-// no definition carries is refused in the daemon's own words.
+// no definition carries is refused in the daemon's own words. An unreadable schedules
+// registry is never an empty list: `schedules` is empty there and `scheduleError` says
+// why, so the entry, the agent and the runs still show.
 export type PipelineDetailReply =
-  | { ok: true; entry: PipelineEntry; agent?: FoundAgent; schedules: ScheduleRow[]; runs: RunRow[] }
+  | { ok: true; entry: PipelineEntry; agent?: FoundAgent; schedules: ScheduleRow[]; scheduleError?: string; runs: RunRow[] }
   | { refused: string };
 
 // What the pickup sweep did: the sessions it resumed, or the runs it held out in its own

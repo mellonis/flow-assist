@@ -956,14 +956,14 @@ test('the pipeline door verbs cross the wire: list, detail, run, canRun and the 
 
   const nOf = (i: number): number => sent[i]!.n!;
   conns[0]!.say({ n: nOf(0), ok: true, rows: [{ name: 'release-notes', agent: 'job' }], shadowed: [], errors: [] });
-  conns[0]!.say({ n: nOf(1), ok: true, entry: { name: 'release-notes' }, schedules: [], runs: [] });
+  conns[0]!.say({ n: nOf(1), ok: true, entry: { name: 'release-notes' }, schedules: [], scheduleError: 'the schedules registry /x cannot be read', runs: [] });
   conns[0]!.say({ n: nOf(2), ok: true, result: { ok: true, sessionId: 's-1' } });
   conns[0]!.say({ n: nOf(3), ok: true, result: { ok: false, reason: 'invalid-args', message: 'the argument «version» is required and no value was given' } });
   conns[0]!.say({ n: nOf(4), ok: true, can: { ok: false, reason: 'disabled', message: 'the pipeline «release-notes» is disabled in its definition' } });
   conns[0]!.say({ n: nOf(5), ok: true, runs: [{ sourceKey: 'person', dedupeKey: 'k', startedAt: '2027-01-01T00:00:00.000Z', deferrals: [], pipeline: 'release-notes' }] });
 
   expect(await list).toEqual({ ok: true, rows: [{ name: 'release-notes', agent: 'job' }], shadowed: [], errors: [] });
-  expect(await detail).toMatchObject({ ok: true, entry: { name: 'release-notes' }, schedules: [], runs: [] });
+  expect(await detail).toMatchObject({ ok: true, entry: { name: 'release-notes' }, schedules: [], scheduleError: expect.stringContaining('cannot be read'), runs: [] });
   expect(await ran).toEqual({ ok: true, sessionId: 's-1' });
   expect(await bad).toEqual({ ok: false, reason: 'invalid-args', message: expect.stringContaining('version') });
   expect(await can).toEqual({ ok: false, reason: 'disabled', message: expect.stringContaining('disabled') });

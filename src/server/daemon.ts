@@ -1118,6 +1118,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               entry: redactDeep(reply.entry),
               ...(reply.agent ? { agent: redactDeep(reply.agent) } : {}),
               schedules: redactDeep(reply.schedules),
+              ...(reply.scheduleError ? { scheduleError: redactSecrets(reply.scheduleError) } : {}),
               runs: redactDeep(reply.runs),
             });
             return;

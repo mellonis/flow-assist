@@ -904,6 +904,8 @@ export class LocalBrainClient implements BrainClient {
   // One pipeline: its definition, the agent file the definition names resolved in the
   // project the run would start in, the schedules the daemon has read that start it, and
   // the runs that carry its name across the lanes. A name no definition holds is refused.
+  // An unreadable schedules registry is never shown as no schedules: the entry, the agent
+  // and the runs still come back, and `scheduleError` says why none did.
   async pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply> {
     const config = this.brain.config();
     const plugins = this.agentPlugins();
@@ -919,9 +921,17 @@ export class LocalBrainClient implements BrainClient {
     // The schedules the daemon reads that start this pipeline: a schedule row names the
     // agent file it starts, so the entries naming this definition's agent file are the
     // ones whose runs are this pipeline's.
-    const schedules = named === undefined ? [] : (await this.scheduleList()).filter((s) => sameAgentFile(s.agentFile, named));
+    let schedules: ScheduleRow[] = [];
+    let scheduleError: string | undefined;
+    if (named !== undefined) {
+      try {
+        schedules = (await this.scheduleList()).filter((s) => sameAgentFile(s.agentFile, named));
+      } catch (e) {
+        scheduleError = e instanceof Error ? e.message : String(e);
+      }
+    }
     const runs = this.pipelines.runs(undefined, name);
-    return { ok: true, entry, ...(agent !== undefined ? { agent } : {}), schedules, runs };
+    return { ok: true, entry, ...(agent !== undefined ? { agent } : {}), schedules, ...(scheduleError !== undefined ? { scheduleError } : {}), runs };
   }
 
   // The person's explicit run of a pipeline by name: the door's checks, the arguments
