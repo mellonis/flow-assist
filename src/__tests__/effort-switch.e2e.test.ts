@@ -216,7 +216,10 @@ test("a /model switch drops the session's own effort to the new model's own", as
   await noteOnce(ui, 'effort: off');
   expect((await stateFile(dir)).read().effort).toBe('off');
   await command(ui, '/model effort-model');
-  await noteOnce(ui, 'model: effort-model');
+  // The model note lives in the head strip's details, not the transcript.
+  await ui.press('i');
+  await settleUntil(() => said(ui, '· model  effort-model') === 1);
+  expect(said(ui, '· model  effort-model')).toBe(1);
   expect(said(ui, 'effort: ')).toBe(1); // the one note from before — the switch adds none
   expect(Object.hasOwn((await stateFile(dir)).read(), 'effort')).toBe(false);
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (effort-model · high)');

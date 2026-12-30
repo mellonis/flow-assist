@@ -155,7 +155,7 @@ test('two conversations with different roots see their own lists', async () => {
   write(path.join(rootA, '.flow-assist', 'skills', 'skill-a', 'SKILL.md'), doc('the A skill'));
   write(path.join(rootB, '.flow-assist', 'skills', 'skill-b', 'SKILL.md'), doc('the B skill'));
   await ask(ui, `/cd ${rootA}`);
-  await settleUntil(() => frameOf(ui).includes('now in '));
+  await settleUntil(() => frameOf(ui).includes(`in ${rootA}`));
   await ask(ui, '/skill');
   await settleUntil(() => frameOf(ui).includes('the A skill'));
   expect(frameOf(ui)).toContain('/skill skill-a — the A skill · project · not loaded yet');
@@ -163,7 +163,7 @@ test('two conversations with different roots see their own lists', async () => {
   await ask(ui, '/new');
   await settle(6);
   await ask(ui, `/cd ${rootB}`);
-  await settleUntil(() => frameOf(ui).includes('now in '));
+  await settleUntil(() => frameOf(ui).includes(`in ${rootB}`));
   await ask(ui, '/skill');
   await settleUntil(() => frameOf(ui).includes('the B skill'));
   expect(frameOf(ui)).toContain('/skill skill-b — the B skill · project · not loaded yet');

@@ -193,8 +193,13 @@ test('the screen changing does not start a new session: the conversation continu
   state.items = [ISSUE];
   await ui.press('F');
   const frame = ui.backend.lastFrame;
-  expect(title(frame)).toContain('Flow Assist (scripted) · Issue ABC-1');
-  expect(frame).toContain('About the board.');
+  expect(title(frame)).toContain('Flow Assist (scripted)');
+  expect(title(frame)).not.toContain('·');
+  expect(frame).not.toContain('Issue ABC-1'); // the strip is closed: the count alone
+  await ui.press('i');
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('Issue ABC-1');
+  expect(ui.backend.lastFrame).toContain('About the board.');
   expect(frame).not.toContain('A new session');
   await ui.type('and this?');
   await ui.press('return');
@@ -205,19 +210,67 @@ test('the screen changing does not start a new session: the conversation continu
   ui.app.unmount();
 });
 
-test("the chat's title is the items' labels, cut to the frame", async () => {
+test("the head strip lists the items' labels, each cut to its row", async () => {
   const state = fresh({ items: [BOARD, ISSUE] });
   const ui = await bootApp(new ScriptedModel(), 100, 28, guest(state));
   await ui.press('F');
-  expect(title(ui.backend.lastFrame)).toContain('Flow Assist (scripted) · Board: Frontend · Issue ABC-1');
+  // The border carries the chat and its model alone; the labels live in the strip.
+  expect(title(ui.backend.lastFrame)).toContain('Flow Assist (scripted)');
+  expect(title(ui.backend.lastFrame)).not.toContain('·');
+  expect(ui.backend.lastFrame).toContain('▸ 2 screens');
+  await ui.press('i');
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('Board: Frontend');
+  expect(ui.backend.lastFrame).toContain('Issue ABC-1');
   // The plugin is asked with its OWN pair — the host part its services live on.
   expect((state.seen.at(-1) as { host?: { pluginToken?: unknown } } | undefined)?.host?.pluginToken).toBeDefined();
-  // A title longer than the frame stays on the border, cut.
+  // A long label is cut to its row, never wrapped; its neighbour keeps its own row.
   state.items = [{ label: 'L'.repeat(100), text: '' }, ISSUE];
   await ui.type('x');
-  const row = title(ui.backend.lastFrame);
-  expect(row).toContain('…');
-  expect(row).not.toContain('Issue ABC-1');
+  await settle(4);
+  const rows = ui.backend.lastFrame.split('\n');
+  const longRow = rows.find((r) => r.includes('L'.repeat(20))) ?? '';
+  expect(longRow).toContain('…');
+  expect(longRow).not.toContain('L'.repeat(100));
+  expect(rows.some((r) => r.includes('Issue ABC-1'))).toBe(true);
+  ui.app.unmount();
+});
+
+test('a click folds the head strip, and a click on a screen row focuses that screen', async () => {
+  const opened: Array<{ screen: string; params: unknown }> = [];
+  const focusGuest = (make: Make) => [make('docs', {
+    name: 'docs',
+    chatContext: () => [{ label: 'Doc 42', text: 'the open document', focus: { screen: 'docs:board', params: { id: '42' } } }],
+    screens: {
+      board: {
+        title: 'the board',
+        params: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+        open: (_api: unknown, params: Record<string, unknown>) => { opened.push({ screen: 'docs:board', params }); return `Doc ${String(params.id)}`; },
+      },
+    },
+  } as never)] as never[];
+  const ui = await bootApp(new ScriptedModel(), 100, 28, focusGuest);
+  await ui.press('F');
+  await settle(4);
+  const rowOf = (text: string) => ui.backend.lastFrame.split('\n').findIndex((r) => r.includes(text));
+  const click = async (text: string) => {
+    const y = rowOf(text);
+    expect(y).toBeGreaterThanOrEqual(0);
+    ui.backend.mouse('down', 10, y);
+    ui.backend.mouse('up', 10, y);
+    await settle(4);
+  };
+  expect(ui.backend.lastFrame).toContain('▸ 1 screen');
+  expect(ui.backend.lastFrame).not.toContain('Doc 42');
+  await click('▸ info');
+  expect(ui.backend.lastFrame).toContain('▾ info');
+  expect(ui.backend.lastFrame).toContain('· on screen');
+  expect(ui.backend.lastFrame).toContain('⏎ Doc 42');
+  await click('Doc 42');
+  await settleUntil(() => opened.length === 1);
+  expect(opened[0]).toEqual({ screen: 'docs:board', params: { id: '42' } });
+  // The focused row is the current one.
+  expect(ui.backend.lastFrame).toContain('▸ ⏎ Doc 42');
   ui.app.unmount();
 });
 
@@ -234,7 +287,11 @@ test('a legacy chatSubject plugin still names its subject — in the title and a
   model.script([{ text: 'About DOC-7.' }]);
   const ui = await bootApp(model, 100, 28, guest(fresh({ subject: 'DOC-7' })));
   await ui.press('F');
-  expect(title(ui.backend.lastFrame)).toContain('Flow Assist (scripted) · DOC-7');
+  expect(title(ui.backend.lastFrame)).toContain('Flow Assist (scripted)');
+  expect(title(ui.backend.lastFrame)).not.toContain('DOC-7');
+  await ui.press('i');
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('DOC-7');
   await ui.type('hi');
   await ui.press('return');
   await settleUntil(() => model.requests.length === 1);

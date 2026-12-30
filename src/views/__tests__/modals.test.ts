@@ -46,11 +46,18 @@ const baseChat = {
   streaming: false,
 };
 
-test('the where line is a note row at the top of what is drawn — never a message', async () => {
+test('the head strip is a note row at the top of what is drawn — never a message', async () => {
   const backend = new TestBackend(80, 24);
   const line = 'in ~/proj · shell ~/other · "a title", last 16:05';
   const handle = await render(
-    h(renderChatModal, { ...baseChat, width: 80, height: 24, messages: [{ role: 'user', content: 'hello' }], where: line }),
+    h(renderChatModal, {
+      ...baseChat,
+      width: 80,
+      height: 24,
+      messages: [{ role: 'user', content: 'hello' }],
+      head: { where: line, open: false, details: [], screens: [] },
+      headKey: 'i',
+    }),
     backend,
   );
   handle.unmount();
@@ -59,12 +66,69 @@ test('the where line is a note row at the top of what is drawn — never a messa
   expect(note).toBeGreaterThanOrEqual(0);
   // At the top of what is drawn: above the conversation's rows, under the title bar.
   expect(note).toBeLessThan(rows.findIndex((r) => r.includes('hello')));
+  // Closed, it says how to unfold it — the key from its binding and the screen count.
+  expect(rows[note]).toContain('▸ info');
   // Without it the frame is as before — the title bar is never restyled.
   const plain = new TestBackend(80, 24);
   const h2 = await render(h(renderChatModal, { ...baseChat, width: 80, height: 24, messages: [{ role: 'user', content: 'hello' }] }), plain);
   h2.unmount();
   expect(plain.lastFrame.split('\n')[0]).toEqual(backend.lastFrame.split('\n')[0]);
   expect(plain.lastFrame).not.toContain('in ~/proj');
+});
+
+test('the head strip open names the screens on screen and the session details', async () => {
+  const backend = new TestBackend(100, 24);
+  const line = 'in ~/proj · shell ~/other';
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      width: 100,
+      height: 24,
+      messages: [{ role: 'user', content: 'hello' }],
+      head: {
+        where: line,
+        open: true,
+        details: [{ label: 'model', value: 'deep' }, { label: 'shell', value: '~/proj' }],
+        screens: [
+          { label: 'Board: Frontend', current: true, focus: { screen: 'boards:show', params: { board: 'front' } } },
+          { label: 'Board: Backend', focus: { screen: 'boards:show', params: { board: 'back' } } },
+        ],
+      },
+      headKey: 'i',
+    }),
+    backend,
+  );
+  handle.unmount();
+  const frame = backend.lastFrame;
+  // The where row says the strip is open, then the group and the two screens: the
+  // current one marked, focusable rows led by ⏎.
+  expect(frame).toContain(`${line}  ▾ info`);
+  expect(frame).toContain('· on screen');
+  expect(frame).toContain('▸ ⏎ Board: Frontend');
+  expect(frame).toContain('⏎ Board: Backend');
+  expect(frame).toContain('· model  deep');
+  expect(frame).toContain('· shell  ~/proj');
+  // The transcript sits below the strip.
+  const rows = frame.split('\n');
+  expect(rows.findIndex((r) => r.includes('▾ info'))).toBeLessThan(rows.findIndex((r) => r.includes('hello')));
+  expect(rows.findIndex((r) => r.includes('· shell  ~/proj'))).toBeLessThan(rows.findIndex((r) => r.includes('hello')));
+});
+
+// The strip takes its rows off the transcript: on a short box the open strip gives
+// way to a closed one rather than squeezing the conversation past its last few rows.
+test('the head strip stays closed when opening it would leave fewer than three transcript rows', () => {
+  const head = { where: 'in ~/proj', open: true, details: [{ label: 'model', value: 'm' }, { label: 'shell', value: '~' }], screens: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] };
+  const open = chatRoom({ width: 80, height: 24, input: '', head });
+  expect(open.headLayout.open).toBe(true);
+  expect(open.headLayout.rows).toBe(2 + 2 + 3);
+  // With room for only some screens the list is capped; with none it closes.
+  const capped = chatRoom({ width: 80, height: 15, input: '', head });
+  expect(capped.headLayout.open).toBe(true);
+  expect(capped.headLayout.screens).toHaveLength(1);
+  expect(capped.headLayout.rows).toBe(2 + 2 + 1);
+  const tiny = chatRoom({ width: 80, height: 10, input: '', head });
+  expect(tiny.headLayout.open).toBe(false);
+  expect(tiny.headLayout.rows).toBe(1);
 });
 
 test('chat marks who is speaking with a gutter marker, not a role label', async () => {

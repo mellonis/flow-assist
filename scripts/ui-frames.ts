@@ -184,11 +184,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     const ui = await boot(new ScriptedModel());
     await ui.press('F');
     await ui.type('/');
-    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/31', '❯ /compact'] });
+    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/32', '❯ /compact'] });
     await ui.type('co');
-    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/31'] });
+    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/32'] });
     await ui.press('tab');
-    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/31'] });
+    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/32'] });
     await ui.press('escape');
     await ui.type('move the caret back');
     await ui.press('left', 'left', 'left', 'left');
@@ -220,7 +220,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('and is CI green');
     ui.frame('typed while the answer streams', { has: ['and is CI green', 'Esc stops'] });
     await ui.press('return');
-    ui.frame('pressed Enter while the answer streams', { has: ['⏎ queued: and is CI green', 'reaches the model after this step'] });
+    ui.frame('pressed Enter while the answer streams', { has: ['⏎ and is CI green', 'reaches the model after this step'] });
     model.release();
     await settle(16);
     ui.frame('first answer finished', { has: ['Looking at the branch now, and it is three commits ahead of master.', 'Second answer.'] });
@@ -243,7 +243,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.press('return');
     await settle(24);
     ui.frame('/usage run: the report over what this session spent', {
-      has: ['this session:', 'no cache reported', 'by day', 'by session', 'by model', 'hit rate'],
+      has: ['by session', 'by model', 'hit rate'],
     });
     ui.app.unmount();
   },
@@ -430,6 +430,33 @@ const scenarios: Record<string, () => Promise<void>> = {
     ui.app.unmount();
   },
 };
+
+// A guest whose chatContext reports two screens with focus handles, for the head strip.
+const headScreensGuest = (make: Make) => [make('boards', {
+  chatContext: () => [
+    { label: 'Board: Frontend', text: '3 cards', focus: { screen: 'boards:show', params: { board: 'front' } } },
+    { label: 'Board: Backend', text: '5 cards', focus: { screen: 'boards:show', params: { board: 'back' } } },
+  ],
+} as never)] as never[];
+
+// The chat's head strip: closed — the where line, the info marker and the screen
+// count — and unfolded with `i` into the on-screen rows and the session details.
+async function headStripScenario() {
+  const ui = await boot(new ScriptedModel(), headScreensGuest);
+  await ui.press('F');
+  await settle(4);
+  ui.frame('the head strip closed: where the session is, info and the screen count', {
+    has: ['▸ info', '▸ 2 screens'],
+    not: ['· on screen', 'Board: Frontend'],
+  });
+  await ui.press('i');
+  await settle(4);
+  ui.frame('i — the head strip open: the two screens and the details', {
+    has: ['▾ info', '· on screen', 'Board: Frontend', 'Board: Backend', '⏎', '· model'],
+  });
+  ui.app.unmount();
+}
+Object.assign(scenarios, { headStrip: headStripScenario });
 
 // The docked chat, beside a guest's board: on the right on a wide terminal, at the
 // bottom on a narrow one; which side has the keyboard; collapsed with a turn running.

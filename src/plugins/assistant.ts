@@ -23,7 +23,7 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
-import { cutTitle, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
+import { cutTitle, headNotesOf, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
 import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportDest, exportDoc, exportDone, exportNoCwd, exportNothing, exportRefusal, writeExport } from '../assistant/export-command.js';
@@ -43,7 +43,7 @@ import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, hiddenResting, stopQuestion, stopQuestionYesNo } from '../assistant/agent-tree.js';
 import { ARM_MS, armStep } from '../runtime/exit-keys.js';
-import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ChatHeadScreen, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { HELP_KEY } from '../views/hints.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
@@ -59,7 +59,7 @@ import { memoryFilePath } from '../runtime/services/memory.js';
 import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../assistant/workspace.js';
 import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
-import { contextTitle, type ContextItem } from '../assistant/screen-context.js';
+import type { ContextItem } from '../assistant/screen-context.js';
 import { replyForOpen } from '../runtime/screens.js';
 import { ChatTarget } from '../runtime/chat-target.js';
 import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
@@ -329,6 +329,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // one summary line. The chord is claimed only while the panel has rows (the chat's
     // handler): with nothing named there it is the person's. A hint names it from its
     // binding (`host.keyCap`), and `config.keys.attachPanel` moves it as `details` does.
+    // `headInfo` (`i`) folds the head strip: the rows on screen and the session's details.
+    // It acts on an empty field and no open modal, and its hint names the binding
+    // (`host.keyCap`), never a literal key.
     // The `diff*` actions are the `/diff` viewer's keyboard, over its own panel while
     // the field is empty (the chat's handler decides both — and its diff block runs
     // before `toEnd`, so `end` over a drawn panel goes to the walk's last row).
@@ -343,7 +346,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
-      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
+      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], headInfo: 'i', toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
       btwFork: 'ctrl+f', btwCopy: 'c',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
@@ -759,6 +762,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             messages = cutRef.current.rows;
           }
+          // The head strip takes the notes that say where the session is (model, project
+          // instructions, shell, cleared memory) out of the transcript: they stay in the
+          // conversation and the journal, and the transcript keeps the rest. Kept by input
+          // reference so an unrelated keystroke leaves the list's rows untouched.
+          const headNotesRef = ui.useRef<{ src: ChatMsg[]; visible: ChatMsg[]; details: Array<{ label: string; value: string }> } | null>(null);
+          if (!headNotesRef.current || headNotesRef.current.src !== messages) {
+            const split = headNotesOf(messages);
+            headNotesRef.current = { src: messages, visible: split.visible, details: split.details };
+          }
+          const headNotes = headNotesRef.current;
           // What a lost brain says on screen is a line of the host's, redacted like every
           // other line it draws from something outside.
           const lostLine = brainLostLine(connection);
@@ -774,7 +787,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // What the chat drew: its clicks map rows of this list, and the conversation's saves and
           // notes read it (the drawn list).
           const drawnRef = ui.useRef<ChatMsg[]>([]);
-          drawnRef.current = messages;
+          drawnRef.current = headNotes.visible;
           // The last `/memory` listing the person saw: what `/memory accept <n>` may accept.
           const memoryShownRef = ui.useRef<Shown[] | null>(null);
           // `/context` opens a panel in the field's place, like a write confirmation — it
@@ -1103,6 +1116,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `[Image #N]` tokens in the draft stand for — one summary line while it is
           // folded, one row per file while it is open. `attachPanel`'s key flips it.
           const [attachOpen, setAttachOpen] = ui.useState(false);
+          // The head strip's folded state and the last screen its rows focused: the strip
+          // draws the current screen from that key, else the first focusable row.
+          const [headOpen, setHeadOpen] = ui.useState(false);
+          const lastFocusedRef = ui.useRef<string | null>(null);
+          // What the head strip drew in the last frame: the rows and the screens a click
+          // maps to (filled from `chatRoom`'s layout on every draw).
+          const headLayoutRef = ui.useRef<{ rows: number; open: boolean; screens: ChatHeadScreen[] }>({ rows: 0, open: false, screens: [] });
           // What is open and what is folded (src/assistant/folds.ts): one global
           // state, plus the blocks a click has made an exception of. `details` (^o)
           // is the master switch; a click opens the block under it alone. The
@@ -1367,6 +1387,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const down = pressRef.current;
             pressRef.current = null;
             if (!down || down.x !== Number(key.x) || down.y !== Number(key.y) || Date.now() - down.at > CLICK_MS) return false;
+            // The head strip sits at the top of the conversation's column, above the list's
+            // viewport: a click on its where row folds the strip, and a click on a focusable
+            // screen row while open opens that screen.
+            const stripLayout = headLayoutRef.current;
+            const stripView = viewportRef.current;
+            if (stripLayout.rows > 0 && stripView) {
+              const stripTop = stripView.top - stripLayout.rows;
+              if (down.x >= stripView.left && down.x < stripView.left + stripView.width && down.y >= stripTop && down.y < stripView.top) {
+                const at = down.y - stripTop;
+                if (at === 0) {
+                  setHeadOpen((v) => !v);
+                  host.notify();
+                  return true;
+                }
+                if (stripLayout.open && at >= 2 && at < 2 + stripLayout.screens.length) {
+                  const focus = stripLayout.screens[at - 2]?.focus;
+                  if (focus) {
+                    lastFocusedRef.current = focus.screen;
+                    const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
+                    const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
+                    host.notify();
+                    void pending?.then((res) => {
+                      if (res.screen) lastFocusedRef.current = res.screen;
+                      if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
+                      host.notify();
+                    });
+                    return true;
+                  }
+                }
+              }
+            }
             // A watched child's rows fold in the watch's own state (`watchFoldsRef`), never
             // in the session's: a click toggles the fold under it, and opening a block puts
             // its first row at the top of the watch's list.
@@ -3611,7 +3662,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // and every word it says is the host's own (src/assistant/export-command.ts,
                 // the home the daemon's own `exportSession` runs).
                 setField('');
-                const msgs = (drawnRef.current as Record<string, unknown>[]).filter((m) => m.role !== 'system');
+                const msgs = (messages as unknown as Record<string, unknown>[]).filter((m) => m.role !== 'system');
                 if (!msgs.some((m) => keepSpoke(String(m.role)))) { setError(exportNothing); return; }
                 const id = snap.sessionId;
                 const savedId = id ?? '';
@@ -3645,7 +3696,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const text = cutTitle(arg);
                 setField('');
                 if (!text) {
-                  const now = snap.title || sessionTitle(drawnRef.current as Record<string, unknown>[]);
+                  const now = snap.title || sessionTitle(messages as unknown as Record<string, unknown>[]);
                   const said = now ? `This session is «${now}» — /title <text> renames it` : 'This session has no title yet — /title <text> gives it one';
                   void target().note(said);
                   host.notify();
@@ -5398,6 +5449,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // action, so `config.keys.details` moves it; it answers to ^o and still
               // to ^r, which every hint written before it named.
               if (isKey(host.keys.details ?? [], key)) { flipAllFolds(); return true; }
+              // `headInfo` — folds the head strip in place: the screens on screen and the
+              // session's details. An empty field and no open modal, like the keys above;
+              // with a draft the key is the editor's.
+              if (isKey(host.keys.headInfo ?? [], key) && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()) {
+                setHeadOpen((v) => !v);
+                host.notify();
+                return true;
+              }
               // `toEnd` — back to the conversation's end, what the `↓` control over it
               // does on a click. End is the field's own key too (the end of the line), so
               // the field keeps it while there is text after the caret — a later line of
@@ -5602,6 +5661,32 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // line the chat draws from something outside.
           const whereRow = badgeRowsRef.current.find((r) => r.id === (snap.sessionId ?? convId())) ?? null;
           const where = redactSecrets(whereNote(snap.project ?? cwdNow() ?? null, cwdNow() ?? null, whereRow?.title ?? '', whereRow ? sessionWhen(whereRow.updatedAt) : ''));
+          // The head strip's details: the notes the host already said (the model, the
+          // project's instructions, the shell's directory, what `/clear` kept) with live
+          // fallbacks for what no note has said yet. The current screen is the last row a
+          // click focused, else the first focusable one.
+          const headDetails: Array<{ label: string; value: string }> = (() => {
+            const noted = new Map(headNotes.details.map((d) => [d.label, d.value]));
+            const out: Array<{ label: string; value: string }> = [];
+            const add = (label: string, value: string | undefined) => {
+              const text = value ? redactSecrets(value) : '';
+              if (text) out.push({ label, value: text });
+            };
+            add('model', noted.get('model') ?? modelMark(host.config.ai, snap.model, snap.effort));
+            if (snap.project) add('project', tildePath(snap.project));
+            add('shell', noted.get('shell') ?? (cwdNow() !== undefined ? tildePath(cwdNow()!) : undefined));
+            add('Project instructions', noted.get('Project instructions'));
+            add('memory', noted.get('memory'));
+            return out;
+          })();
+          const headScreens: ChatHeadScreen[] = (() => {
+            const items: ChatHeadScreen[] = screen.map((it) => ({ label: it.label, ...(it.focus ? { focus: it.focus } : {}) }));
+            const focusedKey = lastFocusedRef.current;
+            let currentAt = focusedKey ? items.findIndex((s) => s.focus?.screen === focusedKey) : -1;
+            if (currentAt < 0) currentAt = items.findIndex((s) => !!s.focus);
+            return items.map((s, i) => (i === currentAt ? { ...s, current: true } : s));
+          })();
+          const head = where ? { where, open: headOpen, details: headDetails, screens: headScreens } : null;
           // The mini key dialog draws over the screen that holds the keys: the btw
           // dialog and the fullscreen viewer draw their own copy over it instead.
           const keyHelpOnChat = keyHelp
@@ -5609,7 +5694,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             && !(diffOpenRef.current && diffFullRef.current)
             && !(layout !== 'panel' && !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal);
           const chatProps: Record<string, unknown> = {
-            width, height, theme: host.config.theme, keyHelp: keyHelpOnChat, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
+            width, height, theme: host.config.theme, keyHelp: keyHelpOnChat, messages: chatFate ? [...headNotes.visible, { role: 'note', content: chatFate }] : headNotes.visible, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
             // where `Esc again to exit` is.
             armedHint: (host.services as { armedHint?: string }).armedHint ?? '',
@@ -5638,8 +5723,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Where `!` / `!!` will run, for the hint row in shell mode — the brain's
             // shell directory, read from its engine state.
             shellCwd: bangLevel && cwdNow() !== undefined ? tildePath(cwdNow()!) : '',
-            // The "where it is" note line at the top of what is drawn.
-            where,
+            // The sticky head strip at the top of the conversation column.
+            head,
+            headKey: head ? host.keyCap('headInfo') : '',
             // How much runs without a y/n — said on the hint line, so the mode is never
             // a hidden state, while an answer is coming as much as between turns.
             // `autoRun` (the person's `shell.autoRun`, read per draw) changes what `all`
@@ -5768,11 +5854,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
             // By the delivery's own rule (`queueWait`), with the queue's held flag.
             queueWaits: queued.length && snap.busy === 'turn' ? queueWait(queued, queued.length - 1, (q) => q.image === true, snap.held === true) : null,
-            // The title names what is on screen — the items' labels.
-            subject: contextTitle(screen),
             // The model this conversation runs, after the chat's own name, with the
-            // thinking level it sends beside it; the subject — or the watch's path, or
-            // the pager's title (the shell's command) — follows it after ` · `.
+            // thinking level it sends beside it; the watch's path or the pager's title
+            // (the shell's command) follows it after ` · `.
             model: modelMark(host.config.ai, snap.model, snap.effort),
             elapsed: elapsedMs, emptyNotice, toolCount, completion, continueOffer,
             // What the turn has cost so far, as the provider reported it (0 — nothing
@@ -5839,6 +5923,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The measures the keys read: whether `/diff`'s panel is drawn, and the width the
           // conversation's rows are laid out at.
           const room = chatRoom(chatProps as unknown as Parameters<typeof chatRoom>[0]);
+          headLayoutRef.current = room.headLayout;
           // The chat's frame in terminal coordinates, for the pointer's press (above).
           chatRectRef.current = layout === 'panel'
             ? (dock && !dock.collapsed ? dock.panel : null)

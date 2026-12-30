@@ -63,7 +63,15 @@ const ask = async (model: ScriptedModel, ui: UI, text: string) => {
   await settle();
 };
 // A note is one row: wait for the render that draws it, and hold it to exactly one.
+// The model note lives in the head strip's details (opened with `i`), not the transcript.
 const noteOnce = async (ui: UI, text: string) => {
+  if (text.startsWith('model: ')) {
+    const detail = `· model  ${text.slice('model: '.length)}`;
+    if (!ui.backend.lastFrame.includes('· on screen')) await ui.press('i');
+    await settleUntil(() => said(ui, detail) === 1);
+    expect(said(ui, detail)).toBe(1);
+    return;
+  }
   await settleUntil(() => said(ui, text) === 1);
   expect(said(ui, text)).toBe(1);
 };
@@ -394,7 +402,7 @@ test('the model picker follows the model pick with the effort panel, and both no
   await ui.press('return');
   await noteOnce(ui, 'model: think-model');
   await noteOnce(ui, 'effort: low');
-  expect(said(ui, 'model: think-model')).toBe(1);
+  expect(said(ui, '· model  think-model')).toBe(1);
   expect(said(ui, 'effort: low')).toBe(1);
   expect(ui.backend.lastFrame).not.toContain('Flow Assist · Effort');
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (think-model · low)');
@@ -439,7 +447,9 @@ test('a shape model with no default level is asked for its effort too', async ()
   expect(detailFg(ui, 'default (the model\'s own)', 'no thinking field')).toBe(hostColour('dark', 'chat', 'ok'));
   await ui.press('return'); // the reset row — the model's own
   await noteOnce(ui, 'effort: default');
-  expect(said(ui, 'model: shape-model')).toBe(1);
+  await ui.press('i');
+  await settleUntil(() => said(ui, '· model  shape-model') === 1);
+  expect(said(ui, '· model  shape-model')).toBe(1);
   // No level is named anywhere, so the mark names the model alone — no `·`.
   const title = ui.backend.lastFrame.split('\n').find((l) => l.includes('ƒ Flow Assist'));
   expect(title).toContain('ƒ Flow Assist (shape-model)');
