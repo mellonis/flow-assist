@@ -1,10 +1,10 @@
 // The chat's `/pipeline`, `/schedule` and `/triggers`: what the words after a command
 // mean, which client verb they call, and the one note the person reads back. The brain
-// holds the files and the ledger and nothing here writes one — `/pipeline disable` and
-// `enable` are the person's own `pipelines.disabled` list, written through the same
-// writer `config set` uses. Every answer is for the person: nothing said here reaches
-// the model, and the chat draws it as a note (a refusal as its error line).
-import { setConfigValue } from '../config/load.js';
+// holds the files, the config and the ledger and nothing here writes one: every write —
+// `/pipeline disable` and `enable` over the person's `pipelines.disabled` list included —
+// is a daemon verb, written there through the same writer `config set` uses. Every answer
+// is for the person: nothing said here reaches the model, and the chat draws it as a note
+// (a refusal as its error line).
 import { paramsText, type AgentSource } from './agent-file.js';
 import type { FoundAgent } from './agent-find.js';
 import type { ArgSpec, PipelineDef, PipelineEntry } from './pipeline-defs.js';
@@ -19,14 +19,15 @@ export type CommandAnswer = { note: string } | { refused: string };
 
 // The verbs the three commands speak, as each command needs them: the brain's client, or
 // a test's own.
-export type PipelineVerbs = Pick<BrainClient, 'pipelineList' | 'pipelineDetail' | 'pipelineRun'>;
+export type PipelineVerbs = Pick<BrainClient, 'pipelineList' | 'pipelineDetail' | 'pipelineRun' | 'pipelineEnable' | 'pipelineDisable'>;
 export type ScheduleVerbs = Pick<BrainClient, 'scheduleList' | 'scheduleAdd' | 'schedulePause' | 'scheduleResume' | 'scheduleRemove'>;
 export type TriggerVerbs = Pick<BrainClient, 'triggersList' | 'triggersPause' | 'triggersResume'>;
 
 // Where the chat is when `/pipeline` runs: the project the session lives in — where the
 // definitions are read and the run starts; absent, the person's and the plugins'
-// definitions are read and the run has no project — and the person's config, where the
-// disable/enable lever is written.
+// definitions are read and the run has no project — and the person's config as the chat
+// holds it, read for the state words a listing and a detail draw (the writes go through
+// the daemon's own verbs).
 export interface PipelineCommandEnv {
   project?: string;
   config: Record<string, unknown>;
@@ -34,6 +35,32 @@ export interface PipelineCommandEnv {
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+
+// The words of a line as typed: whitespace separates them, and a quoted span (`"a b"`,
+// `k="a b"`) stays one word with its quotes taken away — an argument's value may hold a
+// space without a second syntax.
+export function splitWords(raw: string): string[] {
+  const words: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  let open = false;
+  for (const ch of raw) {
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; open = true; continue; }
+    if (/\s/.test(ch)) {
+      if (open) { words.push(cur); cur = ''; open = false; }
+      continue;
+    }
+    cur += ch;
+    open = true;
+  }
+  if (open) words.push(cur);
+  return words;
+}
 
 // ─── the words ───────────────────────────────────────────────────────────────
 
@@ -47,10 +74,11 @@ export type PipelineLine =
 
 // The words after `/pipeline`: the verb first (`list` when none is given), then what the
 // verb takes. `status` and `show` are one read. `run` takes a pipeline name, `k=v`
-// arguments (split at the first `=`) and `--dry-run`; a word starting with `-` that is
-// not that flag is refused by name.
+// arguments (split at the first `=`, a quoted value may hold a space) and `--dry-run`,
+// which stands anywhere on the line; a word starting with `-` that is not that flag is
+// refused by name.
 export function parsePipelineLine(raw: string): PipelineLine {
-  const words = raw.trim().split(/\s+/).filter(Boolean);
+  const words = splitWords(raw);
   const verb = (words[0] ?? 'list').toLowerCase();
   const rest = words.slice(1);
   const one = (what: string): string | { refused: string } =>
@@ -95,24 +123,47 @@ export type ScheduleLine =
   | { kind: 'bad'; refused: string };
 
 // The words after `/schedule`: the verb first (`list` when none is given). `add` keeps
-// the rest of the line as typed — those are the CLI's own words (`scheduleSpecFromArgs`).
-export function parseScheduleLine(raw: string): ScheduleLine {
-  const words = raw.trim().split(/\s+/).filter(Boolean);
+// the rest of the line as the CLI's own words (`scheduleSpecFromArgs`), with a cron line
+// typed as its five fields joined back into one word (`addWords`).
+export function parseScheduleWords(raw: string): ScheduleLine {
+  const words = splitWords(raw);
   const verb = (words[0] ?? 'list').toLowerCase();
   const rest = words.slice(1);
   if (verb === 'list') return rest.length ? { kind: 'bad', refused: '/schedule list takes no more words' } : { kind: 'list' };
-  if (verb === 'add') return rest.length ? { kind: 'add', words: rest } : { kind: 'bad', refused: '/schedule add takes a line and a pipeline — /schedule add <line> <pipeline>' };
+  if (verb === 'add') return rest.length ? { kind: 'add', words: addWords(rest) } : { kind: 'bad', refused: '/schedule add takes a line and a pipeline — /schedule add <line> <pipeline>' };
   if (verb === 'pause' || verb === 'resume' || verb === 'remove') {
     return rest.length === 1 ? { kind: verb, id: rest[0]! } : { kind: 'bad', refused: `/schedule ${verb} takes one entry id` };
   }
   return { kind: 'bad', refused: `/schedule takes list, add, pause, resume or remove — not «${words[0]}»` };
 }
 
+// The words of a `/schedule add`: the flags stay their own words, and the positional
+// words become the CLI's — the cron line as one word (the person types its five fields
+// apart), the pipeline after it. `--at` and `--every` name their own kind, so their words
+// pass through as typed. A flag the builder does not know starts with `-` and passes
+// through, to be refused by name there.
+const VALUE_FLAGS = new Set(['-p', '--project', '--tz', '--arg', '--id', '--at', '--every']);
+const BARE_FLAGS = new Set(['--dry-run', '--no-catch-up']);
+
+function addWords(words: readonly string[]): string[] {
+  if (words.includes('--at') || words.includes('--every')) return [...words];
+  const positionals: string[] = [];
+  const flags: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (VALUE_FLAGS.has(w)) { flags.push(w, ...(i + 1 < words.length ? [words[i + 1]!] : [])); i += 1; continue; }
+    if (BARE_FLAGS.has(w) || w.startsWith('-')) { flags.push(w); continue; }
+    positionals.push(w);
+  }
+  const line = positionals.length > 2 ? [positionals.slice(0, -1).join(' '), positionals.at(-1)!] : positionals;
+  return [...line, ...flags];
+}
+
 export type TriggersLine = { kind: 'list' } | { kind: 'pause'; rule: string } | { kind: 'resume'; rule: string } | { kind: 'bad'; refused: string };
 
 // The words after `/triggers`: the verb first (`list` when none is given), then the rule.
 export function parseTriggersLine(raw: string): TriggersLine {
-  const words = raw.trim().split(/\s+/).filter(Boolean);
+  const words = splitWords(raw);
   const verb = (words[0] ?? 'list').toLowerCase();
   const rest = words.slice(1);
   if (verb === 'list') return rest.length ? { kind: 'bad', refused: '/triggers list takes no more words' } : { kind: 'list' };
@@ -139,20 +190,6 @@ function offOf(entry: PipelineEntry, config: Record<string, unknown>): 'you' | '
 }
 
 const STATE_WORD: Record<'you' | 'file', string> = { you: 'state: off by you', file: 'state: off in the file' };
-
-// The pipeline's name goes into (disable) or comes out of (enable) the person's
-// `pipelines.disabled` list, written through the writer `config set` uses. The definition
-// file is never edited: its own `disabled: true` stands whatever the list says.
-export function setPipelineDisabled(config: Record<string, unknown>, rawName: string, off: boolean): { ok: true } | { refused: string } {
-  const verb = off ? 'disable' : 'enable';
-  const name = rawName.trim();
-  if (!name) return { refused: `/pipeline ${verb} takes a pipeline name` };
-  const cur = disabledNames(config);
-  const next = off ? (cur.includes(name) ? cur : [...cur, name]) : cur.filter((x) => x !== name);
-  if (next.length === cur.length) return { ok: true };
-  const set = setConfigValue(config, 'pipelines.disabled', next, { scope: 'saved' });
-  return set.ok ? { ok: true } : { refused: `/pipeline ${verb}: ${set.error}` };
-}
 
 // ─── the notes ───────────────────────────────────────────────────────────────
 
@@ -229,7 +266,7 @@ export function runRow(r: RunRow): string {
   if (r.dryRun) parts.push('rehearsal');
   if (r.verdict === 'outcome') {
     const summary = r.summary ? ` «${cut(oneLine(r.summary), 80)}»` : '';
-    parts.push(`outcome ${r.outcomeStatus ?? 'done'}${summary}`);
+    parts.push(`${r.outcomeStatus ? `outcome ${r.outcomeStatus}` : 'outcome'}${summary}`);
   } else if (r.verdict === 'stopped') parts.push('stopped');
   else if (r.verdict === 'cancelled') parts.push('cancelled');
   else parts.push('open');
@@ -306,28 +343,42 @@ export async function pipelineCommand(client: PipelineVerbs, arg: string, env: P
     if (!result.ok) return { refused: result.message };
     return { note: `pipeline ${line.name} started${line.dryRun ? ' as a rehearsal' : ''} — session ${result.sessionId}` };
   }
+  // The person's lever over a pipeline: the definition is read first — the list names
+  // pipelines that exist — then the daemon writes the list. The answer is worded from the
+  // definition the read gave: `enable` takes the name out of the list, and a definition
+  // that says `disabled: true` stays off in its own file.
   const off = line.kind === 'disable';
-  const set = setPipelineDisabled(env.config, line.name, off);
-  if ('refused' in set) return set;
+  const reply = await client.pipelineDetail(line.name, env.project);
+  if ('refused' in reply) return { refused: reply.refused };
+  const fate = off ? await client.pipelineDisable(line.name, env.project) : await client.pipelineEnable(line.name, env.project);
+  if ('refused' in fate) return { refused: fate.refused };
+  if (off) return { note: `pipeline ${line.name} is off: pipelines.disabled names it` };
   return {
-    note: off
-      ? `pipeline ${line.name} is off: pipelines.disabled names it`
+    note: reply.entry.def?.disabled
+      ? `pipeline ${line.name} is off in the file: pipelines.disabled does not name it, and its definition says disabled: true`
       : `pipeline ${line.name} is on: pipelines.disabled does not name it`,
   };
 }
 
+// Where `/schedule add` runs: the session's project, the default an `add` carries when the
+// line names none (`-p/--project`). Absent, the entry has no project.
+export interface ScheduleCommandEnv {
+  project?: string;
+}
+
 // `/schedule list|add|pause|resume|remove`. `add` speaks the CLI's own words
-// (`scheduleSpecFromArgs`) and hands the entry to the daemon's `scheduleAdd`; pause and
-// resume write the person's own `schedules.disabled` list through the daemon, never the
-// shared entry file.
-export async function scheduleCommand(client: ScheduleVerbs, arg: string): Promise<CommandAnswer> {
-  const line = parseScheduleLine(arg);
+// (`scheduleSpecFromArgs`) and hands the entry to the daemon's `scheduleAdd`, defaulting
+// the project to the session's when the line names none; pause and resume write the
+// person's own `schedules.disabled` list through the daemon, never the shared entry file.
+export async function scheduleCommand(client: ScheduleVerbs, arg: string, env: ScheduleCommandEnv = {}): Promise<CommandAnswer> {
+  const line = parseScheduleWords(arg);
   if (line.kind === 'bad') return { refused: line.refused };
   if (line.kind === 'list') return { note: scheduleListNote(await client.scheduleList()) };
   if (line.kind === 'add') {
     const parsed = scheduleSpecFromArgs(line.words);
-    if (!parsed.ok) return { refused: parsed.refused };
-    const added = await client.scheduleAdd(parsed.spec);
+    if (!parsed.ok) return { refused: `/schedule add: ${parsed.refused}` };
+    const spec = parsed.spec.project === undefined && env.project !== undefined ? { ...parsed.spec, project: env.project } : parsed.spec;
+    const added = await client.scheduleAdd(spec);
     return 'refused' in added ? { refused: added.refused } : { note: `schedule ${added.id} added` };
   }
   const fate: WriteOutcome = line.kind === 'pause' ? await client.schedulePause(line.id)

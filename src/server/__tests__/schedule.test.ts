@@ -398,6 +398,48 @@ test('pause writes the id into schedules.disabled and the entry shows off by you
   expect((rig.config.schedules as { disabled?: string[] } | undefined)?.disabled).toEqual([added.id]);
 });
 
+// The person's own lever over a pipeline: `pipelines.disabled` written through the daemon's
+// verb, the same writer `config set` uses. A second disable names the pipeline once, the
+// definition file is never edited, the door refuses a run the list names, and a name no
+// definition carries is refused in the verb's own words, writing nothing.
+test('the pipeline lever writes pipelines.disabled through the daemon, idempotently, and refuses an unknown name', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('lever-agent');
+  const file = personPipeline('lever-pipeline', 'lever-agent');
+  const offInFile = personPipeline('lever-off-in-file', 'lever-agent', ['disabled: true']);
+
+  expect(await client.pipelineDisable('lever-pipeline')).toEqual({ ok: true });
+  // The person's own config carries the name, on disk and on the live object.
+  expect(rig.config.pipelines).toEqual({ disabled: ['lever-pipeline'] });
+  const saved = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as { pipelines?: { disabled?: string[] } };
+  expect(saved.pipelines?.disabled).toEqual(['lever-pipeline']);
+  // A second disable names it once: the list holds no duplicate.
+  expect(await client.pipelineDisable('lever-pipeline')).toEqual({ ok: true });
+  expect(rig.config.pipelines).toEqual({ disabled: ['lever-pipeline'] });
+  // The definition file is never edited, and the door refuses a run the list names.
+  expect(fs.readFileSync(file, 'utf8')).not.toContain('disabled');
+  const ran = await client.pipelineRun('lever-pipeline', {});
+  expect(ran).toEqual({ ok: false, reason: 'disabled', message: 'the pipeline «lever-pipeline» is disabled by pipelines.disabled' });
+
+  // Enable takes the name out of the list; a definition that says `disabled: true` stays
+  // off in its own file whatever the list says.
+  expect(await client.pipelineEnable('lever-pipeline')).toEqual({ ok: true });
+  expect(rig.config.pipelines).toEqual({ disabled: [] });
+  expect(await client.pipelineEnable('lever-off-in-file')).toEqual({ ok: true });
+  expect(rig.config.pipelines).toEqual({ disabled: [] });
+  expect(fs.readFileSync(offInFile, 'utf8')).toContain('disabled: true');
+  const detail = await client.pipelineDetail('lever-off-in-file');
+  if ('refused' in detail) throw new Error(detail.refused);
+  expect(detail.entry.def?.disabled).toBe(true);
+
+  // A name no definition carries is refused in the verb's own words and writes nothing.
+  expect(await client.pipelineDisable('no-such-pipeline')).toEqual({ refused: 'pipelineDisable: no pipeline named «no-such-pipeline»' });
+  expect(await client.pipelineEnable('no-such-pipeline')).toEqual({ refused: 'pipelineEnable: no pipeline named «no-such-pipeline»' });
+  expect(rig.config.pipelines).toEqual({ disabled: [] });
+});
+
 test('resume clears the pause and advances nextAt past now', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'never runs' }]);

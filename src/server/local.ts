@@ -122,6 +122,13 @@ const aboveOf = (rows: readonly RowData[]): { above?: string[] } => {
   return above ? { above } : {};
 };
 
+// The pipeline names the person's own settings turn off: `pipelines.disabled`, read as
+// the list the door reads it.
+const disabledPipelinesOf = (config: Record<string, unknown>): readonly string[] => {
+  const raw = (config as { pipelines?: { disabled?: unknown } }).pipelines?.disabled;
+  return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
+};
+
 // Two reads of one conversation's ask say the same thing: the same kind, the same words
 // and the same node and path (the event carries no path, but a second child at the same
 // depth asking the same words is a different wait).
@@ -950,6 +957,33 @@ export class LocalBrainClient implements BrainClient {
   async pipelineCanRun(name: string, project?: string): Promise<CanRun> {
     const caller: PipelineCaller = { kind: 'person', ...(project !== undefined ? { project } : {}) };
     return canRunPipeline(this.pipelineDoor(project), caller, name);
+  }
+
+  // The person's own lever over a pipeline: `pipelines.disabled` in their config, written
+  // through the writer `config set` uses. The definition is looked up first — in the
+  // project named, else among the person's and the plugins' own — and a name none carries
+  // is refused in the verb's own words, writing nothing: the list names pipelines that
+  // exist. The definition file is never edited; its own `disabled: true` stands whatever
+  // the list says.
+  async pipelineDisable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.setPipelineOff('pipelineDisable', name, project, true);
+  }
+
+  async pipelineEnable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.setPipelineOff('pipelineEnable', name, project, false);
+  }
+
+  private setPipelineOff(verb: string, raw: string, project: string | undefined, off: boolean): WriteOutcome {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name) return { refused: `${verb}: a name is required` };
+    const config = this.brain.config();
+    const found = findPipelines({ config, cwd: project ?? null, plugins: this.agentPlugins() });
+    if (!found.pipelines.some((p) => p.name === name)) return { refused: `${verb}: no pipeline named «${name}»` };
+    const cur = disabledPipelinesOf(config);
+    const next = off ? (cur.includes(name) ? cur : [...cur, name]) : cur.filter((x) => x !== name);
+    if (next.length === cur.length) return { ok: true };
+    const set = setConfigValue(config, 'pipelines.disabled', next, { scope: 'saved' });
+    return set.ok ? { ok: true } : { refused: `${verb}: ${set.error}` };
   }
 
   // The trigger engine's own start: a plugin's structured event names a rule, and this

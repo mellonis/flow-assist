@@ -3757,16 +3757,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The person's own words for the pipelines, the schedules that start them
                 // and the trigger bindings: nothing is sent, and each answer is a note (a
                 // refusal the chat's error line), read through the brain's client verbs.
-                // A `list` answers with the rows the pipeline desk's tab draws.
+                // A `list` answers with the rows the pipeline desk's tab draws. The
+                // answer belongs to the conversation that asked (the target is taken
+                // before the call), and a brain that is gone runs nothing here.
+                if (client.connection !== 'up') { setError(brainLostLine(client.connection) ?? 'the brain is gone'); return; }
                 setField('');
+                const t = target();
+                const project = snap.project ? { project: snap.project } : {};
                 const answer = name === 'pipeline'
-                  ? pipelineCommand(client, arg, { ...(snap.project ? { project: snap.project } : {}), config: host.config })
+                  ? pipelineCommand(client, arg, { ...project, config: host.config })
                   : name === 'schedule'
-                    ? scheduleCommand(client, arg)
+                    ? scheduleCommand(client, arg, project)
                     : triggersCommand(client, arg);
                 void answer.then((a) => {
                   if ('refused' in a) setError(redactSecrets(a.refused));
-                  else void target().note(a.note);
+                  else void t.note(a.note);
                   host.notify();
                 }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
                 return;

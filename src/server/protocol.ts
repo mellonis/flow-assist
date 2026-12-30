@@ -1206,6 +1206,14 @@ export interface BrainClient {
   // Whether the person may run the pipeline now, in `project` when one is named: the door's
   // answer with its reason — a disabled pipeline, an untrusted agent file, a full lane.
   pipelineCanRun(name: string, project?: string): Promise<CanRun>;
+  // The person's own lever over a pipeline: `pipelines.disabled` in their config, written
+  // through the same writer `config set` uses. `disable` names the pipeline in the list,
+  // `enable` takes it out; the definition file is never edited, so its own `disabled: true`
+  // stands whatever the list says. The definition is looked up first — in `project` when
+  // one is named, else among the person's and the plugins' own — and a name no definition
+  // carries is refused in the verb's own words, writing nothing.
+  pipelineEnable(name: string, project?: string): Promise<WriteOutcome>;
+  pipelineDisable(name: string, project?: string): Promise<WriteOutcome>;
   // A trigger for a live chain: the source fired again while its run works. The message
   // lands in that run (mid-turn or at its next boundary, as a message framed as data) and
   // never starts a twin. A key with no live run refuses in the trigger's own words — the

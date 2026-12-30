@@ -765,8 +765,8 @@ export function scheduleSpecFromArgs(args: readonly string[]): { ok: true; spec:
     return {
       ok: false,
       refused: byKind
-        ? 'schedule add takes a pipeline after --at/--every — schedule add --at <instant> <pipeline>'
-        : 'schedule add takes a cron line and a pipeline — schedule add <line> <pipeline>',
+        ? 'a pipeline is needed after --at/--every — schedule add --at <instant> <pipeline>'
+        : 'a cron line and a pipeline are needed — schedule add <line> <pipeline>',
     };
   }
   const pipeline = byKind ? parsed.positional[0]! : parsed.positional[1]!;

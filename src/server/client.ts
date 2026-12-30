@@ -1077,6 +1077,17 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
+  // A pipeline's own lever is an action, like a schedule's pause: it goes out once and
+  // answers the write family's fate — applied, or refused in the brain's own words (a
+  // name no definition carries, a list the settings file would not take).
+  pipelineEnable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineEnable', { op: 'pipelineEnable', name, ...(project === undefined ? {} : { project }) });
+  }
+
+  pipelineDisable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineDisable', { op: 'pipelineDisable', name, ...(project === undefined ? {} : { project }) });
+  }
+
   // The pickup sweep: an action — the daemon resumes the open runs and names the sessions.
   // A frame that dies with the connection is never repeated: a second sweep after a
   // reconnect finds the resumed runs live and leaves them alone.

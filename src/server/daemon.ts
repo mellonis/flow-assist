@@ -1216,6 +1216,22 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n, { can: redactDeep(can) });
             return;
           }
+          case 'pipelineEnable':
+          case 'pipelineDisable': {
+            // The person's own lever over a pipeline writes their `pipelines.disabled`
+            // list; the brain looks the definition up in the project the caller names (or
+            // among the person's and the plugins' own) and refuses a name none carries,
+            // writing nothing. Its words leave this process redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, `${req.op}: a name is required`); return; }
+            if (req.project !== undefined && (typeof req.project !== 'string' || !req.project.trim())) { refuse(peer, n, `${req.op}: a project must be a directory path`); return; }
+            const project = typeof req.project === 'string' ? req.project : undefined;
+            const fate = req.op === 'pipelineDisable'
+              ? await hub!.pipelineDisable(req.name, project)
+              : await hub!.pipelineEnable(req.name, project);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'pipelineRecover': {
             // The pickup sweep: the brain resumes the open pipeline runs from its own
             // record, under its own voice. The reply names the sessions it resumed, or the

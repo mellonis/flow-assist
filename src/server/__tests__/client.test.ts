@@ -988,6 +988,32 @@ test('triggers list, pause and resume cross the wire, and a malformed list is re
   await expect(bad).rejects.toThrow('triggersList: the daemon answered without the triggers');
 });
 
+// The person's own lever over a pipeline is an action, like a schedule's pause: the name
+// and the project ride the frame, the daemon's refusal crosses in its own words, and the
+// bare `ok` is the applied write.
+test('the pipeline lever verbs cross the wire: enable and disable carry the name and keep the brain\'s words', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const off = client.pipelineDisable('release-notes', '/proj');
+  const on = client.pipelineEnable('gone');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'pipelineEnable'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string } & Record<string, unknown>)
+    .filter((f) => f.op === 'pipelineDisable' || f.op === 'pipelineEnable');
+  expect(sent.map((f) => f.op)).toEqual(['pipelineDisable', 'pipelineEnable']);
+  expect(sent[0]).toMatchObject({ name: 'release-notes', project: '/proj' });
+  expect(sent[1]).toMatchObject({ name: 'gone' });
+  expect(sent[1]!.project).toBeUndefined();
+  conns[0]!.say({ n: sent[0]!.n, ok: true });
+  conns[0]!.say({ n: sent[1]!.n, ok: false, error: 'pipelineEnable: no pipeline named «gone»' });
+  expect(await off).toEqual({ ok: true });
+  expect(await on).toEqual({ refused: 'pipelineEnable: no pipeline named «gone»' });
+});
+
 test('the pipeline door verbs cross the wire: list, detail, run, canRun and the pipeline filter', async () => {
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);
