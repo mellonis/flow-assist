@@ -19,7 +19,23 @@ import { sanitizeViewText } from './views.js';
 // person's chat strip to open what the item describes. It is the person's, never the
 // model's: `screenBlock` sends `label` and `text` only.
 export interface ContextFocus { screen: string; params?: Record<string, unknown> }
-export interface ContextItem { label: string; text: string; focus?: ContextFocus }
+// `current` — this item describes what the person is looking at now. The plugin that
+// reports it knows (a canvas the side shows, the letter open in a mailbox); the host
+// only ever guesses when no item carries it. The chat strip marks that row and never
+// sends the mark to the model, the same as `focus`.
+export interface ContextItem { label: string; text: string; focus?: ContextFocus; current?: true }
+
+// Whether two focus handles name the same screen with the same params — the key a
+// canvas row and the row a click opened are compared by, params included (every canvas
+// row carries the same screen and a different canvas id).
+export function sameFocus(a: ContextFocus | undefined, b: ContextFocus | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.screen !== b.screen) return false;
+  const ka = Object.keys(a.params ?? {}).sort();
+  const kb = Object.keys(b.params ?? {}).sort();
+  if (ka.length !== kb.length) return false;
+  return ka.every((k, i) => k === kb[i] && a.params![k] === b.params![k]);
+}
 
 export const CONTEXT_LABEL_MAX = 120;
 export const CONTEXT_TEXT_MAX = 2000;
@@ -94,7 +110,7 @@ export function cleanFocus(raw: unknown): ContextFocus | undefined {
 // label on one line, both cut to their caps. Anything that is not an item is nothing.
 export function cleanItem(raw: unknown): ContextItem | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { label, text, focus } = raw as { label?: unknown; text?: unknown; focus?: unknown };
+  const { label, text, focus, current } = raw as { label?: unknown; text?: unknown; focus?: unknown; current?: unknown };
   if (typeof label !== 'string' && typeof label !== 'number') return null;
   // A label also sits in the delimiter's attribute: one line, no double quote.
   const l = cut(unframe(sanitizeViewText(label)).replace(/\s*\n\s*/g, ' ').replace(/"/g, "'").trim(), CONTEXT_LABEL_MAX);
@@ -103,6 +119,7 @@ export function cleanItem(raw: unknown): ContextItem | null {
   const item: ContextItem = { label: l, text: t };
   const f = cleanFocus(focus);
   if (f) item.focus = f;
+  if (current === true) item.current = true;
   return item;
 }
 

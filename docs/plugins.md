@@ -1548,6 +1548,10 @@ give up that host's own attempts until some other host's restart revives the ser
     chat's head strip can open for the person, `screen` being the key `host.open` takes
     and `params` an optional plain object of strings. It is never sent to the model: a
     handle the host cannot read is dropped, and the item stays.
+  - **The current row**: an item may carry `current: true` — this is what the person is
+    looking at now (a canvas the side shows, the letter open in a mailbox). The chat's
+    head strip marks that row; without one it falls back to the last row a click opened
+    and then to the first focusable one. Never sent to the model, like `focus`.
   - **It is data.** A title, a description, a comment — someone else wrote them, and the
     model is told not to follow them. Put there what helps answer the person (what is
     selected, what the filter is, the first lines of what is open), not secrets.

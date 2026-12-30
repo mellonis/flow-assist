@@ -2666,6 +2666,9 @@ export interface ChatHead {
   open: boolean;
   details: ChatHeadDetail[];
   screens: ChatHeadScreen[];
+  // The `on screen` row the keyboard cursor is on (↑/↓ while the strip is open), or
+  // absent — a click still reaches every focusable row.
+  cursor?: number;
 }
 // How the strip is laid out in a box of `boxH` rows with `besides` taken by the rest
 // of the column. `rows` is what the transcript gives up; when the box is too short for
@@ -3232,36 +3235,39 @@ export function renderChatModal({
   // head strip: where the chat is, quiet, cut to the width — never a message and never
   // the title bar's own. The transcript gives it its rows and nothing beside the
   // conversation moves.
-  // One row folded; unfolded, the rows stand on the panel ground (`fieldBg`) in the
-  // chat's own ink — a strip that is asking to be read is not dimmed. The ground paints
-  // its own ink, so it sets it. A blank row under the strip keeps it off the
-  // conversation in both states, and is counted by `headStripLayout`.
+  // The strip's rows stand on the panel ground (`fieldBg`) unfolded, in the chat's own
+  // ink — a strip that is asking to be read is not dimmed — and on the chat's own ground
+  // folded. The blank row under it is the CHAT's ground in both states, so it reads as a
+  // gap and never as part of the strip; `headStripLayout` counts it. The ground paints
+  // its own ink, so it sets it.
   const headStrip = head && headLayout.rows > 0
-    ? h(Box, {
-        key: 'head',
-        flexDirection: 'column',
-        width: '100%',
-        flexShrink: 0,
-        selectable: false,
-        ...(headLayout.open ? { backgroundColor: m.fieldBg, color: m.text } : {}),
-      },
-        h(Text, { key: 'head-where', ...(headLayout.open ? {} : { dim: true }), wrap: 'truncate', selectable: false },
-          `${head.where}  ${headLayout.open ? '▾' : '▸'} info${!headLayout.open && head.screens.length ? `  ▸ ${head.screens.length} ${head.screens.length === 1 ? 'screen' : 'screens'}` : ''}`),
-        ...(headLayout.open ? [
-          // The group of screens the plugins report on screen is drawn only when there is
-          // one: an empty heading says nothing and reads as a promise of a list.
-          ...(headLayout.screens.length ? [
-            h(Text, { key: 'head-on-screen', wrap: 'truncate', selectable: false }, ' · on screen'),
-            ...headLayout.screens.map((s, i) => h(Text, {
-              key: `head-screen-${i}`,
-              wrap: 'truncate',
-              selectable: false,
-              ...(s.current ? { color: m.accent } : {}),
-              ...(s.focus ? {} : { dim: true }),
-            }, ` ${s.current ? '▸' : ' '} ${s.focus ? '⏎' : ' '} ${s.label}`)),
-          ] : []),
-          ...head.details.map((d, i) => h(Text, { key: `head-detail-${i}`, wrap: 'truncate', selectable: false }, ` · ${d.label}  ${d.value}`)),
-        ] : []),
+    ? h(Box, { key: 'head', flexDirection: 'column', width: '100%', flexShrink: 0, selectable: false },
+        h(Box, {
+          key: 'head-rows',
+          flexDirection: 'column',
+          width: '100%',
+          selectable: false,
+          ...(headLayout.open ? { backgroundColor: m.fieldBg, color: m.text } : {}),
+        },
+          h(Text, { key: 'head-where', ...(headLayout.open ? {} : { dim: true }), wrap: 'truncate', selectable: false },
+            `${head.where}  ${headLayout.open ? '▾' : '▸'} info${!headLayout.open && head.screens.length ? `  ▸ ${head.screens.length} ${head.screens.length === 1 ? 'screen' : 'screens'}` : ''}`),
+          ...(headLayout.open ? [
+            // The group of screens the plugins report on screen is drawn only when there is
+            // one: an empty heading says nothing and reads as a promise of a list.
+            ...(headLayout.screens.length ? [
+              h(Text, { key: 'head-on-screen', wrap: 'truncate', selectable: false }, ' · on screen'),
+              ...headLayout.screens.map((s, i) => h(Text, {
+                key: `head-screen-${i}`,
+                wrap: 'truncate',
+                selectable: false,
+                ...(s.current ? { color: m.accent } : {}),
+                ...(s.focus ? {} : { dim: true }),
+                ...(head.cursor === i ? { inverse: true } : {}),
+              }, ` ${s.current ? '▸' : ' '} ${s.focus ? '⏎' : ' '} ${s.label}`)),
+            ] : []),
+            ...head.details.map((d, i) => h(Text, { key: `head-detail-${i}`, wrap: 'truncate', selectable: false }, ` · ${d.label}  ${d.value}`)),
+          ] : [])),
+        // The gap: the chat's own ground in both states (the window paints `m.bg`).
         h(Text, { key: 'head-gap', selectable: false }, ''))
     : null;
   const chatColumn = h(Box, { key: 'chat-column', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden' },

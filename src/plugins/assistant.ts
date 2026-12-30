@@ -59,7 +59,7 @@ import { memoryFilePath } from '../runtime/services/memory.js';
 import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../assistant/workspace.js';
 import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
-import type { ContextItem } from '../assistant/screen-context.js';
+import { sameFocus, type ContextItem } from '../assistant/screen-context.js';
 import { replyForOpen } from '../runtime/screens.js';
 import { ChatTarget } from '../runtime/chat-target.js';
 import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
@@ -1119,7 +1119,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The head strip's folded state and the last screen its rows focused: the strip
           // draws the current screen from that key, else the first focusable row.
           const [headOpen, setHeadOpen] = ui.useState(false);
-          const lastFocusedRef = ui.useRef<string | null>(null);
+          const lastFocusedRef = ui.useRef<{ screen: string; params?: Record<string, unknown> } | null>(null);
+          // The strip's keyboard cursor: the screen row under it while the strip is open,
+          // or -1. ↑/↓ walk the rows and ⏎ opens the one under the cursor.
+          const [headCursor, setHeadCursor] = ui.useState(-1);
           // What the head strip drew in the last frame: the rows and the screens a click
           // maps to (filled from `chatRoom`'s layout on every draw).
           const headLayoutRef = ui.useRef<{ rows: number; open: boolean; screens: ChatHeadScreen[] }>({ rows: 0, open: false, screens: [] });
@@ -1404,12 +1407,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (stripLayout.open && at >= 2 && at < 2 + stripLayout.screens.length) {
                   const focus = stripLayout.screens[at - 2]?.focus;
                   if (focus) {
-                    lastFocusedRef.current = focus.screen;
+                    lastFocusedRef.current = focus;
                     const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
                     const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
                     host.notify();
                     void pending?.then((res) => {
-                      if (res.screen) lastFocusedRef.current = res.screen;
+                      if (res.screen) lastFocusedRef.current = focus;
                       if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
                       host.notify();
                     });
@@ -3784,6 +3787,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setField('');
                 setContextOpen(true);
                 return;
+              case 'info':
+                // `/info` is the head strip's own door: the same rows Ctrl+G unfolds, for a
+                // person who would rather type the word than press the chord. It toggles the
+                // strip and puts the keyboard on its rows (↑/↓, ⏎, Esc) — the field is empty
+                // by the time a command runs, so the strip holds them until Esc folds it.
+                setField('');
+                setHeadOpen((v) => !v);
+                setHeadCursor(-1);
+                host.notify();
+                return;
               case 'usage': {
                 // `/usage [export]`: tokens spent — this session's live line over the
                 // day/model tables. `export` copies the day × model block instead and
@@ -5341,6 +5354,45 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   }
                 }
               }
+              // The head strip's own keys, while it is open on an empty field: ↑/↓ walk
+              // the `on screen` rows, ⏎ opens the one under the cursor — the keyboard way
+              // to what a click does — and Esc folds the strip back. The list is what
+              // `chatRoom` drew last frame, so the cursor never names a row the strip does
+              // not show. While it is open the field is empty and the strip holds these
+              // keys, so opening it is handing it the keyboard (`headInfo`).
+              if (headOpen && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()
+                && (key.name === 'up' || key.name === 'down' || key.name === 'escape' || (key.name === 'return' && !key.ctrl && !key.meta))) {
+                if (key.name === 'escape') {
+                  setHeadOpen(false);
+                  setHeadCursor(-1);
+                  host.notify();
+                  return true;
+                }
+                const rows = headLayoutRef.current.screens;
+                if (rows.length && (headCursor >= 0 || key.name !== 'return')) {
+                  if (key.name === 'return') {
+                    const focus = rows[headCursor]?.focus;
+                    if (focus) {
+                      lastFocusedRef.current = focus;
+                      const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
+                      const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
+                      host.notify();
+                      void pending?.then((res) => {
+                        if (res.screen) lastFocusedRef.current = focus;
+                        if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
+                        host.notify();
+                      });
+                      return true;
+                    }
+                    return false;
+                  }
+                  const step = key.name === 'down' ? 1 : -1;
+                  const at = headCursor < 0 ? (step === 1 ? 0 : rows.length - 1) : (headCursor + step + rows.length) % rows.length;
+                  setHeadCursor(at);
+                  host.notify();
+                  return true;
+                }
+              }
               // ── Esc: a turn (or a `!command`) running and still stoppable → stop it, on
               // the FIRST press. The claim is `snap.canStop` — the field the hint row
               // draws — never `snap.busy`: a run that goes on after its abort holds NO
@@ -5454,6 +5506,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // an empty field and no open modal like the keys above.
               if (isKey(host.keys.headInfo ?? [], key) && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()) {
                 setHeadOpen((v) => !v);
+                setHeadCursor(-1);
                 host.notify();
                 return true;
               }
@@ -5679,13 +5732,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return out;
           })();
           const headScreens: ChatHeadScreen[] = (() => {
-            const items: ChatHeadScreen[] = screen.map((it) => ({ label: it.label, ...(it.focus ? { focus: it.focus } : {}) }));
-            const focusedKey = lastFocusedRef.current;
-            let currentAt = focusedKey ? items.findIndex((s) => s.focus?.screen === focusedKey) : -1;
+            const items: ChatHeadScreen[] = screen.map((it) => ({ label: it.label, ...(it.focus ? { focus: it.focus } : {}), ...(it.current ? { current: true as const } : {}) }));
+            // A plugin that knows what the person is looking at marks its own row (`current`);
+            // only when none does does the host fall back to the last row a click opened,
+            // and failing that the first focusable one.
+            let currentAt = items.findIndex((s) => s.current === true);
+            if (currentAt < 0) {
+              const focused = lastFocusedRef.current;
+              currentAt = focused ? items.findIndex((s) => sameFocus(s.focus, focused)) : -1;
+            }
             if (currentAt < 0) currentAt = items.findIndex((s) => !!s.focus);
             return items.map((s, i) => (i === currentAt ? { ...s, current: true } : s));
           })();
-          const head = where ? { where, open: headOpen, details: headDetails, screens: headScreens } : null;
+          const head = where
+            ? { where, open: headOpen, details: headDetails, screens: headScreens, ...(headOpen && headCursor >= 0 && headCursor < headScreens.length ? { cursor: headCursor } : {}) }
+            : null;
           // The mini key dialog draws over the screen that holds the keys: the btw
           // dialog and the fullscreen viewer draw their own copy over it instead.
           const keyHelpOnChat = keyHelp
