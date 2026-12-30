@@ -17,7 +17,9 @@ What each version of flow-assist brought, newest first. The version is the one i
   screen — through the host's screens service. A `chatContext` item may now carry an
   optional `focus: { screen, params }` handle (additive, `HOST_API` stays 4; the canvas
   plugin 0.6.0, eas 0.4.0 and debt 0.7.0 ship it, and debt's ledger is now a declared
-  screen `ui_open("debt")` can open). The frame border is back to `ƒ Flow Assist (model)`.
+  screen `ui_open("debt")` can open; canvas 0.7.0 names `C` in its `entry`, so the start
+  screen lists the key and says when nothing is drawn yet). The frame border is back to
+  `ƒ Flow Assist (model)`.
 
 - **Scopes: a named lens on what a run sees (#185).** A scope file — project
   `.flow-assist/scopes/*.md`, person `~/.config/flow-assist/scopes/*.md`, or a plugin's
