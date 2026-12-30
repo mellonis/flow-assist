@@ -84,10 +84,13 @@ past incident may motivate a rule; keep the rule, drop the incident.
   the contract as its authors read it; a change to the contract below updates
   that page and `examples/notes` in the same commit
   (`src/__tests__/example-notes.e2e.test.ts` runs the example). A change to the
-  contract also re-reads `plugins-available/ops/skills/plugin-{create,migrate}/SKILL.md`:
-  they are a route into the docs, never a restatement of them, and a section name
-  they cite must exist in `docs/plugins.md`
-  (`src/__tests__/plugin-skills.e2e.test.ts` holds the citation and the version numbers).
+  contract also re-reads the `ops` skills that route into the docs —
+  `plugins-available/ops/skills/*/SKILL.md`, each naming the page it routes into
+  (`docs/plugins.md` for `plugin-create` and `plugin-migrate`, `docs/usage.md`
+  for `pipeline-authoring` and `agent-authoring`). They are a route into the
+  docs, never a restatement of them, and a section name one cites must exist in
+  the page it names (`src/__tests__/plugin-skills.e2e.test.ts` holds the
+  citation and the version numbers).
 
 ## Plugin contract — invariants
 

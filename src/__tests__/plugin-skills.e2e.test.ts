@@ -14,25 +14,50 @@ const SKILLS: Array<{ path: string; doc: 'plugins.md' | 'usage.md' }> = [
   { path: path.join(repo, 'plugins-available', 'ops', 'skills', 'plugin-create', 'SKILL.md'), doc: 'plugins.md' },
   { path: path.join(repo, 'plugins-available', 'ops', 'skills', 'plugin-migrate', 'SKILL.md'), doc: 'plugins.md' },
   { path: path.join(repo, 'plugins-available', 'ops', 'skills', 'pipeline-authoring', 'SKILL.md'), doc: 'usage.md' },
+  { path: path.join(repo, 'plugins-available', 'ops', 'skills', 'agent-authoring', 'SKILL.md'), doc: 'usage.md' },
 ];
 
 const body = (skill: string): string => skill.replace(/^---\n[\s\S]*?\n---\n/, '');
 
+// A heading name as the page writes it and as a skill cites it: backticks dropped,
+// whitespace collapsed to single spaces (a citation may wrap across lines), lower case.
+const normalise = (heading: string): string => heading.replace(/`/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
 const sectionsOf = (doc: 'plugins.md' | 'usage.md'): string[] =>
-  [...docs(doc).matchAll(/^#{2,3} (.+)$/gm)]
-    .map((m) => m[1]!.trim().toLowerCase().replace(/`/g, ''));
+  [...docs(doc).matchAll(/^#{2,3} (.+)$/gm)].map((m) => normalise(m[1]!));
+
+// The section names a skill body cites, each kept as the skill spells it and normalised.
+const citationsIn = (skill: string): Array<{ written: string; name: string }> =>
+  [...body(skill).matchAll(/«§\s+([^»]+)»/g)].map((m) => {
+    const written = m[1]!.replace(/\s+/g, ' ').trim();
+    return { written, name: normalise(written) };
+  });
+
+// The citations of `skill` that `sections` (its page's own headings) does not hold,
+// one message per miss naming the skill, the heading and the page.
+const missingCitations = (skill: string, sections: string[], who: string, doc: 'plugins.md' | 'usage.md'): string[] =>
+  citationsIn(skill)
+    .filter((cited) => !sections.includes(cited.name))
+    .map((cited) => `${who} cites «${cited.written}», missing in docs/${doc}`);
 
 describe('the authoring skills', () => {
   test('cite only sections their page really has', () => {
     for (const skill of SKILLS) {
-      const sections = sectionsOf(skill.doc);
       const text = fs.readFileSync(skill.path, 'utf8');
-      const cited = [...body(text).matchAll(/«§\s+([^»]+)»/g)].map((m) => m[1]!.trim().toLowerCase().replace(/`/g, ''));
-      expect(cited.length, `${skill.path} cites no sections at all`).toBeGreaterThan(0);
-      for (const c of cited) {
-        expect(sections.join('\n'), `${skill.path} cites «${c}», missing in docs/${skill.doc}`).toContain(c);
-      }
+      expect(citationsIn(text).length, `${skill.path} cites no sections at all`).toBeGreaterThan(0);
+      expect(missingCitations(text, sectionsOf(skill.doc), skill.path, skill.doc)).toEqual([]);
     }
+  });
+
+  test('a skill bound to usage.md that cites a missing heading fails, naming the page', () => {
+    const text = ['---', 'name: fabricated', '---', '', 'A route into docs/usage.md: «§ Agent files» and «§ Not a heading».', ''].join('\n');
+    const missing = missingCitations(text, sectionsOf('usage.md'), 'a fabricated skill', 'usage.md');
+    expect(missing).toEqual(['a fabricated skill cites «Not a heading», missing in docs/usage.md']);
+  });
+
+  test('reads a citation wrapped across lines as one heading', () => {
+    const text = 'See «§ Where the files\n  are» in docs/usage.md.\n';
+    expect(missingCitations(text, sectionsOf('usage.md'), 'a fabricated skill', 'usage.md')).toEqual([]);
   });
 
   test('carry no version number of their own', () => {
