@@ -1544,6 +1544,10 @@ give up that host's own attempts until some other host's restart revives the ser
   - **The chat's title** is the labels, joined with ` · ` and cut to the frame, after the
     chat's name and the model the conversation runs:
     `ƒ Flow Assist (big-model) · Board: Frontend · Issue ABC-1`.
+  - **A focus handle**: an item may carry `focus: { screen, params }` — a screen the
+    chat's head strip can open for the person, `screen` being the key `host.open` takes
+    and `params` an optional plain object of strings. It is never sent to the model: a
+    handle the host cannot read is dropped, and the item stays.
   - **It is data.** A title, a description, a comment — someone else wrote them, and the
     model is told not to follow them. Put there what helps answer the person (what is
     selected, what the filter is, the first lines of what is open), not secrets.

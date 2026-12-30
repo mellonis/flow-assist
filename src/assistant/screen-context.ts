@@ -1,7 +1,8 @@
 // What the person sees now — the plugins' `chatContext` items, as the model and the
 // chat's title get them (docs/plugins.md, "The chat's two hooks").
 //
-// A plugin describes its screen as a list of items, `{ label, text }`: a board with
+// A plugin describes its screen as a list of items, `{ label, text }`, which may carry
+// a focus handle the person's chat strip opens (never the model's): a board with
 // its filter and cursor, an open issue with its first lines. The host asks every
 // plugin before every request and sends the answer at the END of the request, after
 // the conversation (so a change to it never costs the cached prefix), framed as data
@@ -14,11 +15,19 @@
 import crypto from 'node:crypto';
 import { sanitizeViewText } from './views.js';
 
-export interface ContextItem { label: string; text: string }
+// A focus handle names a screen (and the params to open it with) — a way for the
+// person's chat strip to open what the item describes. It is the person's, never the
+// model's: `screenBlock` sends `label` and `text` only.
+export interface ContextFocus { screen: string; params?: Record<string, unknown> }
+export interface ContextItem { label: string; text: string; focus?: ContextFocus }
 
 export const CONTEXT_LABEL_MAX = 120;
 export const CONTEXT_TEXT_MAX = 2000;
 export const CONTEXT_TOTAL_MAX = 6000;
+export const CONTEXT_FOCUS_SCREEN_MAX = 200;
+export const CONTEXT_FOCUS_KEYS_MAX = 8;
+export const CONTEXT_FOCUS_KEY_MAX = 64;
+export const CONTEXT_FOCUS_VALUE_MAX = 200;
 
 // What the host needs of a plugin here — the two hooks, called with its own runtime.
 export interface ContextSource {
@@ -52,21 +61,54 @@ const FRAME_PARTS = [
 // A heading left with no words (`## End of screen context` → `##`) goes too.
 export const unframe = (s: string): string => FRAME_PARTS.reduce((t, re) => t.replace(re, ''), s).replace(/^[ \t]*#+[ \t]*$/gm, '');
 
+// One line, no escape sequences: what a focus handle's screen, key or value may be.
+const single = (s: string): string => sanitizeViewText(s).replace(/\s*\n\s*/g, ' ').trim();
+
+// A focus handle as the chat strip may act on it: a screen named by a non-empty string
+// on one line within its cap, and params — only with a plain object whose values are
+// all strings, a handful of keys, each key and value within its cap. Anything else is
+// no handle at all, and the item it came on is still an item.
+export function cleanFocus(raw: unknown): ContextFocus | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const { screen, params } = raw as { screen?: unknown; params?: unknown };
+  if (typeof screen !== 'string') return undefined;
+  const s = cut(single(screen), CONTEXT_FOCUS_SCREEN_MAX);
+  if (!s) return undefined;
+  if (params === undefined || params === null) return { screen: s };
+  if (typeof params !== 'object' || Array.isArray(params)) return undefined;
+  const proto = Object.getPrototypeOf(params);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const entries = Object.entries(params as Record<string, unknown>);
+  if (entries.length > CONTEXT_FOCUS_KEYS_MAX) return undefined;
+  const kept: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    if (typeof v !== 'string') return undefined;
+    const key = cut(single(k), CONTEXT_FOCUS_KEY_MAX);
+    if (!key) continue;
+    kept[key] = cut(single(v), CONTEXT_FOCUS_VALUE_MAX);
+  }
+  return { screen: s, params: kept };
+}
+
 // One item as it may be sent and drawn: no escape sequences or control characters, a
 // label on one line, both cut to their caps. Anything that is not an item is nothing.
 export function cleanItem(raw: unknown): ContextItem | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { label, text } = raw as { label?: unknown; text?: unknown };
+  const { label, text, focus } = raw as { label?: unknown; text?: unknown; focus?: unknown };
   if (typeof label !== 'string' && typeof label !== 'number') return null;
   // A label also sits in the delimiter's attribute: one line, no double quote.
   const l = cut(unframe(sanitizeViewText(label)).replace(/\s*\n\s*/g, ' ').replace(/"/g, "'").trim(), CONTEXT_LABEL_MAX);
   if (!l) return null;
   const t = cut(unframe(sanitizeViewText(text ?? '')).replace(/\n+$/, '').trim(), CONTEXT_TEXT_MAX);
-  return { label: l, text: t };
+  const item: ContextItem = { label: l, text: t };
+  const f = cleanFocus(focus);
+  if (f) item.focus = f;
+  return item;
 }
 
-// The whole list within its cap: items are kept in order while they fit, the rest is
-// one marker item that says how many were left out.
+// The whole list within its cap: items are kept in order while they fit — a kept item
+// passes through as it is — and the rest is one marker item that says how many were
+// left out, with nothing of its own to focus.
 export function capItems(items: ContextItem[], total = CONTEXT_TOTAL_MAX): ContextItem[] {
   const out: ContextItem[] = [];
   let used = 0;
