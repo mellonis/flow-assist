@@ -2653,6 +2653,37 @@ export function stripFootRows({ pager, watch, confirmAsk, wrap }: { pager: Pager
   return (pager ? 1 : 0) + watchFootRows(watch, confirmAsk, wrap);
 }
 
+// One row of the chat's sticky head strip: a screen the plugins report on screen, or
+// one detail (the model, the project, the shell, the project's instructions, memory).
+export interface ChatHeadDetail { label: string; value: string }
+export interface ChatHeadScreen {
+  label: string;
+  current?: boolean;
+  focus?: { screen: string; params?: Record<string, unknown> };
+}
+export interface ChatHead {
+  where: string;
+  open: boolean;
+  details: ChatHeadDetail[];
+  screens: ChatHeadScreen[];
+}
+// How the strip is laid out in a box of `boxH` rows with `besides` taken by the rest
+// of the column. `rows` is what the transcript gives up; when the box is too short for
+// the open strip to leave the conversation a few rows, the screens list is capped and,
+// failing that, the strip stays closed.
+export interface HeadStripLayout { rows: number; open: boolean; screens: ChatHeadScreen[] }
+const HEAD_MIN_TRANSCRIPT_ROWS = 3;
+export function headStripLayout(head: ChatHead | null | undefined, boxH: number, besides: number): HeadStripLayout {
+  if (!head || head.where === '') return { rows: 0, open: false, screens: [] };
+  if (!head.open) return { rows: 1, open: false, screens: [] };
+  const room = boxH - 3 - besides;
+  const base = 2 + head.details.length;
+  const cap = Math.max(0, room - HEAD_MIN_TRANSCRIPT_ROWS - base);
+  const screens = head.screens.slice(0, Math.min(head.screens.length, cap));
+  const rows = base + screens.length;
+  return rows <= room - HEAD_MIN_TRANSCRIPT_ROWS ? { rows, open: true, screens } : { rows: 1, open: false, screens: [] };
+}
+
 // What `renderChatModal` reads to measure its column; the chat's key handler passes the
 // same values to `chatRoom` to learn what is drawn.
 export interface ChatRoomInput {
@@ -2663,10 +2694,10 @@ export interface ChatRoomInput {
   // above the field, in the strip, never a marker or a colour. It is cut to the width,
   // so it measures as one row and draws as one.
   standing?: string | null;
-  // Where the chat is: one note row at the top of what is drawn — the project, the
-  // shell's directory and the session the chat shows. Cut to the width; drawn as the
-  // conversation column's first row; '' draws nothing.
-  where?: string;
+  // The sticky head strip at the top of the conversation column: where the session is,
+  // its details and the screens the plugins report. Null or an empty `where` draws
+  // nothing; the strip takes its rows from the conversation's own.
+  head?: ChatHead | null;
   input: string;
   cursor?: number;
   queued?: QueuedData[];
@@ -2719,7 +2750,7 @@ export const queueStripRows = (queued: readonly QueuedData[], inboxDrawn: readon
 // `hidden`: a question, a y/n, `/context`, the pager, a watched child, the picker or a
 // command panel takes the column.
 export function chatRoom(p: ChatRoomInput) {
-  const { width, height, error = null, standing = null, where = '', input, cursor = 0, queued = [], inboxDrawn = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null, imageBriefs = [], attachOpen = false, attachKey = '' } = p;
+  const { width, height, error = null, standing = null, head = null, input, cursor = 0, queued = [], inboxDrawn = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null, imageBriefs = [], attachOpen = false, attachKey = '' } = p;
   // The frame fills the area it is given — the panel, or the whole terminal.
   const boxW = width;
   const boxH = height;
@@ -2773,27 +2804,28 @@ export function chatRoom(p: ChatRoomInput) {
   // The error banner wraps: its rows are the rows the frame draws for it (the same
   // helper), so the room kept and the room used cannot disagree. The standing line is
   // cut to the width, never wrapped: it measures as the one row the strip draws. The
-  // where line is drawn inside the conversation's own column (chatColumn), at its top,
-  // so it is not among the rows apart from it — the transcript gives it its first row —
-  // and it is not in the strip (`stripRows` below reads past it). But the plan may not
-  // count on the row it takes: the conversation keeps a row of its OWN below it, so the
-  // line's row joins the room the plan is measured against.
+  // head strip is drawn inside the conversation's own column (chatColumn), at its top,
+  // so it is not among the rows apart from it — the transcript gives it its rows — and
+  // it is not in the strip (`stripRows` below reads past it). But the plan may not count
+  // on those rows: the conversation keeps a row of its OWN below them, so the strip's
+  // rows join the room the plan is measured against.
   // The strip's rows: one per own queued message and one per `◆` line the data block
   // draws — the shared counter below, the same lines the render draws, so the room kept
   // and the room used cannot disagree.
   const stripLines = queueStripRows(queued, inboxDrawn);
   const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, stripLines ? stripLines : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
+  const headLayout = headStripLayout(head, boxH, besides);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
-  const planShape = planFit(boxH - 3, besides + (where ? 1 : 0), planFull);
+  const planShape = planFit(boxH - 3, besides + headLayout.rows, planFull);
   // `/diff`'s split. The rows it may use are the content less the strip that stays full
   // width below it — the error, the hint row, the queue line and the field's place (each
   // with its gap), and the plan as it is drawn — less the one gap the split's own row
   // brings. `fieldRows: 0`: the field is in that strip, not the split's.
   const stripRows = besides + (planShape === 'full' ? planFull + 1 : planShape === 'line' ? 2 : 0);
   const split = diffPanel ? diffPanelLayout({ width: boxW - 4, height: Math.max(0, boxH - 3 - stripRows - 1), fieldRows: 0, minChatRows: 4 }) : null;
-  return { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, fieldPlace, besides, planFull, planShape, split, hidden };
+  return { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, fieldPlace, besides, headLayout, planFull, planShape, split, hidden };
 }
 
 export function renderChatModal({
@@ -2805,8 +2837,9 @@ export function renderChatModal({
   streaming,
   error,
   standing = null,
-  where = '',
+  head = null,
   subject,
+  headKey = '',
   toolLabel = '',
   phase = 'writing',
   verb = '',
@@ -2904,10 +2937,13 @@ export function renderChatModal({
   error?: string | null;
   // A quiet line above the field while the brain is gone (`BRAIN_GONE`): no marker.
   standing?: string | null;
-  // The "where it is" note line at the top of what is drawn (assistant/session-text.ts):
-  // the project, the shell's directory, the session's title and last time — a note, never
-  // a message. '' draws nothing.
-  where?: string;
+  // The sticky head strip at the top of the conversation column: where the session is
+  // (assistant/session-text.ts), the details and the screens the plugins report. Null or
+  // an empty `where` draws nothing.
+  head?: ChatHead | null;
+  // The cap of the key that folds the head strip (`config.keys.headInfo`); '' draws no
+  // hint for it.
+  headKey?: string;
   subject?: string | null; // the labels of what is on screen, joined
   toolLabel?: string;
   // What the model is doing while no tool runs — see the status line.
@@ -3075,9 +3111,9 @@ export function renderChatModal({
   // keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen: true, docked, focused, hover, onPickRow, keyHelp });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
-  const props = { width, height, error, standing, where, input, cursor, queued, inboxDrawn, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel, imageBriefs, attachOpen, attachKey };
+  const props = { width, height, error, standing, head, input, cursor, queued, inboxDrawn, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel, imageBriefs, attachOpen, attachKey };
   const base = chatRoom(props);
-  const { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
+  const { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, besides, headLayout } = base;
   // The bottom look is a sheet inside this chat's own frame, in the field strip's place.
   // A pending question or y/n keeps the field place instead.
   const strip = panel?.look === 'bottom' && !pendingQuestion && !pendingConfirm ? panel : null;
@@ -3167,6 +3203,7 @@ export function renderChatModal({
     { cap: 'wheel', label: 'scroll' },
     { cap: CAP.page, label: 'scroll' },
     ...(detailsKey ? [{ cap: detailsKey, label: 'details' }] : []),
+    ...(headKey ? [{ cap: headKey, label: 'info' }] : []),
     { cap: '/', label: 'commands' },
     ...(imagesOn ? [{ cap: CAP.image, label: 'image' }] : []),
     { cap: CAP.auto, label: 'auto' },
@@ -3185,12 +3222,28 @@ export function renderChatModal({
   // The conversation and whatever stands in its place, in a column of their own: the
   // split stands beside them, and the pager keeps their half. One parent whether or not
   // the panel is open — a list moved to another parent is mounted anew, and `/diff`
-  // would then lose the conversation's place on every toggle. Its first row is the note
-  // that says where the chat is: at the top of what is drawn, quiet, cut to the width —
-  // never a message and never the title bar's own. The transcript gives it one row and
-  // nothing beside the conversation moves.
+  // would then lose the conversation's place on every toggle. Its first rows are the
+  // head strip: where the chat is, quiet, cut to the width — never a message and never
+  // the title bar's own. The transcript gives it its rows and nothing beside the
+  // conversation moves.
+  const headStrip = head && headLayout.rows > 0
+    ? h(Box, { key: 'head', flexDirection: 'column', width: '100%', flexShrink: 0, selectable: false },
+        h(Text, { key: 'head-where', dim: true, wrap: 'truncate', selectable: false },
+          `${head.where}  ${headLayout.open ? '▾' : '▸'} info${!headLayout.open && head.screens.length ? `  ▸ ${head.screens.length} ${head.screens.length === 1 ? 'screen' : 'screens'}` : ''}`),
+        ...(headLayout.open ? [
+          h(Text, { key: 'head-on-screen', dim: true, wrap: 'truncate', selectable: false }, ' · on screen'),
+          ...headLayout.screens.map((s, i) => h(Text, {
+            key: `head-screen-${i}`,
+            wrap: 'truncate',
+            selectable: false,
+            ...(s.current ? { color: m.accent } : {}),
+            ...(s.focus ? {} : { dim: true }),
+          }, ` ${s.current ? '▸' : ' '} ${s.focus ? '⏎' : ' '} ${s.label}`)),
+          ...head.details.map((d, i) => h(Text, { key: `head-detail-${i}`, dim: true, wrap: 'truncate', selectable: false }, ` · ${d.label}  ${d.value}`)),
+        ] : []))
+    : null;
   const chatColumn = h(Box, { key: 'chat-column', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
-    where ? h(Text, { key: 'where', dim: true, wrap: 'truncate', selectable: false }, where) : null,
+    headStrip,
     // Under the pager the conversation is not drawn and hears no key: PgUp/PgDn and the
     // wheel are the pager's, and the conversation stays where it was left. With `/diff`
     // drawn they are the panel's body's. The key is the session's own: another session

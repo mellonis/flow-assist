@@ -19,6 +19,8 @@
 // in silent limbo.
 import { fillPrompt } from './agent-file.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
+import { findScopes } from './scope-find.js';
+import { scopeChainOf } from './scope-resolve.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { agentLeash } from './agent-start.js';
 import { agentTrusted } from './agent-trust.js';
@@ -116,7 +118,14 @@ function recoveredAgent(claim: DedupeRecord, cwd: string | null, deps: RecoveryS
     return { refused: `pipelineRecover: unknown agent file ${claim.agentFile} for dedupeKey ${claim.dedupeKey} — ${hit.message}` };
   }
   const agent = hit.agent;
-  if (agent.hash !== claim.agentHash || !agentTrusted(agent)) {
+  // The scope files the file's `scope:` resolves through now: the record covers them
+  // beside the agent file's own hash.
+  const chain = scopeChainOf(agent, findScopes({
+    config: deps.config() as Parameters<typeof findAgents>[0]['config'],
+    cwd,
+    plugins: (deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+  }));
+  if (agent.hash !== claim.agentHash || !agentTrusted({ ...agent, scopes: chain })) {
     return { refused: `pipelineRecover: the agent file @${agent.id} changed since the run claimed it (recorded hash ${claim.agentHash}, the file now ${agent.hash}) — the run is held for the person's attention, never auto-run` };
   }
   // The same leash and the same write policy a launch gives the run: a recovered run is

@@ -18,7 +18,7 @@ import { journalCallRaw } from './tool-results.js';
 import { historyTurnStarts } from './heavy-window.js';
 import { answerCeiling, llmOpts, thinkingCapFor, unknownProviderNote, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
-import { baseModel, modelWindow, roleStart } from './model-roles.js';
+import { baseModel, modelWindow, parseModelRef, resolveModelRef, roleStart } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
 import { pushHistory } from './prompt-history.js';
 import { decideBatch, recallLimits, type RecallSource } from './recall.js';
@@ -28,17 +28,19 @@ import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun
 import { capReasoning } from './reasoning-cap.js';
 import { STOPPED_TURN, budgetNudge, budgetTurn, childrenBlock, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts, thinkLoopTurn } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
-import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
+import { chatToolDefs, chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
 import { ReactionPolicy } from './agent-rules.js';
-import { agentsBlock, AGENT_FOLLOW_UP, type AgentStarter } from './agent-model.js';
+import { agentsBlock, AGENT_FOLLOW_UP, standingOf, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
-import { agentKey, agentTrusted } from './agent-trust.js';
+import { findScopes } from './scope-find.js';
+import { allowToolsOf, resolveAgentScope, scopeChainOf } from './scope-resolve.js';
+import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
 import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
+import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, leashOf, maxAutoOf } from './agent-start.js';
 import { listedChildren, restingLine } from './subagent-command.js';
 import { dismissConfigChange, RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
@@ -215,6 +217,11 @@ export function agentStarterOf(c: Conversation): AgentStarter {
       cwd: c.shell.cwd(),
       plugins: (c.deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
     }),
+    scopes: () => findScopes({
+      config: c.deps.config() as Record<string, unknown>,
+      cwd: c.shell.cwd(),
+      plugins: (c.deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+    }),
     cap: () => maxAutoOf(c.deps.config()),
     loaded: () => new Set(chatToolGroupOf().values()),
     labels: () => c.runningChildren().map((r) => r.label),
@@ -242,16 +249,26 @@ export function skillsFinderOf(c: Conversation): () => FoundSkills {
   });
 }
 
+// Whether the conversation's scope drops a prompt part (the scope's `drop:` list).
+const drops = (c: Conversation, part: 'agents-md' | 'memory' | 'agents-list' | 'children' | 'summary'): boolean => !!c.scope?.drop.includes(part);
+
 // The agents the model may start by name, listed for the kinds that are offered the
 // `subagent` tool; read at each build of the prompt. '' with none.
 export function agentsNowOf(c: Conversation): string {
+  if (drops(c, 'agents-list')) return '';
   if (turnShape(c.kind).withholdTools.includes('subagent')) return '';
-  try { return agentsBlock(agentStarterOf(c).found(), undefined, runningAgentKeys(c)); } catch { return ''; }
+  try {
+    const starter = agentStarterOf(c);
+    // A scoped file is listed by the standing of its whole chain: the record covers the
+    // scope files as well as the agent file.
+    return agentsBlock(starter.found(), standingOf(standingNow(), starter.scopes?.()), runningAgentKeys(c));
+  } catch { return ''; }
 }
 
 // The skills the model may load, listed for every kind that has the core tools; read at
 // each build of the prompt. '' with none.
 export function skillsNowOf(c: Conversation): string {
+  if (c.scope?.skills === 'none') return '';
   if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return '';
   try { return skillsBlock(skillsFinderOf(c)()); } catch { return ''; }
 }
@@ -267,10 +284,10 @@ export function turnShape(kind: ConversationKind): TurnShape {
 // chat prompt: a task's and a subagent's prompt is their work.
 export function systemPromptOf(c: Conversation): string | null {
   const cfg = c.deps.config();
-  const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises(), childrenBlock(c)) : undefined;
+  const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), drops(c, 'memory') ? '' : c.memoryBlock(), c.plan.snapshot(), drops(c, 'summary') ? '' : c.summary, c.plan.promises(), drops(c, 'children') ? '' : childrenBlock(c)) : undefined;
   if (!sysParts) return null;
   if (c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
-  return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), runInstructionsBlock(c.kind === 'session' ? c.task : ''), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+  return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: drops(c, 'summary') ? '' : summaryBlock(c.summary) }, [drops(c, 'agents-md') ? '' : projectBlock(c.project), runInstructionsBlock(c.kind === 'session' ? c.task : ''), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
 }
 
 // The bounce a claim with no verdict under it takes: the rule named, and the two-shelf
@@ -302,25 +319,35 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   const hit = resolveAgent('reviewer', starter.found());
   if (!hit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const agent = hit.agent;
+  // The file's scope is the seat's lens too: an unknown or broken scope is no seat, the
+  // same as an untrusted file.
+  const foundScopes = starter.scopes?.();
+  const scopeHit = agent.scope ? resolveAgentScope(agent.scope, foundScopes) : null;
+  if (scopeHit && !scopeHit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const scope = scopeHit?.ok ? scopeHit.scope : null;
   // The seat takes no arguments: a required parameter is one nobody fills here.
-  if (!agentTrusted(agent) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
-  const loaded: Preload = agent.skills.length
+  if (!agentTrusted({ ...agent, scopes: scopeChainOf(agent, foundScopes) }) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const wantsPreload = !scope || scope.skills === 'preload';
+  const loaded: Preload = agent.skills.length && wantsPreload
     ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
     : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const filled = fillPrompt(agent, {});
-  const groups = agentToolGroups(agent, starter.loaded());
-  const role = roleStart(starter.ai?.() ?? {}, agent.model, starter.provider?.());
+  const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
+  const role = scope?.model
+    ? resolveModelRef(starter.ai?.() ?? {}, parseModelRef(scope.model), starter.provider?.())
+    : roleStart(starter.ai?.() ?? {}, agent.model, starter.provider?.());
   // `kind: 'subagent'`, not the `subagent` tool's 'task': a review is a subagent seat.
   const spec: ChildSpec = {
     kind: 'subagent', label: 'reviewer', by: 'model',
     prompt: `${withPreload(filled, loaded.text)}\n\n${AGENT_FOLLOW_UP}\n${input}`,
     head: `${filled}\n\n${AGENT_FOLLOW_UP}\n${input}`,
     agent: agentRef(agent, agent.id),
-    writes: agent.writes ?? 'ask',
+    writes: scope?.writes ?? agent.writes ?? 'ask',
     ...(groups.groups ? { toolGroups: groups.groups } : {}),
     ...(loaded.skills.length ? { skills: loaded.skills } : {}),
     ...(role.model ? { model: role.model } : {}),
+    ...(scope ? { scope } : {}),
   };
   const started = c.startChild(spec, journalId);
   // A refused start means no review ran — the bounce says the why of no seat, never of
@@ -328,7 +355,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   if ('refused' in started) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   // The file's capped auto mode is SET on the child, over the mode it inherits — the
   // `subagent` tool's named path does the same (`tools-core.ts`).
-  started.child.setAutoMode(agentAutoMode(agent.auto, starter.cap()), false);
+  started.child.setAutoMode(leashOf(agent.auto, scope?.auto ?? null, starter.cap()), false);
   started.child.reaction = new ReactionPolicy(agent.onAsk);
   await started.run();
   const v = latestVerdict(c);
@@ -444,7 +471,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // The screens are read first, then the memory (reading it may say a note).
   // A worker reads no screens and no memory: its prompt is the task, the project's
   // instructions after it (`TurnShape.system`).
-  const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises(), childrenBlock(c)) : undefined;
+  const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), drops(c, 'memory') ? '' : c.memoryBlock(), c.plan.snapshot(), drops(c, 'summary') ? '' : c.summary, c.plan.promises(), drops(c, 'children') ? '' : childrenBlock(c)) : undefined;
   if (sysParts && c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
   // A pipeline's standing instructions (its agent file) ride every round's system prompt,
   // as a subagent's task does; a chat has none.
@@ -456,14 +483,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // message began are in the next round's prompt. An unchanged block is the same bytes, so
   // a round without a change keeps the cached prefix.
   const chatSystem = (parts: ReturnType<typeof systemParts>, fresh: boolean) =>
-    joinSystem(fresh ? { ...parts, screens: c.screensBlock(), summary: summaryBlock(c.summary), children: childrenBlock(c) } : parts, [projectBlock(c.project), runBlock, agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+    joinSystem(fresh ? { ...parts, screens: c.screensBlock(), summary: drops(c, 'summary') ? '' : summaryBlock(c.summary), children: drops(c, 'children') ? '' : childrenBlock(c) } : parts, [drops(c, 'agents-md') ? '' : projectBlock(c.project), runBlock, agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n'));
   // A subagent's head is read at every build of its prompt: its memory block and its live
   // children are as they are before each round. Its task is the one it was given, whatever
   // the message of this turn says.
-  const subagentHead = () => shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, c.memoryBlock(), childrenBlock(c), languageDirective()].filter(Boolean).join('\n\n') : '';
+  const subagentHead = () => shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, drops(c, 'memory') ? '' : c.memoryBlock(), drops(c, 'children') ? '' : childrenBlock(c), languageDirective()].filter(Boolean).join('\n\n') : '';
   const workerSystem = () => shape.system === 'subagent'
-    ? [subagentHead(), projectBlock(c.project), agentsNow(), skillsNowOf(c), summaryBlock(c.summary)].filter(Boolean).join('\n\n')
-    : [workerPrompt(c.task || q), projectBlock(c.project), agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n');
+    ? [subagentHead(), drops(c, 'agents-md') ? '' : projectBlock(c.project), agentsNow(), skillsNowOf(c), drops(c, 'summary') ? '' : summaryBlock(c.summary)].filter(Boolean).join('\n\n')
+    : [workerPrompt(c.task || q), drops(c, 'agents-md') ? '' : projectBlock(c.project), agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n');
   const sys = sysParts ? chatSystem(sysParts, false) : workerSystem();
   // DISPLAY source vs LLM role are split: a background result stays role 'bg'
   // on screen and in the kept history (it is NOT the person's own message), while
@@ -900,9 +927,13 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         return { messages: wireMessages([...(sysNow ? [{ role: 'system', content: sysNow } as ChatMessage] : []), resumed], (ref) => c.resolveImage(ref, [])), ...append };
       },
       // What this conversation has loaded; `tools_load` adds to it mid-turn.
-      // The mode (`ai.toolLoading`) is applied by the `chatLLM` service.
+      // The mode (`ai.toolLoading`) is applied by the `chatLLM` service — a scope overrides
+      // it: its allow-list is sent in full every round (under on-demand an allow-listed
+      // tool would only be indexed and reached through `tools_load`), and `skills: none`
+      // withholds the skill tool through the same set a child's wrapper uses.
       toolSet: c.toolSet,
-      withholdTools: shape.withholdTools,
+      ...(c.scope ? { allowTools: allowToolsOf(c.scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
+      withholdTools: c.scope?.skills === 'none' ? [...new Set([...shape.withholdTools, SKILL_TOOL])] : shape.withholdTools,
       toolCtx: {
         plan: c.plan,
         // How the model's work ended, recorded on THIS session: the conversation stamps

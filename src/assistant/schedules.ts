@@ -18,6 +18,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hostStateDir, inModelShell } from '../config/load.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
+import { findScopes } from './scope-find.js';
+import { scopeChainOf } from './scope-resolve.js';
 import { recordAgentStart } from './agent-trust.js';
 import { catchupFacts, plannedFacts } from './catchup.js';
 import { pipelineBounds, pipelineClock } from './pipeline-runs.js';
@@ -419,6 +421,13 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   const hit = resolveAgent(spec.agentFile, found);
   if (!hit.ok) return { refused: `scheduleAdd: unknown agent file ${spec.agentFile} — ${hit.message}` };
   const agent = hit.agent;
+  // The scope files the file's `scope:` resolves through now: the record the person's
+  // schedule writes covers them beside the agent file (#185).
+  const chain = scopeChainOf(agent, findScopes({
+    config: config as Parameters<typeof findAgents>[0]['config'],
+    cwd: project.path,
+    plugins: env.agentPlugins?.() ?? [],
+  }));
   // The names the file declares, checked against what the entry supplies — the same
   // judgment a launch makes, said at the moment the person adds the line.
   const declared = agent.params.map((p) => p.name);
@@ -438,7 +447,7 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   // Trust is the last thing recorded: a refusal above leaves no record behind it. A
   // plugin's file follows the plugin (it is found only while the plugin is trusted), so
   // it has no record; a project's or a person's records the content the person schedules.
-  if (agent.source.kind !== 'plugin' && !recordAgentStart(agent)) {
+  if (agent.source.kind !== 'plugin' && !recordAgentStart(agent, chain)) {
     return { refused: `scheduleAdd: the trust record for @${agent.id} could not be written — the schedule is not added` };
   }
 

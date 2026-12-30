@@ -5,6 +5,7 @@
 // the daemon answers its `loadedList` verb from here.
 import type { Conversation } from './conversation.js';
 import { agentStarterOf, skillsFinderOf } from './conversation-turn.js';
+import { standingOf } from './agent-model.js';
 import { skillChanged, skillTrusted, standingNow, type AgentStanding } from './agent-trust.js';
 import type { FoundAgent, FoundAgents } from './agent-find.js';
 import type { FoundSkill, FoundSkills } from './skill-find.js';
@@ -25,9 +26,11 @@ export type LoadedOutcome = { ok: true; list: LoadedList } | { ok: 'refused'; er
 // ask.
 export function loadedListOf(c: Conversation): LoadedList {
   const skill = (s: FoundSkill): LoadedSkill => ({ ...s, standing: skillTrusted(s) ? 'recorded' : skillChanged(s) ? 'changed' : 'unrecorded' });
-  const standing = standingNow();
+  const starter = agentStarterOf(c);
+  // An agent's standing covers the scope files its `scope:` resolves through, as its record does.
+  const standing = standingOf(standingNow(), starter.scopes?.());
   const found = skillsFinderOf(c)();
-  const files = agentStarterOf(c).found();
+  const files = starter.found();
   return {
     skills: { ...found, skills: found.skills.map(skill), shadowed: found.shadowed.map(skill) },
     agents: {

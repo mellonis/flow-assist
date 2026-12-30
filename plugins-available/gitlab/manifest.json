@@ -1,6 +1,6 @@
 {
   "name": "gitlab",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "hostApi": 4,
   "description": "glab CLI",
   "tools": ["gitlab"],

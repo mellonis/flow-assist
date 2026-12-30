@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { baseModel, entryField, modelChoice, modelRows, modelWindow, roleModel, roleStart } from '../model-roles.ts';
+import { baseModel, entryField, modelChoice, modelRows, modelWindow, parseModelRef, resolveModelRef, roleModel, roleStart } from '../model-roles.ts';
 import { withModel, llmOpts } from '../llm-endpoint.ts';
 import { DEFAULT_CONTEXT_WINDOW } from '../context-meter.ts';
 import { hostConfigSchema } from '../../config/schema.ts';
@@ -89,6 +89,113 @@ describe('a start that asks for a role', () => {
   });
   test('no provider at all degrades to the note, never a throw', () => {
     expect(roleStart({}, 'fast')).toEqual({ note: 'role "fast" is not held here — using the conversation\'s model' });
+  });
+});
+
+// A provider with no fast and no deep: its default carrier is the only rung below the ask.
+const NO_FAST = { providers: { RWB: { default: true, models: { coder: { role: 'default' }, cheap: {} } } } };
+// A provider with a default carrier of its own (A) beside one with none (B): the global
+// check passes and B still has a catalogue of its own.
+const SHARED = {
+  providers: {
+    A: { default: true, models: { d: { role: 'default' } } },
+    B: { models: { b1: {}, b2: {} } },
+  },
+};
+// A local provider beside the marked-default one.
+const LOCAL = {
+  providers: {
+    RWB: { default: true, models: { coder: { role: 'default' } } },
+    ollama: { models: { llama3: {}, mistral: {} } },
+  },
+};
+
+describe('what a scope\'s model: names', () => {
+  test('a class word is a class, trimmed', () => {
+    expect(parseModelRef('default')).toEqual({ kind: 'class', name: 'default' });
+    expect(parseModelRef('fast')).toEqual({ kind: 'class', name: 'fast' });
+    expect(parseModelRef('  deep  ')).toEqual({ kind: 'class', name: 'deep' });
+  });
+  test('<provider>/<id> is a ref, split at the first slash', () => {
+    expect(parseModelRef('ollama/llama3')).toEqual({ kind: 'ref', provider: 'ollama', id: 'llama3' });
+    expect(parseModelRef('a/b/c')).toEqual({ kind: 'ref', provider: 'a', id: 'b/c' });
+  });
+  test('any other word is a bare id within the run\'s provider', () => {
+    expect(parseModelRef('cheap')).toEqual({ kind: 'ref', id: 'cheap' });
+    expect(parseModelRef('  coder  ')).toEqual({ kind: 'ref', id: 'coder' });
+  });
+});
+
+describe('a class resolves within the run\'s provider', () => {
+  test('held in the run\'s provider: the holder, bare on the marked-default one', () => {
+    expect(resolveModelRef(PROVIDERS, parseModelRef('fast'), 'RWB')).toEqual({ model: 'mini' });
+    expect(resolveModelRef(PROVIDERS, parseModelRef('fast'), 'RWB2')).toEqual({ model: 'RWB2/fast2' });
+    expect(resolveModelRef(PROVIDERS, parseModelRef('deep'), 'RWB2')).toEqual({ model: 'RWB2/big' });
+  });
+  test('an absent provider is the marked-default one', () => {
+    expect(resolveModelRef(PROVIDERS, parseModelRef('fast'))).toEqual({ model: 'mini' });
+  });
+  test('absent here, a default carrier held: it, with a note saying what was asked and what is used', () => {
+    expect(resolveModelRef(NO_FAST, parseModelRef('fast'), 'RWB')).toEqual({
+      model: 'coder', note: 'model class "fast" is not held here — using "default"',
+    });
+  });
+  test('no default of its own while another provider holds one: the first model it holds, with a note', () => {
+    // The map is coherent for the schema — one default carrier, on A.
+    expect(hostConfigSchema.safeParse({ ai: SHARED }).success).toBe(true);
+    expect(resolveModelRef(SHARED, parseModelRef('deep'), 'B')).toEqual({
+      model: 'B/b1', note: 'model class "deep" is not held here — using "b1"',
+    });
+    expect(resolveModelRef(SHARED, parseModelRef('default'), 'B')).toEqual({
+      model: 'B/b1', note: 'model class "default" is not held here — using "b1"',
+    });
+  });
+  test('a provider holding no model at all falls to the first model anywhere', () => {
+    const empty = { providers: { A: { default: true, models: { d: { role: 'default' } } }, B: { models: {} } } };
+    expect(resolveModelRef(empty, parseModelRef('deep'), 'B')).toEqual({
+      model: 'd', note: 'model class "deep" is not held here — using "d"',
+    });
+  });
+  test('deep asked, only fast held: fast, with a note', () => {
+    const onlyFast = { providers: { RWB: { default: true, models: { mini: { role: 'fast' }, cheap: {} } } } };
+    expect(resolveModelRef(onlyFast, parseModelRef('deep'), 'RWB')).toEqual({
+      model: 'mini', note: 'model class "deep" is not held here — using "fast"',
+    });
+  });
+  test('a config holding no model at all is the note and no model, never an error', () => {
+    expect(resolveModelRef({}, parseModelRef('fast'))).toEqual({
+      note: 'model class "fast" is not held here — using the conversation\'s model',
+    });
+    expect(resolveModelRef({ providers: { A: { default: true, models: {} } } }, parseModelRef('fast'), 'A')).toEqual({
+      note: 'model class "fast" is not held here (A) — using the conversation\'s model',
+    });
+  });
+});
+
+describe('a ref resolves against the provider it names', () => {
+  test('<provider>/<id> resolves against that provider, whatever the run\'s provider is', () => {
+    expect(resolveModelRef(LOCAL, parseModelRef('ollama/llama3'), 'RWB')).toEqual({ model: 'ollama/llama3' });
+    expect(resolveModelRef(LOCAL, parseModelRef('ollama/mistral'))).toEqual({ model: 'ollama/mistral' });
+    expect(resolveModelRef(LOCAL, parseModelRef('ollama/llama3'), 'ollama')).toEqual({ model: 'ollama/llama3' });
+  });
+  test('a ref to the marked-default provider is its bare id', () => {
+    expect(resolveModelRef(PROVIDERS, parseModelRef('RWB/coder'), 'RWB2')).toEqual({ model: 'coder' });
+  });
+  test('an unknown ref is a note and no model', () => {
+    expect(resolveModelRef(LOCAL, parseModelRef('ollama/nope'), 'RWB')).toEqual({
+      note: 'model "ollama/nope" is not held here — using the conversation\'s model',
+    });
+    expect(resolveModelRef(LOCAL, parseModelRef('GONE/x'), 'RWB')).toEqual({
+      note: 'model "GONE/x" is not held here — using the conversation\'s model',
+    });
+  });
+  test('a bare id resolves within the run\'s provider alone', () => {
+    expect(resolveModelRef(LOCAL, parseModelRef('coder'), 'RWB')).toEqual({ model: 'coder' });
+    expect(resolveModelRef(LOCAL, parseModelRef('llama3'), 'ollama')).toEqual({ model: 'ollama/llama3' });
+    // llama3 lives in ollama, and RWB is the run's provider: it is not found there.
+    expect(resolveModelRef(LOCAL, parseModelRef('llama3'), 'RWB')).toEqual({
+      note: 'model "llama3" is not held here (RWB) — using the conversation\'s model',
+    });
   });
 });
 

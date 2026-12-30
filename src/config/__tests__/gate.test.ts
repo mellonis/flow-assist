@@ -88,7 +88,7 @@ test('a non-default provider missing everything is never a refusal — it is one
 
 test("the marked-default provider's missing endpoint is the gate's line, never a note", () => {
   withEnv({ GATE_TOKEN: undefined }, () => {
-    const ai = { providers: { one: { default: true, wire: 'openai', tokenEnv: 'GATE_TOKEN' } } };
+    const ai = { providers: { one: { default: true, wire: 'openai', tokenEnv: 'GATE_TOKEN', models: { m: { role: 'default' } } } } };
     expect(configWarnings({ ai })).toEqual([
       'config: the default provider (ai.providers.one) is not fully configured — set its baseUrl and the token env (tokenEnv, default GATE_TOKEN); chat/prompt need both',
     ]);

@@ -50,3 +50,32 @@ export function whereNote(project: string | null, shell: string | null, title = 
     : when ? `last ${when}` : '';
   return [place, shellPart, sessionPart].filter(Boolean).join(' · ');
 }
+
+// The notes whose text belongs in the chat's head strip rather than the transcript:
+// the model in force, the project's instructions and the shell's directory. A note's
+// prefix names the detail it is; the rest is the value, cut to one short line. Newest
+// wins per label, and the rows themselves stay in the conversation and the journal.
+// The `/clear` note is NOT one of them: it answers the person's own command, and the
+// transcript keeps it.
+export interface HeadDetail { label: string; value: string }
+export interface HeadNotes<T> { visible: T[]; details: HeadDetail[] }
+export const HEAD_DETAIL_VALUE_MAX = 120;
+const HEAD_NOTE_PREFIXES: ReadonlyArray<{ prefix: string; label: string }> = [
+  { prefix: 'model: ', label: 'model' },
+  { prefix: 'Project instructions: ', label: 'Project instructions' },
+  { prefix: 'now in ', label: 'shell' },
+];
+export function headNotesOf<T extends { role?: unknown; content?: unknown }>(rows: readonly T[]): HeadNotes<T> {
+  const visible: T[] = [];
+  const latest = new Map<string, string>();
+  for (const row of rows) {
+    if (row.role !== 'note') { visible.push(row); continue; }
+    const text = String(row.content ?? '');
+    const hit = HEAD_NOTE_PREFIXES.find((n) => text.startsWith(n.prefix));
+    if (!hit) { visible.push(row); continue; }
+    const raw = text.slice(hit.prefix.length).replace(/\s+/g, ' ').trim();
+    const points = Array.from(raw);
+    latest.set(hit.label, points.length > HEAD_DETAIL_VALUE_MAX ? `${points.slice(0, HEAD_DETAIL_VALUE_MAX - 1).join('')}…` : raw);
+  }
+  return { visible, details: [...latest].map(([label, value]) => ({ label, value })) };
+}

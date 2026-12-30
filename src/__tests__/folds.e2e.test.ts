@@ -94,7 +94,7 @@ test('a click on a plain answer row changes nothing', async () => {
   const { ui } = await twoTurns();
   const before = ui.backend.lastFrame;
   await click(ui, rowOf(ui, 'It is Tuesday.'));
-  await click(ui, rowOf(ui, 'what day is it?'));
+  await click(ui, rowOf(ui, '❯ what day is it?'));
   expect(ui.backend.lastFrame).toBe(before);
   ui.app.unmount();
 });

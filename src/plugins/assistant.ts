@@ -23,7 +23,7 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
-import { cutTitle, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
+import { cutTitle, headNotesOf, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
 import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportDest, exportDoc, exportDone, exportNoCwd, exportNothing, exportRefusal, writeExport } from '../assistant/export-command.js';
@@ -43,7 +43,7 @@ import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, hiddenResting, stopQuestion, stopQuestionYesNo } from '../assistant/agent-tree.js';
 import { ARM_MS, armStep } from '../runtime/exit-keys.js';
-import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, queueStripRows, renderBtwDialog, renderDiffFull, type ChatHeadScreen, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { HELP_KEY } from '../views/hints.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
@@ -59,7 +59,7 @@ import { memoryFilePath } from '../runtime/services/memory.js';
 import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../assistant/workspace.js';
 import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
-import { contextTitle, type ContextItem } from '../assistant/screen-context.js';
+import type { ContextItem } from '../assistant/screen-context.js';
 import { replyForOpen } from '../runtime/screens.js';
 import { ChatTarget } from '../runtime/chat-target.js';
 import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
@@ -83,13 +83,15 @@ import { forkableBtwId } from '../assistant/btw.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
-import { resolveAgent, type FoundAgent } from '../assistant/agent-find.js';
+import { resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
+import { findScopes, resolveScopeName } from '../assistant/scope-find.js';
+import { resolveAgentScope, scopeChainOf, type ResolvedScope } from '../assistant/scope-resolve.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
-import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
+import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
-import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, providerNameOf, providersOf, roleStart } from '../assistant/model-roles.js';
+import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, parseModelRef, providerNameOf, providersOf, resolveModelRef, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
-import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
+import { preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
@@ -106,6 +108,7 @@ import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, fa
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
+import { scopeClearNote, scopeCompletions, scopeListing, scopeSetNote } from '../assistant/scope-command.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -326,6 +329,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // one summary line. The chord is claimed only while the panel has rows (the chat's
     // handler): with nothing named there it is the person's. A hint names it from its
     // binding (`host.keyCap`), and `config.keys.attachPanel` moves it as `details` does.
+    // `headInfo` (Ctrl+G) folds the head strip: the rows on screen and the session's details.
+    // A chord, not a letter: a plain letter is typed into the field first. It acts on an
+    // empty field and no open modal, and its hint names the binding (`host.keyCap`).
     // The `diff*` actions are the `/diff` viewer's keyboard, over its own panel while
     // the field is empty (the chat's handler decides both — and its diff block runs
     // before `toEnd`, so `end` over a drawn panel goes to the walk's last row).
@@ -340,7 +346,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
-      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
+      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], headInfo: 'ctrl+g', toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
       btwFork: 'ctrl+f', btwCopy: 'c',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
@@ -643,6 +649,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const promisesNow = (): PromiseItem[] => engineSeen.current.promises;
           const promptsNow = (): string[] => engineSeen.current.prompts;
           const cwdNow = (): string | undefined => engineSeen.current.shellCwd;
+          const scopesNow = () => findScopes({
+            config: host.config as Record<string, unknown>,
+            cwd: cwdNow() ?? null,
+            plugins: (host.services as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+          });
+          // `/scope <name>` names the scope the next `/subagent @name` start in this
+          // conversation uses. It is display state of the chat's own, never written to the
+          // config or the session, keyed to the conversation it was set in so a switch
+          // leaves it behind; a start that uses it clears it, a message or a tool round
+          // never does.
+          const pendingScopeRef = ui.useRef<{ of: string; name: string } | null>(null);
+          const pendingScopeNow = (): string | null => (pendingScopeRef.current?.of === convId() ? pendingScopeRef.current.name : null);
+          const setPendingScope = (name: string | null): void => {
+            pendingScopeRef.current = name === null ? null : { of: convId(), name };
+          };
+          const clearPendingScope = (name: string): void => {
+            if (pendingScopeRef.current?.of === convId() && pendingScopeRef.current.name === name) pendingScopeRef.current = null;
+          };
           // The display's auto mode is the read side's (`snap.autoMode`); the engine verb's
           // `autoMode` carries the same value in a fresh read outside a push. A key may
           // move it before the push that says it moved, so the last target a key asked for
@@ -738,6 +762,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             messages = cutRef.current.rows;
           }
+          // The head strip takes the notes that say where the session is (model, project
+          // instructions, shell, cleared memory) out of the transcript: they stay in the
+          // conversation and the journal, and the transcript keeps the rest. Kept by input
+          // reference so an unrelated keystroke leaves the list's rows untouched.
+          const headNotesRef = ui.useRef<{ src: ChatMsg[]; visible: ChatMsg[]; details: Array<{ label: string; value: string }> } | null>(null);
+          if (!headNotesRef.current || headNotesRef.current.src !== messages) {
+            const split = headNotesOf(messages);
+            headNotesRef.current = { src: messages, visible: split.visible, details: split.details };
+          }
+          const headNotes = headNotesRef.current;
           // What a lost brain says on screen is a line of the host's, redacted like every
           // other line it draws from something outside.
           const lostLine = brainLostLine(connection);
@@ -753,7 +787,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // What the chat drew: its clicks map rows of this list, and the conversation's saves and
           // notes read it (the drawn list).
           const drawnRef = ui.useRef<ChatMsg[]>([]);
-          drawnRef.current = messages;
+          drawnRef.current = headNotes.visible;
           // The last `/memory` listing the person saw: what `/memory accept <n>` may accept.
           const memoryShownRef = ui.useRef<Shown[] | null>(null);
           // `/context` opens a panel in the field's place, like a write confirmation — it
@@ -1082,6 +1116,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `[Image #N]` tokens in the draft stand for — one summary line while it is
           // folded, one row per file while it is open. `attachPanel`'s key flips it.
           const [attachOpen, setAttachOpen] = ui.useState(false);
+          // The head strip's folded state and the last screen its rows focused: the strip
+          // draws the current screen from that key, else the first focusable row.
+          const [headOpen, setHeadOpen] = ui.useState(false);
+          const lastFocusedRef = ui.useRef<string | null>(null);
+          // What the head strip drew in the last frame: the rows and the screens a click
+          // maps to (filled from `chatRoom`'s layout on every draw).
+          const headLayoutRef = ui.useRef<{ rows: number; open: boolean; screens: ChatHeadScreen[] }>({ rows: 0, open: false, screens: [] });
           // What is open and what is folded (src/assistant/folds.ts): one global
           // state, plus the blocks a click has made an exception of. `details` (^o)
           // is the master switch; a click opens the block under it alone. The
@@ -1346,6 +1387,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const down = pressRef.current;
             pressRef.current = null;
             if (!down || down.x !== Number(key.x) || down.y !== Number(key.y) || Date.now() - down.at > CLICK_MS) return false;
+            // The head strip sits at the top of the conversation's column, above the list's
+            // viewport: a click on its where row folds the strip, and a click on a focusable
+            // screen row while open opens that screen.
+            const stripLayout = headLayoutRef.current;
+            const stripView = viewportRef.current;
+            if (stripLayout.rows > 0 && stripView) {
+              const stripTop = stripView.top - stripLayout.rows;
+              if (down.x >= stripView.left && down.x < stripView.left + stripView.width && down.y >= stripTop && down.y < stripView.top) {
+                const at = down.y - stripTop;
+                if (at === 0) {
+                  setHeadOpen((v) => !v);
+                  host.notify();
+                  return true;
+                }
+                if (stripLayout.open && at >= 2 && at < 2 + stripLayout.screens.length) {
+                  const focus = stripLayout.screens[at - 2]?.focus;
+                  if (focus) {
+                    lastFocusedRef.current = focus.screen;
+                    const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
+                    const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
+                    host.notify();
+                    void pending?.then((res) => {
+                      if (res.screen) lastFocusedRef.current = res.screen;
+                      if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
+                      host.notify();
+                    });
+                    return true;
+                  }
+                }
+              }
+            }
             // A watched child's rows fold in the watch's own state (`watchFoldsRef`), never
             // in the session's: a click toggles the fold under it, and opening a block puts
             // its first row at the top of the watch's list.
@@ -1529,6 +1601,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // command's panel groups these rows by provider; the completion list has
                 // no group to draw.
                 ? { ...c, values: () => modelRows(host.config.ai, target().providerOf()).map((r) => ({ value: r.name, label: r.label })) }
+                : c.name === 'scope'
+                  // The scopes found now: the built-ins, the files in the three places, and
+                  // `none` to clear the pending choice.
+                  ? { ...c, values: () => scopeCompletions(scopesNow(), pendingScopeNow()) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
                 ? { ...c, complete: (before: string[]): Array<{ value: string; label: string }> => {
@@ -2510,6 +2586,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (id === snap.sessionId) {
               // No second conversation on its file and no park: its turn and its tasks go on
               // in it, and its lock stays where it is.
+              setPendingScope(null);
               setError(null);
               applySessionView({ draft: fieldDraft() });
               (host.services as Record<string, any>).showMessage?.(`Resumed «${snap.title || 'session'}»`);
@@ -2711,6 +2788,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // once), and the brain's on-screen pointer follows.
           const adopt = (id: string) => {
             endWatch();
+            setPendingScope(null);
             convRef.current?.dispose();
             const next = new ChatTarget(client, id);
             convRef.current = next;
@@ -2780,6 +2858,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setCursor(0);
             setBangLevel(0); // a fresh conversation opens on a plain prompt
             setError(null);
+            setPendingScope(null);
             setElapsedMs(0);
             restoreView();
             // A fresh conversation opens the panel as its own: no cursor, no folds, no
@@ -3583,7 +3662,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // and every word it says is the host's own (src/assistant/export-command.ts,
                 // the home the daemon's own `exportSession` runs).
                 setField('');
-                const msgs = (drawnRef.current as Record<string, unknown>[]).filter((m) => m.role !== 'system');
+                const msgs = (messages as unknown as Record<string, unknown>[]).filter((m) => m.role !== 'system');
                 if (!msgs.some((m) => keepSpoke(String(m.role)))) { setError(exportNothing); return; }
                 const id = snap.sessionId;
                 const savedId = id ?? '';
@@ -3617,7 +3696,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const text = cutTitle(arg);
                 setField('');
                 if (!text) {
-                  const now = snap.title || sessionTitle(drawnRef.current as Record<string, unknown>[]);
+                  const now = snap.title || sessionTitle(messages as unknown as Record<string, unknown>[]);
                   const said = now ? `This session is «${now}» — /title <text> renames it` : 'This session has no title yet — /title <text> gives it one';
                   void target().note(said);
                   host.notify();
@@ -3638,6 +3717,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The saved sessions; with a number — go back to that one. The session
                 // being left is written first, so it is on the list to come back to, and
                 // the list is the brain's own read.
+                setPendingScope(null);
                 persist(convId());
                 // A read that fails is the chat's own error line, as at every other call:
                 // `/resume` awaited here, so a rejection would otherwise be unhandled.
@@ -3875,6 +3955,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 });
                 return;
               }
+              case 'scope': {
+                // The scope the next `/subagent @name` start uses, in this chat only. Bare
+                // lists the built-ins and the scopes found; none/off clears it; a name it
+                // cannot resolve is an error and leaves the field and the pending choice.
+                const wanted = arg.trim();
+                if (!wanted) {
+                  setField('');
+                  void target().note(scopeListing(scopesNow(), pendingScopeNow()));
+                  host.notify();
+                  return;
+                }
+                const lower = wanted.toLowerCase();
+                if (lower === 'none' || lower === 'off') {
+                  setPendingScope(null);
+                  setField('');
+                  void target().note(scopeClearNote());
+                  host.notify();
+                  return;
+                }
+                const got = resolveScopeName(wanted, scopesNow());
+                if (!got.ok) {
+                  setError(`/scope: ${got.message}${got.reason === 'unknown' ? ' — /scope lists them' : ''}`);
+                  return;
+                }
+                const name = got.scope.id;
+                setPendingScope(name);
+                setField('');
+                void target().note(scopeSetNote(name));
+                host.notify();
+                return;
+              }
               case 'subagent':
               case 'sub': {
                 // A job of the person's beside the chat: each write asks, its answer a row of the
@@ -3974,7 +4085,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // child may change is the agent file's own `writes` (omitted — `ask`); a
                 // plain prompt starts one that may write under each write's y/n. The
                 // `--auto` flag or the agent file's capped mode is the spec's `autoMode`.
-                const begin = (spec: Pick<ChildSpec, 'label' | 'prompt' | 'agent' | 'toolGroups' | 'skills' | 'head' | 'model' | 'writes'>, mode: AutoMode | null, notes: string, onStarted?: () => void): boolean => {
+                const begin = (spec: Pick<ChildSpec, 'label' | 'prompt' | 'agent' | 'toolGroups' | 'skills' | 'head' | 'model' | 'writes' | 'scope'>, mode: AutoMode | null, notes: string, onStarted?: () => void): boolean => {
                   const t = target();
                   void t.startChild({
                     kind: 'subagent', label: spec.label, prompt: spec.prompt, journalLine: `/${cmd.trim()}`,
@@ -3984,6 +4095,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     ...(spec.skills ? { skills: [...spec.skills] } : {}),
                     ...(spec.head ? { head: spec.head } : {}),
                     ...(spec.model ? { model: spec.model } : {}),
+                    ...(spec.scope ? { scope: spec.scope } : {}),
                     writes: spec.writes ?? 'ask',
                     ...(mode ? { autoMode: mode } : {}),
                   }).then((fate) => {
@@ -4010,37 +4122,66 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); host.notify(); return; }
                     const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
                     if (blocked) { setError(blocked); host.notify(); return; }
-                    const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
-                    const mode = agentAutoMode(agent.auto, maxAutoOf(host.config));
+                    // The scope files the effective scope resolves through now: the person's
+                    // start records them beside the agent file, and the record covers both.
+                    // A pending `/scope` choice overrides the file's own `scope:` for this
+                    // start; an unknown one refuses the start and stays pending to be fixed.
+                    const foundScopes = scopesNow();
+                    const pending = pendingScopeNow();
+                    const scopeName = pending ?? agent.scope;
+                    const chain = scopeChainOf(scopeName ? { scope: scopeName } : {}, foundScopes);
+                    let scope: ResolvedScope | undefined;
+                    if (pending !== null) {
+                      const resolved = resolveAgentScope(pending, foundScopes);
+                      if (!resolved.ok) { setError(`/subagent: pending scope — ${resolved.message}`); host.notify(); return; }
+                      scope = resolved.scope;
+                    } else if (agent.scope) {
+                      const resolved = resolveAgentScope(agent.scope, foundScopes);
+                      if (!resolved.ok) { setError(`/subagent: @${id} ${resolved.message}`); host.notify(); return; }
+                      scope = resolved.scope;
+                    }
+                    const recorded = { ...agent, scopes: chain };
+                    // A scope's tool names replace the file's groups (#185): no group is
+                    // named when a scope is resolved.
+                    const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, new Set(chatToolGroupOf().values()));
+                    const mode = leashOf(agent.auto, scope?.auto ?? null, maxAutoOf(host.config));
                     // The file's role names the model the child runs, resolved within the
                     // conversation's provider; one that provider does not hold is a note,
-                    // and the work starts on the conversation's model.
-                    const started = roleStart(host.config.ai, agent.model, target().providerOf());
+                    // and the work starts on the conversation's model. A scope's `model:` is a
+                    // model ref — a class climbs the ladder within that provider and a
+                    // `<provider>/<id>` ref resolves against the provider it names.
+                    const started = scope?.model
+                      ? resolveModelRef(host.config.ai, parseModelRef(scope.model), target().providerOf())
+                      : roleStart(host.config.ai, agent.model, target().providerOf());
                     const typed = `/${cmd.trim()}`;
+                    // The file's skills preload only under the scope's `preload` mode (or with no
+                    // scope, as today): `listed` shows the index alone and `none` drops both.
+                    const wantsPreload = !scope || scope.skills === 'preload';
+                    const readPreload = (): Preload => (wantsPreload ? preloadSkills(agent.skills, id, skillsFound) : { ok: true, skills: [], text: '' });
                     // The person's start is what trusts a file: their own file is recorded at
                     // the start, a project's after a y/n on its first start (or its change).
                     const launch = async (values: Record<string, string>): Promise<void> => {
                       // A skill the file names that is missing or not trusted fails the start before anything is asked.
-                      const early = preloadSkills(agent.skills, id, skillsFound);
+                      const early = readPreload();
                       if (!early.ok) { setError(`/subagent: ${early.message}`); host.notify(); return; }
-                      const asks = agent.source.kind === 'project' && !agentTrusted(agent);
+                      const asks = agent.source.kind === 'project' && !agentTrusted(recorded);
                       if (asks) {
                         if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
                         setField('');
                         let yes: boolean | null;
-                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(agent))); }
+                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(recorded))); }
                         catch (e) { setField(typed); refused(e); return; }
                         if (yes === null) { setField(typed); host.notify(); return; }
                         if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
                       }
                       // The bodies are read again after the question: what starts is what is trusted now.
-                      const loaded = asks ? preloadSkills(agent.skills, id, skillsFound) : early;
+                      const loaded = asks ? readPreload() : early;
                       if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); host.notify(); return; }
                       // The file is recorded once the start took place: a refused start trusts nothing,
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent); loadedDrop(); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the
@@ -5308,6 +5449,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // action, so `config.keys.details` moves it; it answers to ^o and still
               // to ^r, which every hint written before it named.
               if (isKey(host.keys.details ?? [], key)) { flipAllFolds(); return true; }
+              // `headInfo` — folds the head strip in place: the screens on screen and the
+              // session's details. A chord (a letter would be typed into the field), acted on
+              // an empty field and no open modal like the keys above.
+              if (isKey(host.keys.headInfo ?? [], key) && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()) {
+                setHeadOpen((v) => !v);
+                host.notify();
+                return true;
+              }
               // `toEnd` — back to the conversation's end, what the `↓` control over it
               // does on a click. End is the field's own key too (the end of the line), so
               // the field keeps it while there is text after the caret — a later line of
@@ -5512,6 +5661,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // line the chat draws from something outside.
           const whereRow = badgeRowsRef.current.find((r) => r.id === (snap.sessionId ?? convId())) ?? null;
           const where = redactSecrets(whereNote(snap.project ?? cwdNow() ?? null, cwdNow() ?? null, whereRow?.title ?? '', whereRow ? sessionWhen(whereRow.updatedAt) : ''));
+          // The head strip's details: the notes the host already said (the model, the
+          // project's instructions, the shell's directory, what `/clear` kept) with live
+          // fallbacks for what no note has said yet. The current screen is the last row a
+          // click focused, else the first focusable one.
+          const headDetails: Array<{ label: string; value: string }> = (() => {
+            const noted = new Map(headNotes.details.map((d) => [d.label, d.value]));
+            const out: Array<{ label: string; value: string }> = [];
+            const add = (label: string, value: string | undefined) => {
+              const text = value ? redactSecrets(value) : '';
+              if (text) out.push({ label, value: text });
+            };
+            add('model', noted.get('model') ?? modelMark(host.config.ai, snap.model, snap.effort));
+            if (snap.project) add('project', tildePath(snap.project));
+            add('shell', noted.get('shell') ?? (cwdNow() !== undefined ? tildePath(cwdNow()!) : undefined));
+            add('Project instructions', noted.get('Project instructions'));
+            return out;
+          })();
+          const headScreens: ChatHeadScreen[] = (() => {
+            const items: ChatHeadScreen[] = screen.map((it) => ({ label: it.label, ...(it.focus ? { focus: it.focus } : {}) }));
+            const focusedKey = lastFocusedRef.current;
+            let currentAt = focusedKey ? items.findIndex((s) => s.focus?.screen === focusedKey) : -1;
+            if (currentAt < 0) currentAt = items.findIndex((s) => !!s.focus);
+            return items.map((s, i) => (i === currentAt ? { ...s, current: true } : s));
+          })();
+          const head = where ? { where, open: headOpen, details: headDetails, screens: headScreens } : null;
           // The mini key dialog draws over the screen that holds the keys: the btw
           // dialog and the fullscreen viewer draw their own copy over it instead.
           const keyHelpOnChat = keyHelp
@@ -5519,7 +5693,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             && !(diffOpenRef.current && diffFullRef.current)
             && !(layout !== 'panel' && !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal);
           const chatProps: Record<string, unknown> = {
-            width, height, theme: host.config.theme, keyHelp: keyHelpOnChat, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
+            width, height, theme: host.config.theme, keyHelp: keyHelpOnChat, messages: chatFate ? [...headNotes.visible, { role: 'note', content: chatFate }] : headNotes.visible, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
             // where `Esc again to exit` is.
             armedHint: (host.services as { armedHint?: string }).armedHint ?? '',
@@ -5548,8 +5722,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Where `!` / `!!` will run, for the hint row in shell mode — the brain's
             // shell directory, read from its engine state.
             shellCwd: bangLevel && cwdNow() !== undefined ? tildePath(cwdNow()!) : '',
-            // The "where it is" note line at the top of what is drawn.
-            where,
+            // The sticky head strip at the top of the conversation column.
+            head,
+            headKey: head ? host.keyCap('headInfo') : '',
             // How much runs without a y/n — said on the hint line, so the mode is never
             // a hidden state, while an answer is coming as much as between turns.
             // `autoRun` (the person's `shell.autoRun`, read per draw) changes what `all`
@@ -5678,11 +5853,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
             // By the delivery's own rule (`queueWait`), with the queue's held flag.
             queueWaits: queued.length && snap.busy === 'turn' ? queueWait(queued, queued.length - 1, (q) => q.image === true, snap.held === true) : null,
-            // The title names what is on screen — the items' labels.
-            subject: contextTitle(screen),
             // The model this conversation runs, after the chat's own name, with the
-            // thinking level it sends beside it; the subject — or the watch's path, or
-            // the pager's title (the shell's command) — follows it after ` · `.
+            // thinking level it sends beside it; the watch's path or the pager's title
+            // (the shell's command) follows it after ` · `.
             model: modelMark(host.config.ai, snap.model, snap.effort),
             elapsed: elapsedMs, emptyNotice, toolCount, completion, continueOffer,
             // What the turn has cost so far, as the provider reported it (0 — nothing
@@ -5749,6 +5922,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The measures the keys read: whether `/diff`'s panel is drawn, and the width the
           // conversation's rows are laid out at.
           const room = chatRoom(chatProps as unknown as Parameters<typeof chatRoom>[0]);
+          headLayoutRef.current = room.headLayout;
           // The chat's frame in terminal coordinates, for the pointer's press (above).
           chatRectRef.current = layout === 'panel'
             ? (dock && !dock.collapsed ? dock.panel : null)

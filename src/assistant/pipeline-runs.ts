@@ -16,12 +16,14 @@ import { askClock } from './child-ask-guard.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { fillPrompt } from './agent-file.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
-import { agentLeash } from './agent-start.js';
+import { findScopes } from './scope-find.js';
+import { resolveAgentScope, scopeChainOf } from './scope-resolve.js';
+import { leashOf, maxAutoOf } from './agent-start.js';
 import { agentTrusted, recordAgentStart } from './agent-trust.js';
 import { pipelineWritePolicy, type ConfirmPolicy } from './confirm-policy.js';
 import type { Conversation } from './conversation.js';
 import { pipelineItem } from './conversation-types.js';
-import { roleStart } from './model-roles.js';
+import { parseModelRef, resolveModelRef, roleStart } from './model-roles.js';
 import type { ConversationRegistry } from './registry.js';
 import { capItems, cleanItem, screenNonce, type ContextItem } from './screen-context.js';
 import { redactSecrets } from './secrets.js';
@@ -511,7 +513,19 @@ export class PipelineRuns {
     const hit = resolveAgent(spec.agentFile, found);
     if (!hit.ok) return { refused: `pipelineLaunch: unknown agent file ${spec.agentFile} — ${hit.message}` };
     const agent = hit.agent;
-    if (spec.source.kind !== 'person' && !agentTrusted(agent)) {
+    // The scope files the file's `scope:` resolves through now: the person's launch records
+    // them beside the agent file, and a record covers both (#185). The scope itself is
+    // the run's lens — its tools, skills mode, dropped prompt parts, model ref and leash.
+    const scopes = findScopes({
+      config: config as Parameters<typeof findAgents>[0]['config'],
+      cwd: project,
+      plugins: (this.host.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+    });
+    const scopeChain = scopeChainOf(agent, scopes);
+    const scopeHit = agent.scope ? resolveAgentScope(agent.scope, scopes) : null;
+    if (scopeHit && !scopeHit.ok) return { refused: `pipelineLaunch: agent file @${agent.id} ${scopeHit.message}` };
+    const scope = scopeHit?.ok ? scopeHit.scope : null;
+    if (spec.source.kind !== 'person' && !agentTrusted({ ...agent, scopes: scopeChain })) {
       return { refused: `pipelineLaunch: untrusted agent file @${agent.id} — no current record in agents.accepted.json; only the person's own start records trust, so a schedule, an event or a plugin may not start it` };
     }
     const required = agent.params.filter((p) => !p.optional).map((p) => p.name);
@@ -545,7 +559,7 @@ export class PipelineRuns {
     // be written — a state directory that refuses it — refuses the launch: a run whose
     // trust is not recorded is not one the person started. A plugin's file has no record
     // (the plugin's own trust decided it was found).
-    if (spec.source.kind === 'person' && agent.source.kind !== 'plugin' && !recordAgentStart(agent)) {
+    if (spec.source.kind === 'person' && agent.source.kind !== 'plugin' && !recordAgentStart(agent, scopeChain)) {
       return { refused: `pipelineLaunch: the person's start of @${agent.id} could not be recorded — the launch refuses until the record is written` };
     }
 
@@ -553,18 +567,21 @@ export class PipelineRuns {
     // deny file declines every write; an allow file pre-authorizes the writes the chat's
     // allow-run gives while the leash is above `ask`; every other file asks, and an ask
     // nobody answers is declined by the unattended wait.
-    const mode = agentLeash(agent.auto, config);
-    const policy: ConfirmPolicy = pipelineWritePolicy(agent.writes, mode, (line) => this.log(line));
+    const mode = leashOf(agent.auto, scope?.auto ?? null, maxAutoOf(config));
+    const policy: ConfirmPolicy = pipelineWritePolicy(scope?.writes ?? agent.writes, mode, (line) => this.log(line));
     const c = this.host.registry.create({ kind: 'session', policy });
     // The agent file this run works under: its outcome announcement names it. The launch's
     // stamps are the ledger row's, carried to the declaration before the row lands.
     c.agentName = agent.id;
+    c.scope = scope;
     c.caughtUp = spec.caughtUp === true;
     // The project is where the run's shell starts, so the session belongs there and its
     // own instructions (AGENTS.md) are read from it.
     c.shell.setCwd(project);
     const sessionId = c.ensureSessionId();
-    const role = roleStart(config.ai, agent.model, c.providerOf());
+    const role = scope?.model
+      ? resolveModelRef(config.ai, parseModelRef(scope.model), c.providerOf())
+      : roleStart(config.ai, agent.model, c.providerOf());
     if (role.model) c.model = role.model;
     else if (role.note) this.log(role.note);
     c.setAutoMode(mode, false);
@@ -754,9 +771,9 @@ export class PipelineRuns {
           // The wheel coming back restores the file's own lease: a mode the person lifted
           // while they drove does not outlive their presence, and the write grant follows
           // the same leash down (or up) as the launch and recovery gave it.
-          const leash = agentLeash(agent.auto, this.host.config());
+          const leash = leashOf(agent.auto, c.scope?.auto ?? null, maxAutoOf(this.host.config()));
           c.setAutoMode(leash, false);
-          c.policy = pipelineWritePolicy(agent.writes, leash, (line) => this.log(line));
+          c.policy = pipelineWritePolicy(c.scope?.writes ?? agent.writes, leash, (line) => this.log(line));
           const resumed = await c.send(HAND_BACK, { origin: 'pipeline' });
           if (!resumed) this.log(`pipeline ${spec.dedupeKey}: the hand-back turn could not start`);
           if (!resumed || c.closed) break;
