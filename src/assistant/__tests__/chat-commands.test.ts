@@ -19,6 +19,11 @@ import { schedulesFilePath } from '../schedule-file.ts';
 import { agentTrustPath } from '../agent-trust.ts';
 
 const brains: Brain[] = [];
+// The person's files a test writes under the host settings directory. Under `bun test`
+// that directory is one temp directory for the whole process, so a file left behind is a
+// pipeline or an agent file every other test file in the process reads: each written file
+// is removed when its test ends.
+const written: string[] = [];
 beforeEach(() => {
   // No test starts with a settings file, a schedule file or a trust record of another.
   fs.rmSync(path.join(hostStateDir(), 'config.local.json'), { force: true });
@@ -28,6 +33,12 @@ beforeEach(() => {
 afterEach(() => {
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
+  for (const file of written.splice(0)) fs.rmSync(file, { force: true });
+  // The settings file, the schedule file and the trust record leave with the test too:
+  // the next test file in the process reads the same host settings directory.
+  fs.rmSync(path.join(hostStateDir(), 'config.local.json'), { force: true });
+  fs.rmSync(schedulesFilePath(), { force: true });
+  fs.rmSync(agentTrustPath(), { force: true });
 });
 
 // A brain on the rig's host and the door the chat would drive it through.
@@ -46,18 +57,16 @@ function brainOn() {
 }
 
 // A person's agent file and the pipeline definition that names it, under the host's own
-// state directory — the files a schedule's pipeline resolves through.
+// state directory — the files a schedule's pipeline resolves through. Both files go into
+// `written`, so `afterEach` takes them out of the shared state directory.
 function pipelineFixtures(pipeline: string, agentName: string): void {
   fs.mkdirSync(path.join(hostStateDir(), 'agents'), { recursive: true });
   fs.mkdirSync(path.join(hostStateDir(), 'pipelines'), { recursive: true });
-  fs.writeFileSync(
-    path.join(hostStateDir(), 'agents', `${agentName}.md`),
-    `---\ndescription: ${agentName}\nauto: reads\nwrites: ask\n---\nDo the work of ${pipeline}.\n`,
-  );
-  fs.writeFileSync(
-    path.join(hostStateDir(), 'pipelines', `${pipeline}.yaml`),
-    `description: ${pipeline}\nagent: ${agentName}\n`,
-  );
+  const agentFile = path.join(hostStateDir(), 'agents', `${agentName}.md`);
+  const pipelineFile = path.join(hostStateDir(), 'pipelines', `${pipeline}.yaml`);
+  fs.writeFileSync(agentFile, `---\ndescription: ${agentName}\nauto: reads\nwrites: ask\n---\nDo the work of ${pipeline}.\n`);
+  fs.writeFileSync(pipelineFile, `description: ${pipeline}\nagent: ${agentName}\n`);
+  written.push(agentFile, pipelineFile);
 }
 
 // The pipeline verbs a test answers itself: a verb it did not hand in is a failure, so a
