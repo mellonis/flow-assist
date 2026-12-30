@@ -85,15 +85,16 @@ export interface RecoverySweepDeps {
 
 // The source lanes recovery owns. A person's ordinary chat has no claim at all, so the
 // claim's own source is the whole boundary: only a pipeline's `person`/`schedule:`/
-// `event:` claim is ever a candidate.
+// `event:`/`plugin:` claim is ever a candidate.
 const PIPELINE_LANE = (sourceKey: string): boolean =>
-  sourceKey === 'person' || sourceKey.startsWith('schedule:') || sourceKey.startsWith('event:');
+  sourceKey === 'person' || sourceKey.startsWith('schedule:') || sourceKey.startsWith('event:') || sourceKey.startsWith('plugin:');
 
 // A claim's sourceKey back to the source the driver's messages name. The ledger keeps one
 // id per source; the drive needs the label only, never a new claim.
 function sourceOf(sourceKey: string): PipelineSource {
   if (sourceKey === 'person') return { kind: 'person' };
   if (sourceKey.startsWith('schedule:')) return { kind: 'schedule', id: sourceKey.slice('schedule:'.length) };
+  if (sourceKey.startsWith('plugin:')) return { kind: 'plugin', plugin: sourceKey.slice('plugin:'.length) };
   const rest = sourceKey.slice('event:'.length);
   const at = rest.indexOf(':');
   return { kind: 'event', plugin: at < 0 ? rest : rest.slice(0, at), key: at < 0 ? '' : rest.slice(at + 1) };
@@ -293,6 +294,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       deferrals: prior?.deferrals ?? [],
       ...(prior?.caughtUp ? { caughtUp: true } : {}),
       ...(prior?.handedBack ? { handedBack: true } : {}),
+      ...(claim.pipeline ? { pipeline: claim.pipeline } : {}),
     });
   };
   // The ledger can swear a claim's run is still open only while its window reaches the
@@ -431,6 +433,8 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       continue;
     }
 
+    // A session with no project resumes with none, as the launch that started it ran.
+    const project = session.project ?? info.project ?? null;
     const run: RecoveryRun = {
       claim,
       sessionId,
@@ -438,10 +442,11 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       agent: resolved.agent,
       spec: {
         agentFile: resolved.agent.id,
-        project: session.project ?? info.project ?? '',
+        ...(project ? { project } : {}),
         dedupeKey: claim.dedupeKey,
         source: sourceOf(claim.sourceKey),
         ...(prior?.caughtUp ? { caughtUp: true } : {}),
+        ...(claim.pipeline ? { pipeline: claim.pipeline } : {}),
       },
       // The run resumes now: the row's `startedAt` is the resume's stamp, so the ledger's
       // newest-first order never ties it with the crash row it closes; that row keeps the

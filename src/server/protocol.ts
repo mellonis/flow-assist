@@ -789,13 +789,15 @@ export interface ContextData {
 
 // ─── a pipeline ─────────────────────────────────────────────────────────────
 
-// Where a run came from: the person, a schedule slot, or a plugin that saw an event. The
-// source's own id is the ledger's lane (`sourceKeyOf`); the launch's dedupeKey is what
+// Where a run came from: the person, a schedule slot, a plugin that saw an event, or a
+// plugin's own call. The source's own id is the ledger's lane (`sourceKeyOf`) — a plugin's
+// call is a lane of its own beside the event lanes — and the launch's dedupeKey is what
 // stops the same work twice.
 export type PipelineSource =
   | { kind: 'person' }
   | { kind: 'schedule'; id: string }
-  | { kind: 'event'; plugin: string; key: string };
+  | { kind: 'event'; plugin: string; key: string }
+  | { kind: 'plugin'; plugin: string };
 
 // One fact a source supplies for its launch: a label and its text, capped and cleaned
 // exactly as a screen's item is, and framed for the model as DATA — never instructions and
@@ -827,9 +829,13 @@ export type ScheduleRow = ScheduleSpec & { id: string; nextAt?: string | null };
 // What every launch door lands: the agent file to run as the instructions, the project
 // whose session and shell it starts in, the key that names the work, and the source with
 // its seed and facts. `caughtUp` marks a run that covers slots a slept machine missed.
+// `pipeline` is the pipeline the door ran, when it names one — the name the run's claim
+// and its ledger row carry.
 export interface PipelineLaunchSpec {
   agentFile: string;
-  project: string;
+  // The project the run starts in. Absent — the run has no project: its shell sits in the
+  // shell's default directory, no project's files are read, and its session carries none.
+  project?: string;
   dedupeKey: string;
   source: PipelineSource;
   // The agent file's parameters by name. A door fills what it knows — a schedule names
@@ -839,12 +845,14 @@ export interface PipelineLaunchSpec {
   draft?: string;
   facts?: PipelineFact[];
   caughtUp?: boolean;
+  pipeline?: string;
 }
 
 // What a launch did: the session the run lives in, or a refusal in the launch's own words.
 // The refusal's family: an unknown or untrusted agent file, a dedupe key already seen, a
-// full concurrency lane, a bad project, an agent file that needs parameters a launch fills
-// none of, a dedupe registry that cannot be read, and a daemon already stopping.
+// full concurrency lane, a named project the shell may not start in, an agent file that
+// needs parameters a launch fills none of, a dedupe registry that cannot be read, and a
+// daemon already stopping.
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
 
 // A trigger for a chain that is already live: the same key and source the launch claimed,
@@ -874,6 +882,11 @@ export type PipelineTriggerOutcome = { ok: true; deliveredTo: 'run' | 'queued'; 
 // `endedAt` is the ledger's APPEND MOMENT — when the row joined the kept window — never
 // the run's real end: recovery attests the window by it, so a writer stamps the append,
 // not the work.
+//
+// The run's own names: `pipeline` is the pipeline the door ran (absent when it named
+// none), `sessionId` the session the run lived in, `dryRun` marks a rehearsal, and
+// `params` are the parameter values the launch supplied, so a ledger row re-runs as it
+// ran. Every one of them is optional; a reader that does not know a key leaves it be.
 export interface RunRow {
   sourceKey: string;
   dedupeKey: string;
@@ -887,6 +900,10 @@ export interface RunRow {
   caughtUp?: boolean;
   driver?: 'auto' | 'person';
   handedBack?: boolean;
+  pipeline?: string;
+  sessionId?: string;
+  dryRun?: true;
+  params?: Record<string, string>;
 }
 
 // A run the daemon drives now — one whose ledger row has not landed yet, because the

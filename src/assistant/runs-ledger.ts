@@ -41,6 +41,9 @@ export interface DedupeRecord {
   // did before the crash — the session file keeps no copy of them. Absent for a run
   // launched without any (a schedule, a file with no parameters).
   params?: Record<string, string>;
+  // The pipeline the run was launched as, when its door named one — the name the runs
+  // are read by, across every lane its doors use. Absent for a launch that names none.
+  pipeline?: string;
   // The pickup sweep stamped the claim before it resumed the run: the record says the
   // work was recovered, and the run's own row carries the same stamp.
   recovered?: boolean;
@@ -51,7 +54,8 @@ const runsDir = (): string => path.join(pipelinesDir(), 'runs');
 export const dedupePath = (): string => path.join(pipelinesDir(), 'dedupe.json');
 
 // The source as its ledger names it: one id per source, whatever kind it is. A schedule's
-// is its own id, an event's its plugin and key, the person's the single `person` lane.
+// is its own id, an event's its plugin and key, a plugin's call its own lane named for
+// the plugin, the person's the single `person` lane.
 export function sourceKeyOf(source: PipelineSource): string {
   switch (source.kind) {
     case 'person':
@@ -60,6 +64,8 @@ export function sourceKeyOf(source: PipelineSource): string {
       return `schedule:${source.id}`;
     case 'event':
       return `event:${source.plugin}:${source.key}`;
+    case 'plugin':
+      return `plugin:${source.plugin}`;
   }
 }
 

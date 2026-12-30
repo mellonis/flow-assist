@@ -91,13 +91,32 @@ export interface PipelineHost {
   closed: () => boolean;
 }
 
-const sourceLabel = (source: PipelineSource): string =>
-  source.kind === 'person' ? 'the person' : source.kind === 'schedule' ? `schedule «${source.id}»` : `an event from ${source.plugin} (${source.key})`;
+// The source as a run's messages name it: who asked for the run, in the reader's words. A
+// plugin's own call reads as a plugin call, never as an event.
+export function sourceLabel(source: PipelineSource): string {
+  switch (source.kind) {
+    case 'person':
+      return 'the person';
+    case 'schedule':
+      return `schedule «${source.id}»`;
+    case 'event':
+      return `an event from ${source.plugin} (${source.key})`;
+    case 'plugin':
+      return `a plugin call from ${source.plugin}`;
+  }
+}
+
+// The pipeline a launch names, as its claim and its row keep it: the key when the door
+// gave a name (not blank), nothing at all when it did not.
+const pipelineField = (spec: PipelineLaunchSpec): { pipeline?: string } =>
+  (typeof spec.pipeline === 'string' && spec.pipeline.trim() ? { pipeline: spec.pipeline } : {});
 
 // The project a launch starts in, resolved by its real path and held to the shell's roots:
-// a path that is not a directory the shell may start in is a bad project, named as one.
-function projectOf(config: Record<string, unknown>, raw: string): { path: string } | { refused: string } {
-  if (!raw.trim()) return { refused: 'pipelineLaunch: bad project — a project directory is required' };
+// a path that is not a directory the shell may start in is a bad project, named as one. A
+// launch that names no project (absent or blank) answers `path: null` — the run starts in
+// the shell's default directory and reads no project's files.
+function projectOf(config: Record<string, unknown>, raw: string | undefined): { path: string | null } | { refused: string } {
+  if (raw === undefined || !raw.trim()) return { path: null };
   const abs = realOf(path.resolve(raw));
   if (!dirAllowed(config as Parameters<typeof dirAllowed>[0], abs)) {
     return { refused: `pipelineLaunch: bad project ${raw} — not a directory the shell may start in (shell.roots)` };
@@ -498,13 +517,14 @@ export class PipelineRuns {
       if (typeof source.key !== 'string' || !source.key.trim()) return 'pipelineTrigger: source.key is required';
       return null;
     }
-    return 'pipelineTrigger: source.kind must be person, schedule or event';
+    if (source.kind === 'plugin') return typeof source.plugin === 'string' && source.plugin.trim() ? null : 'pipelineTrigger: source.plugin is required';
+    return 'pipelineTrigger: source.kind must be person, schedule, event or plugin';
   }
 
   // The launch's checks and its claim, in one synchronous pass: the agent file, its trust,
   // the dedupe key and the concurrency lane are all read before the first await, so a
   // second launch of the same work cannot slip between the check and the claim.
-  private claimAndStart(spec: PipelineLaunchSpec, config: Record<string, unknown>, bounds: PipelineBounds, project: string): PipelineLaunchOutcome {
+  private claimAndStart(spec: PipelineLaunchSpec, config: Record<string, unknown>, bounds: PipelineBounds, project: string | null): PipelineLaunchOutcome {
     const found = findAgents({
       config: config as Parameters<typeof findAgents>[0]['config'],
       cwd: project,
@@ -576,8 +596,9 @@ export class PipelineRuns {
     c.scope = scope;
     c.caughtUp = spec.caughtUp === true;
     // The project is where the run's shell starts, so the session belongs there and its
-    // own instructions (AGENTS.md) are read from it.
-    c.shell.setCwd(project);
+    // own instructions (AGENTS.md) are read from it. A launch that names no project leaves
+    // the shell in its default directory and reads no project's instructions.
+    if (project) c.shell.setCwd(project);
     const sessionId = c.ensureSessionId();
     const role = scope?.model
       ? resolveModelRef(config.ai, parseModelRef(scope.model), c.providerOf())
@@ -595,7 +616,7 @@ export class PipelineRuns {
 
     const startedAt = new Date().toISOString();
     try {
-      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash, ...(Object.keys(spec.params ?? {}).length ? { params: spec.params } : {}) });
+      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash, ...(Object.keys(spec.params ?? {}).length ? { params: spec.params } : {}), ...pipelineField(spec) });
     } catch (e) {
       // A claim that cannot be written is a launch that cannot be made: without it a
       // crash could twin the work. The session it would have run in is let go.
@@ -625,8 +646,10 @@ export class PipelineRuns {
   private problem(spec: PipelineLaunchSpec): string | null {
     if (!spec || typeof spec !== 'object') return 'pipelineLaunch: a launch spec is required';
     if (typeof spec.agentFile !== 'string' || !spec.agentFile.trim()) return 'pipelineLaunch: an agent file is required';
-    if (typeof spec.project !== 'string' || !spec.project.trim()) return 'pipelineLaunch: bad project — a project directory is required';
+    // The project is optional: absent, the run starts in the shell's default directory.
+    if (spec.project !== undefined && typeof spec.project !== 'string') return 'pipelineLaunch: project must be a string';
     if (typeof spec.dedupeKey !== 'string' || !spec.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
+    if (spec.pipeline !== undefined && typeof spec.pipeline !== 'string') return 'pipelineLaunch: pipeline must be a string';
     if (spec.draft !== undefined && typeof spec.draft !== 'string') return 'pipelineLaunch: draft must be a string';
     if (spec.params !== undefined) {
       if (!spec.params || typeof spec.params !== 'object' || Array.isArray(spec.params)) return 'pipelineLaunch: params must be an object of names and values';
@@ -643,7 +666,8 @@ export class PipelineRuns {
       if (typeof source.key !== 'string' || !source.key.trim()) return 'pipelineLaunch: source.key is required';
       return null;
     }
-    return 'pipelineLaunch: source.kind must be person, schedule or event';
+    if (source.kind === 'plugin') return typeof source.plugin === 'string' && source.plugin.trim() ? null : 'pipelineLaunch: source.plugin is required';
+    return 'pipelineLaunch: source.kind must be person, schedule, event or plugin';
   }
 
   // The run itself: one turn with the launch's message, then the verdict its end earns.
@@ -847,6 +871,7 @@ export class PipelineRuns {
       const row: RunRow = {
         sourceKey,
         dedupeKey: spec.dedupeKey,
+        sessionId,
         startedAt,
         endedAt: new Date().toISOString(),
         ...(outcome
@@ -861,6 +886,7 @@ export class PipelineRuns {
         deferrals: chain.deferrals.map((d) => ({ ...d })),
         ...(resumed ? { recovered: true } : {}),
         ...(spec.caughtUp ? { caughtUp: true } : {}),
+        ...pipelineField(spec),
         driver: st.driver === 'person' || personEnded ? 'person' : 'auto',
         ...(st.handedBack ? { handedBack: true } : {}),
       };
