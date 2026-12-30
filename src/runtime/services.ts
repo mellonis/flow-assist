@@ -24,7 +24,19 @@ import type { LogService } from './services/log.js';
 import type { Memory } from './services/memory.js';
 import type { ViewRenderers } from '../assistant/views.js';
 import type { ContextItem } from '../assistant/screen-context.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec } from '../server/protocol.js';
+import type {
+  CanRun,
+  PipelineLaunchOutcome,
+  PipelineLaunchSpec,
+  PipelineRunOptions,
+  PipelineRunResult,
+  PipelineTriggerOutcome,
+  PipelineTriggerSpec,
+} from '../server/protocol.js';
+
+// The two results a plugin reads off the pipeline door (`host.services.pipelines.run` and
+// `.canRun`): re-exported beside the service that answers them.
+export type { CanRun, PipelineRunResult } from '../server/protocol.js';
 
 // The assistant memory as a plugin reads and updates it: the global workspace's facts
 // as one list (./services/memory.ts, `globalMemoryService`); `filePath` is the global
@@ -57,15 +69,20 @@ export interface PluginEventSpec { plugin?: string; kind: string; payload?: unkn
 // name stamped in, so the frame the daemon builds always says who fired it.
 export type StampedPluginEvent = PluginEventSpec & { plugin: string };
 
-// The pipeline capability a brain half reads as `host.services.pipelines`:
-// `launch(spec)` answers the session the run lives in or a refusal; `trigger(spec)` answers
-// the delivery to a live run or a refusal — each in its seam's own words. Each member is
-// present only where the daemon wires that seam: it is an addition beside the other
-// services — `HOST_API` stays — and a host without it (an older one, or the client half of
-// a two-half plugin) has no member, so a plugin checks that it is there.
+// The pipeline capability a brain half reads as `host.services.pipelines`: `launch(spec)`
+// answers the session the run lives in or a refusal; `trigger(spec)` answers the delivery
+// to a live run or a refusal; `run(pipeline, args, opts)` runs a named pipeline and
+// `canRun(pipeline, opts)` answers whether it may run for this plugin now — each in its
+// seam's own words. `opts.project` is where the run starts; absent, the run has no
+// project. Each member is present only where the daemon wires that seam: it is an
+// addition beside the other services — `HOST_API` stays — and a host without it (an older
+// one, or the client half of a two-half plugin) has no member, so a plugin checks that it
+// is there.
 export interface PipelinesService {
   launch?: (spec: PluginPipelineSpec) => Promise<PipelineLaunchOutcome>;
   trigger?: (spec: PluginTriggerSpec) => Promise<PipelineTriggerOutcome>;
+  run?: (pipeline: string, args?: Record<string, unknown>, opts?: PipelineRunOptions) => Promise<PipelineRunResult>;
+  canRun?: (pipeline: string, opts?: { project?: string }) => Promise<CanRun>;
 }
 
 // The service bundle handed to plugins as `host.services`. The React-bound members

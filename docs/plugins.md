@@ -111,6 +111,27 @@ to handle being disabled. A plugin in another language may be restarted there: t
 says `shutdown`, closes its transport and starts it again, and a new `hello` follows. `hostApi` and `flowtty` say what the plugin is built for —
 see [Compatibility](#compatibility).
 
+### Pipelines
+
+A manifest may also list `pipelines` — paths of pipeline definition files inside the
+plugin's directory, each a YAML document naming an agent file, its typed arguments and
+which plugins may start it (`docs/usage.md`, "Pipelines that run themselves"):
+
+```json
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "pipelines": ["pipelines/release.yaml"] }
+```
+
+A pipeline is named `<plugin>/<name>` (`notes/release`), and `release` names it while no
+other plugin's pipeline has that short name; a project's and the person's definitions come
+first, as they do for agents and scopes. A path that leaves the plugin's directory (a link
+out included), a file with an error, a name two of the plugin's files share and a value
+that is not a list of paths are shown as errors by `/pipeline` and the definition is not
+offered. The definitions are found only while the plugin is installed, enabled and trusted,
+and they need no trust of their own: trusting a plugin trusts its pipelines. `pipelines` is
+additive — `hostApi` stays 4, an older host ignores the field, and a plugin that relies on
+it checks that the host offers its pipeline door (`host.services.pipelines.run` and
+`.canRun`, below).
+
 ## Where the halves run
 
 A plugin is one module, but its two halves live in different processes when the chat
@@ -802,6 +823,39 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   Check that the member is there, as with `launch`: the client half and an older host have
   no `trigger`. A `key`/`dedupeKey` is durable and should carry no secret — the dedupe
   registry keeps it in clear by design, so name an occurrence, never a credential.
+- `host.services.pipelines.run(pipeline, args, opts)` runs a named pipeline through the
+  same door a person's `/pipeline run` and a schedule use — the **brain half's**. The
+  definition's `args` type your arguments, its `allow` list decides whether your plugin may
+  start it (`not-allowed` in the door's own words), and an agent file the person has not
+  trusted is refused by name: only the person's own start records trust. A plugin's run
+  carries its own lane (`plugin:<your name>`) and its source is your plugin's call, never an
+  event or the person's word. `opts.dryRun` marks a rehearsal (the run carries the rehearsal
+  fact and the ledger row says `dryRun: true`); `opts.dedupeKey` names the occurrence —
+  absent, the key is a hash over the pipeline and its bound arguments, so the same work
+  runs once; `opts.project` is where the run starts, and absent the run has no project.
+  The answer is `{ ok: true, sessionId }` or `{ ok: false, reason, message }` with the
+  door's reason (`not-found`, `not-allowed`, `disabled`, `agent-not-found`, `invalid-args`,
+  `cap-reached`) and its words. Check that the member is there before you call it: an older
+  host and the client half have no `run`.
+
+  ```ts
+  const run = host.services.pipelines?.run;
+  if (!run) return;                                   // an older host: no pipeline door
+  const out = await run('release-notes', { version: '1.2.3' }, { project: '/path/to/repo', dryRun: false });
+  if (!out.ok) host.services.chatNote?.(`not started: ${out.message}`);
+  else host.services.pushLog(`pipeline started: ${out.sessionId}`);
+  ```
+
+- `host.services.pipelines.canRun(pipeline, opts)` answers whether that run may start
+  now, without starting it: `{ ok: true }` or `{ ok: false, reason, message }` with the
+  same reasons, and `opts.project` where the run would start. Ask it when your screen wants
+  to say why nothing started — `not-allowed` names the `allow` list, `disabled` names the
+  lever, `cap-reached` the full lane. Check it is there the same way: an older host and
+  the client half have no `canRun`.
+
+  `run` and `canRun` are additive beside `launch` and `trigger`: `HOST_API` stays 4, an
+  older host ignores `manifest.pipelines` and has neither member, so a plugin checks each
+  member is there before it uses it.
 - `host.services.pushPluginEvent(event)`, `listenerCount()` and `onListenersChange(cb)`
   are the plugin-event bus's brain side — fire one event at every attached app, say how
   many are listening, be told when that number moves ("One half telling the other:

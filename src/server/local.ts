@@ -954,8 +954,9 @@ export class LocalBrainClient implements BrainClient {
   // The door's seam over this brain: the config every read takes, the project the
   // definitions are read for, the plugins' own definitions and agents, this brain's launch
   // (its sync and its fresh rows included), the lane's occupancy and the trust record a
-  // person's start writes — the agent file with the scope chain it resolves through.
-  private pipelineDoor(project?: string): PipelineDoorEnv {
+  // person's start writes — the agent file with the scope chain it resolves through. The
+  // daemon's brain-half plugin door runs a plugin's call through this same seam.
+  pipelineDoor(project?: string): PipelineDoorEnv {
     const config = this.brain.config();
     const plugins = this.agentPlugins();
     const cwd = project ?? null;

@@ -41,6 +41,7 @@ import type { ResolvedScope } from '../assistant/scope-resolve.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { setupBrainPlugins } from './brain-plugins.js';
+import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
@@ -319,6 +320,22 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       plugins,
       launchPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineLaunch(spec)),
       triggerPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineTrigger(spec)),
+      // A brain-half plugin's run of a named pipeline goes through the same door the
+      // person's and a schedule's do, with the plugin as the caller: `allow` is checked
+      // against the plugin's own name and only the person's start records trust. `opts`
+      // carries the rehearsal flag, the occurrence's dedupe key and the project the run
+      // starts in; `project` names the project `canRun` asks about.
+      runPipeline: (plugin, name, args, opts) => {
+        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(opts?.project !== undefined ? { project: opts.project } : {}) };
+        return runPipeline(hub!.pipelineDoor(opts?.project), caller, name, args, {
+          ...(opts?.dryRun ? { dryRun: true } : {}),
+          ...(opts?.dedupeKey !== undefined ? { dedupeKey: opts.dedupeKey } : {}),
+        });
+      },
+      canRunPipeline: (plugin, name, project) => {
+        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(project !== undefined ? { project } : {}) };
+        return canRunPipeline(hub!.pipelineDoor(project), caller, name);
+      },
       pushPluginEvent,
       listenerCount: listeningCount,
       onListenersChange,

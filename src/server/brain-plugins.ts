@@ -18,7 +18,7 @@ import { redactSecrets } from '../assistant/secrets.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi, PluginHost, PluginUi } from '../runtime/plugin-api.js';
 import type { PipelinesService, PluginEventSpec, PluginPipelineSpec, PluginTriggerSpec, StampedPluginEvent } from '../runtime/services.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec } from './protocol.js';
+import type { CanRun, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRunOptions, PipelineRunResult, PipelineTriggerOutcome, PipelineTriggerSpec } from './protocol.js';
 import type { ScreenResult } from '../runtime/screens.js';
 
 export interface BrainPluginInput {
@@ -32,6 +32,13 @@ export interface BrainPluginInput {
   // source. Absent leaves that member off the surface entirely, as an older host has it.
   launchPipeline?: (spec: PipelineLaunchSpec) => Promise<PipelineLaunchOutcome>;
   triggerPipeline?: (spec: PipelineTriggerSpec) => Promise<PipelineTriggerOutcome>;
+  // The daemon's plugin door onto the named pipelines: a brain half's
+  // `host.services.pipelines.run(pipeline, args, opts)` and `.canRun(pipeline, opts)` call
+  // them with the plugin's own name as the caller, so the definition's `allow` list is
+  // checked against it. Absent leaves each member off the surface entirely, as an older
+  // host has it.
+  runPipeline?: (plugin: string, pipeline: string, args?: Record<string, unknown>, opts?: PipelineRunOptions) => Promise<PipelineRunResult>;
+  canRunPipeline?: (plugin: string, pipeline: string, project?: string) => Promise<CanRun>;
   // The daemon's plugin-event bus, when the host has one: `pushPluginEvent` fans one
   // event at every attached app (dropped in silence when none is listening), stamped
   // with the sender's identity and the instant the daemon records; `listenerCount` and
@@ -121,7 +128,24 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
       return 'refused' in out ? { refused: redactSecrets(out.refused) } : out;
     };
   }
-  if (pipelines.launch || pipelines.trigger) pServices.pipelines = pipelines;
+  // The named-pipeline door: the plugin's own name is the caller, so the definition's
+  // `allow` list decides, and a refusal's message leaves the daemon redacted as every
+  // line does.
+  if (opts.runPipeline) {
+    const run = opts.runPipeline;
+    pipelines.run = async (pipeline, args = {}, runOpts = {}) => {
+      const out = await run(plugin.name, pipeline, args, runOpts);
+      return out.ok ? out : { ...out, message: redactSecrets(out.message) };
+    };
+  }
+  if (opts.canRunPipeline) {
+    const canRun = opts.canRunPipeline;
+    pipelines.canRun = async (pipeline, canOpts = {}) => {
+      const out = await canRun(plugin.name, pipeline, canOpts.project);
+      return out.ok ? out : { ...out, message: redactSecrets(out.message) };
+    };
+  }
+  if (pipelines.launch || pipelines.trigger || pipelines.run || pipelines.canRun) pServices.pipelines = pipelines;
   // The daemon's plugin-event bus: one event goes to every attached app — each app's
   // plugin-own subscribers there and, for a `log` kind, its log. The host stamps every
   // event with THIS plugin's identity, the way it stamps a pipeline's source
