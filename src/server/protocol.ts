@@ -830,7 +830,8 @@ export type ScheduleRow = ScheduleSpec & { id: string; nextAt?: string | null };
 // whose session and shell it starts in, the key that names the work, and the source with
 // its seed and facts. `caughtUp` marks a run that covers slots a slept machine missed.
 // `pipeline` is the pipeline the door ran, when it names one — the name the run's claim
-// and its ledger row carry.
+// and its ledger row carry. `dryRun` marks a rehearsal: the launch message frames the
+// rehearsal fact and tells the model to change nothing, and the row carries `dryRun: true`.
 export interface PipelineLaunchSpec {
   agentFile: string;
   // The project the run starts in. Absent — the run has no project: its shell sits in the
@@ -846,6 +847,9 @@ export interface PipelineLaunchSpec {
   facts?: PipelineFact[];
   caughtUp?: boolean;
   pipeline?: string;
+  // A rehearsal: the message carries the rehearsal fact and the instruction line that
+  // tells the model to make no writes, and the ledger row is marked `dryRun: true`.
+  dryRun?: boolean;
 }
 
 // What a launch did: the session the run lives in, or a refusal in the launch's own words.

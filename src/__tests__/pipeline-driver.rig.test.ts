@@ -484,6 +484,87 @@ test('runTitle names the pipeline beside the trigger that started it', () => {
   expect(runTitle({ pipeline: 'x'.repeat(100), source: { kind: 'person' } })).toHaveLength(TITLE_MAX);
 });
 
+// The run's launch message as the model reads it: the first user message of the run's
+// first request, its text whether the wire carried one string or content parts.
+function launchText(rig: Rig): string {
+  const first = rig.sent(0).find((m) => m.role === 'user');
+  const content = (first as { content?: unknown } | undefined)?.content;
+  if (typeof content === 'string') return content;
+  return (Array.isArray(content) ? content : [])
+    .map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : ''))
+    .join('');
+}
+
+// ── a rehearsal: framed as one in the run's message and marked on its row
+test('a rehearsal launch frames the rehearsal fact and the instruction line', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'rehearsed' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-rehearsal');
+
+  const out = driverOn(rig).launch({ ...spec('rig-rehearsal', rig.root, 'rig-rehearsal-1'), dryRun: true });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-rehearsal-1'));
+
+  const text = launchText(rig);
+  // The rehearsal line sits where the launch's own instruction line sits: after the head,
+  // before the seed and the facts.
+  const head = text.indexOf('[Pipeline run: the person');
+  const line = text.indexOf('This is a rehearsal: make no writes and change nothing.');
+  const facts = text.indexOf("Facts from the run's source");
+  expect(head).toBeGreaterThanOrEqual(0);
+  expect(line).toBeGreaterThan(head);
+  expect(facts).toBeGreaterThan(line);
+  // The rehearsal is one fact of the block, framed as every other fact is.
+  expect(text).toMatch(/<pipeline-fact n="[^"]+" label="rehearsal">\n<\/pipeline-fact n="[^"]+">/);
+});
+
+test('a normal launch has neither the rehearsal fact nor the rehearsal line', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'a real run' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-not-rehearsal');
+
+  const out = driverOn(rig).launch(spec('rig-not-rehearsal', rig.root, 'rig-not-rehearsal-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-not-rehearsal-1'));
+
+  const text = launchText(rig);
+  expect(text).toContain('[Pipeline run: the person');
+  expect(text).not.toContain('This is a rehearsal');
+  expect(text).not.toContain('label="rehearsal"');
+  expect(text).not.toContain('Facts from');
+});
+
+test('a rehearsal is marked on its run row', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'rehearsal row' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-dry-row');
+
+  const out = driverOn(rig).launch({ ...spec('rig-dry-row', rig.root, 'rig-dry-row-1'), dryRun: true });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-dry-row-1'));
+  expect(readRuns('person').find((r) => r.dedupeKey === 'rig-dry-row-1')!.dryRun).toBe(true);
+
+  // A run that was not a rehearsal carries no mark.
+  const plain = new ScriptedModel();
+  plain.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'real row' } }], [{ text: 'Done.' }]);
+  const second = conversationRig(plain);
+  agentFile('rig-real-row');
+  const ran = driverOn(second).launch(spec('rig-real-row', second.root, 'rig-real-row-1'));
+  if ('refused' in ran) throw new Error(ran.refused);
+  await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-real-row-1'));
+  expect(readRuns('person').find((r) => r.dedupeKey === 'rig-real-row-1')!.dryRun).toBeUndefined();
+});
+
+test('a dryRun that is neither true nor false refuses the launch by name', () => {
+  const rig = conversationRig(new ScriptedModel());
+  agentFile('rig-bad-dry');
+  const out = driverOn(rig).launch({ ...spec('rig-bad-dry', rig.root, 'rig-bad-dry-1'), dryRun: 'yes' as unknown as boolean });
+  expect('refused' in out && out.refused).toBe('pipelineLaunch: dryRun must be true or false');
+});
+
 // ── a run without a project
 test('a launch with no project starts in the shell default and reads no project file', async () => {
   const model = new ScriptedModel();
