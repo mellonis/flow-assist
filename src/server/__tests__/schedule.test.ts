@@ -15,7 +15,7 @@ import { agentKey, agentTrustPath } from '../../assistant/agent-trust.ts';
 import { CATCHUP_LINES, catchupFacts } from '../../assistant/catchup.ts';
 import {
   CATCHUP_GRACE_MS, MISSED_WINDOW_MAX, ScheduleEngine, listEntries, nextInstant, parseScheduleLine, scheduleAdd,
-  scheduleHistoryLines, scheduleRemove,
+  scheduleHistoryLines, schedulePause, scheduleRemove, scheduleResume,
 } from '../../assistant/schedules.ts';
 import {
   appendPersonEntry, readScheduleFiles, readScheduleState, scheduleStatePath, schedulesFilePath,
@@ -566,7 +566,7 @@ test('pause and resume hold the id to the entry-id grammar on the local path', a
   const model = new ScriptedModel();
   model.script([{ text: 'never runs' }]);
   const { rig, client } = brainOn(model);
-  for (const [bad, why] of [['', 'an id is required'], ['   ', 'an id is required'], ['morning digest', 'not an id'], ['a/b', 'not an id'], ['x\ny', 'not an id'], ['x'.repeat(5000), 'not an id']] as const) {
+  for (const [bad, why] of [['', 'an id is required'], ['   ', 'an id is required'], ['morning digest', 'not an id'], ['a/b', 'not an id'], ['x\ny', 'not an id'], ['x'.repeat(5000), 'too long']] as const) {
     const paused = await client.schedulePause(bad);
     if (!('refused' in paused)) throw new Error(`pause accepted the id «${bad.slice(0, 20)}»`);
     expect(paused.refused).toContain(why);
@@ -581,6 +581,44 @@ test('pause and resume hold the id to the entry-id grammar on the local path', a
   expect(rig.config.schedules).toEqual({ disabled: ['morning-digest'] });
   expect(await client.scheduleResume(' morning-digest ')).toEqual({ ok: true });
   expect(rig.config.schedules).toEqual({ disabled: [] });
+});
+
+test('one id rule — grammar and length — holds for add, the file read and pause', async () => {
+  const { project, config } = scheduleProject('fa-id-rule-');
+  agentFile('id-rule-agent');
+  personPipeline('id-rule', 'id-rule-agent');
+  const long = 'a'.repeat(65);
+  const longest = 'a'.repeat(64);
+
+  // scheduleAdd refuses a 65-character id with the length named, and accepts 64.
+  const added = scheduleAdd({ config: () => config }, { id: long, pipeline: 'id-rule', cron: '0 * * * *', timezone: 'UTC', project });
+  if (!('refused' in added)) throw new Error('a 65-character id was added');
+  expect(added.refused).toContain('too long');
+  expect(added.refused).toContain('65 characters');
+  const okId = addOn(config, { id: longest, pipeline: 'id-rule', cron: '0 * * * *', timezone: 'UTC', project });
+  expect(okId).toBe(longest);
+  expect(listEntries({ config }).map((e) => e.id)).toContain(longest);
+
+  // A hand-written 65-character id is an error line naming the length, never a working entry.
+  appendPersonEntry({ id: 'beside-it', pipeline: 'id-rule', cron: '0 4 * * *', timezone: 'UTC', origin: { kind: 'person', path: schedulesFilePath() } });
+  fs.appendFileSync(schedulesFilePath(), `- id: ${long}\n  pipeline: id-rule\n  cron: "0 5 * * *"\n  timezone: UTC\n`);
+  const read = readScheduleFiles();
+  expect(read.entries.map((e) => e.id)).not.toContain(long);
+  expect(read.errors.some((e) => e.message.includes('too long') && e.message.includes('65 characters'))).toBe(true);
+  // A write refuses the same id, by the same rule.
+  expect(() => appendPersonEntry({ id: long, pipeline: 'id-rule', cron: '0 6 * * *', timezone: 'UTC', origin: { kind: 'person', path: schedulesFilePath() } }))
+    .toThrow(/too long/);
+
+  // pause and resume refuse it with the same wording and accept the 64-character id.
+  const refusedPause = schedulePause({ ...config }, long);
+  if (!('refused' in refusedPause)) throw new Error('pause accepted a 65-character id');
+  expect(refusedPause.refused).toBe(`schedulePause: the id «${long.slice(0, 40)}…» is too long — 65 characters, at most 64`);
+  const refusedResume = scheduleResume({ ...config }, long);
+  if (!('refused' in refusedResume)) throw new Error('resume accepted a 65-character id');
+  expect(refusedResume.refused).toContain('too long');
+  const live = { ...config };
+  expect(schedulePause(live, longest)).toEqual({ ok: true });
+  expect(scheduleResume(live, longest)).toEqual({ ok: true });
 });
 
 test('a slot that finds the lane full leaves nextAt unmoved and the backlog packs into one run', async () => {

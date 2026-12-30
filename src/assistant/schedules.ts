@@ -33,8 +33,8 @@ import {
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
 import {
-  appendPersonEntry, readScheduleFiles, readScheduleState, removePersonEntry, scheduleStatePath, schedulesFilePath,
-  writeScheduleState,
+  appendPersonEntry, entryIdFault, readScheduleFiles, readScheduleState, removePersonEntry, scheduleStatePath,
+  schedulesFilePath, writeScheduleState,
   type EntryState, type ScheduleEntry, type ScheduleEntryRow,
 } from './schedule-file.js';
 import type { PipelineRunReason, RunRow, ScheduleSpec } from '../server/protocol.js';
@@ -546,19 +546,14 @@ function offOf(entry: Pick<ScheduleEntryRow, 'id' | 'enabled'>, config: Record<s
   return disabledEntries(config).includes(entry.id) ? 'you' : undefined;
 }
 
-// The longest an entry id may be: the grammar's letters, digits and `-`, a name a person
-// types — never a pasted paragraph parked in their config.
-const ENTRY_ID_MAX = 64;
-
-// The id a pause or resume names: trimmed and held to the entry-id grammar (`AGENT_NAME`),
-// because it lands in the person's config and is typed by the person.
+// The id a pause or resume names: trimmed and held to the entry-id rule (`entryIdFault` —
+// the grammar and the length cap, the rule the add and the file read hold), because it
+// lands in the person's config and is typed by the person.
 function pauseIdOf(verb: string, raw: unknown): { id: string } | { refused: string } {
   const id = typeof raw === 'string' ? raw.trim() : '';
   if (!id) return { refused: `${verb}: an id is required` };
-  if (id.length > ENTRY_ID_MAX || !AGENT_NAME.test(id)) {
-    const shown = id.length > 40 ? `${id.slice(0, 40)}…` : id;
-    return { refused: `${verb}: the id «${shown}» is not an id — letters, digits and - only` };
-  }
+  const fault = entryIdFault(id);
+  if (fault !== null) return { refused: `${verb}: ${fault}` };
   return { id };
 }
 
@@ -667,8 +662,9 @@ export function scheduleAdd(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   }
   const pipeline = typeof spec.pipeline === 'string' ? spec.pipeline.trim() : '';
   if (!pipeline) return { refused: 'scheduleAdd: a pipeline name is required' };
-  if (spec.id !== undefined && (typeof spec.id !== 'string' || !AGENT_NAME.test(spec.id))) {
-    return { refused: `scheduleAdd: the id «${String(spec.id)}» is not an id — letters, digits and - only` };
+  if (spec.id !== undefined) {
+    const idFault = entryIdFault(spec.id);
+    if (idFault !== null) return { refused: `scheduleAdd: ${idFault}` };
   }
   if (spec.timezone !== undefined && typeof spec.timezone !== 'string') return { refused: 'scheduleAdd: the timezone must be text' };
   if (spec.project !== undefined && typeof spec.project !== 'string') return { refused: 'scheduleAdd: the project must be a directory path' };
@@ -958,13 +954,14 @@ export class ScheduleEngine {
           }
           advances.set(id, state);
         }
+        const off = offOf(entry, door.config) !== undefined;
         // A spent `at` still names a moment at or before now; one edited to a moment ahead
-        // is live again, and its state follows the file.
+        // is live again, and its state follows the file. A pause mark laid while the entry
+        // was off stands until the entry fires or is seen on.
         if (state.spent === true && kind.kind === 'at' && kind.ms > now) {
-          state = { nextAt: new Date(kind.ms).toISOString() };
+          state = { nextAt: new Date(kind.ms).toISOString(), ...(state.pausedAt !== undefined ? { pausedAt: state.pausedAt } : {}) };
           advances.set(id, state);
         }
-        const off = offOf(entry, door.config) !== undefined;
         if (state.spent === true || state.nextAt === null) {
           // A spent one-shot is done: the pause mark, if one was laid while it was off,
           // goes once the entry is seen on again.

@@ -410,8 +410,23 @@ function parseFaults(entry: ScheduleEntry): string[] {
   return [...faults];
 }
 
-const idFault = (id: unknown): string | null =>
-  typeof id === 'string' && AGENT_NAME.test(id) ? null : `the id «${String(id)}» is not an id — letters, digits and - only`;
+// The longest an entry id may be: the grammar's letters, digits and `-`, a name a person
+// types — never a pasted paragraph parked in their config or their file.
+export const ENTRY_ID_MAX = 64;
+
+// An id shown in a refusal, clipped so a pasted paragraph is not echoed whole.
+const shownId = (id: string): string => (id.length > 40 ? `${id.slice(0, 40)}…` : id);
+
+// Why an id is not an entry id, or null when it is one: the grammar (`AGENT_NAME`) and the
+// length cap, one rule for the add, the file read and the pause/resume verbs.
+export function entryIdFault(id: unknown): string | null {
+  if (typeof id !== 'string') return `the id «${String(id)}» is not an id — letters, digits and - only`;
+  if (id.length > ENTRY_ID_MAX) return `the id «${shownId(id)}» is too long — ${id.length} characters, at most ${ENTRY_ID_MAX}`;
+  if (!AGENT_NAME.test(id)) return `the id «${shownId(id)}» is not an id — letters, digits and - only`;
+  return null;
+}
+
+const idFault = (id: unknown): string | null => entryIdFault(id);
 
 // The `id:` lines written into the entries that lack one, in one pass over the text:
 // the entry's first line becomes `- id: <uuid>` and the text it carried moves to the
@@ -529,8 +544,9 @@ function readPersonFileAt(file: string, depth = 0): PersonRead {
       continue;
     }
     const line = keyLine(raw, block, 'id') ?? block?.start ?? 1;
-    if (!AGENT_NAME.test(seed.id)) {
-      errors.push({ line, message: `the id «${seed.id}» is not an id — letters, digits and - only` });
+    const idFaultText = entryIdFault(seed.id);
+    if (idFaultText !== null) {
+      errors.push({ line, message: idFaultText });
       continue;
     }
     const first = used.get(seed.id);
@@ -603,7 +619,7 @@ export function readScheduleFiles(): {
 // holds no such entry — the hash of what identifies it.
 export function entryIdOf(entry: EntrySeed, path: string): string {
   if (typeof entry.id === 'string' && entry.id !== '') {
-    return AGENT_NAME.test(entry.id) ? entry.id : hashIdentity(entry);
+    return entryIdFault(entry.id) === null ? entry.id : hashIdentity(entry);
   }
   const want = identityKey(entry);
   const read = readPersonFileAt(path);
