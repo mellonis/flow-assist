@@ -1,8 +1,9 @@
 // A YAML subset reader for the pipeline and schedule files: block mappings, block
-// sequences and scalar values, nested by indentation. The reader walks the lines
-// once with an indentation stack; every refusal names the line it was found on as
-// `line N: what`. A document whose first non-space character is `{` or `[` is read
-// as JSON.
+// sequences and scalar values, nested by indentation, with one-line flow sequences
+// and flow mappings (`[a, b]`, `{k: v}`) in any scalar position. The reader walks
+// the lines once with an indentation stack; every refusal names the line it was
+// found on as `line N: what`. A document whose first non-space character is `{` or
+// `[` is read as JSON.
 
 export type YamlParsed = { ok: true; value: unknown } | { ok: false; error: string };
 
@@ -127,6 +128,11 @@ function stripComment(text: string): string {
     if (scalarStart && (ch === '"' || ch === "'")) {
       quote = ch;
       scalarStart = false;
+      i++;
+      continue;
+    }
+    if (ch === '[' || ch === '{' || ch === ',') {
+      scalarStart = true;
       i++;
       continue;
     }
@@ -280,6 +286,8 @@ function splitKey(text: string, n: number): { key: string; rest: string } {
 // holds no mapping entry. A plain key ends at a `:` followed by a gap, so a colon
 // inside a plain key or value (`http://…`, `12:30`) is kept.
 function findKeySeparator(text: string): number {
+  // A flow collection is one scalar, so a `:` inside it never separates a block key.
+  if (text[0] === '{' || text[0] === '[') return -1;
   if (isQuoted(text)) {
     const end = endOfQuoted(text, 0);
     if (end < 0) return -1;
@@ -296,11 +304,117 @@ function parseScalar(text: string, n: number): unknown {
   if (value === '') return null;
   refuseIndicators(value, n);
   if (isQuoted(value)) return readQuoted(value, n);
+  if (value[0] === '[' || value[0] === '{') {
+    const flow = parseFlow(value, 0, n);
+    if (skipSpaces(value, flow.end) < value.length) throw new YamlFail(n, 'text follows a flow collection');
+    return flow.value;
+  }
+  return typeScalar(value);
+}
+
+function typeScalar(value: string): unknown {
   if (value === 'true') return true;
   if (value === 'false') return false;
   if (value === 'null' || value === '~') return null;
   if (NUMBER.test(value)) return Number(value);
   return value;
+}
+
+type Flow = { value: unknown; end: number };
+type FlowItem = { value: unknown; next: number };
+
+// A flow sequence (`[a, b]`) or flow mapping (`{a: 1}`) written on one line. `start`
+// is the index of the opening bracket; `end` is the index just past the closing one.
+// An item is a scalar or a nested flow collection, and `[]`/`{}` are empty.
+function parseFlow(text: string, start: number, n: number): Flow {
+  const close = text[start] === '[' ? ']' : '}';
+  const mapping = text[start] === '{';
+  const kind = mapping ? 'mapping' : 'sequence';
+  let i = skipSpaces(text, start + 1);
+  if (text[i] === close) return { value: mapping ? {} : [], end: i + 1 };
+  if (mapping) {
+    const entries = new Map<string, unknown>();
+    while (true) {
+      i = skipSpaces(text, i);
+      if (i >= text.length) throw new YamlFail(n, `an unterminated flow ${kind}`);
+      const key = readFlowKey(text, i, n);
+      i = skipSpaces(text, key.next);
+      if (text[i] !== ':') throw new YamlFail(n, 'a flow mapping entry needs a key: value');
+      i = skipSpaces(text, i + 1);
+      let value: unknown = null;
+      if (i < text.length && text[i] !== ',' && text[i] !== close) {
+        const item = readFlowItem(text, i, n);
+        value = item.value;
+        i = item.next;
+      }
+      if (entries.has(key.key)) throw new YamlFail(n, `a duplicate key "${key.key}"`);
+      entries.set(key.key, value);
+      i = skipSpaces(text, i);
+      if (i >= text.length) throw new YamlFail(n, `an unterminated flow ${kind}`);
+      if (text[i] === ',') {
+        i++;
+        continue;
+      }
+      if (text[i] === close) return { value: Object.fromEntries(entries), end: i + 1 };
+      throw new YamlFail(n, `a flow ${kind} expects "," or "${close}"`);
+    }
+  }
+  const items: unknown[] = [];
+  while (true) {
+    i = skipSpaces(text, i);
+    if (i >= text.length) throw new YamlFail(n, `an unterminated flow ${kind}`);
+    const item = readFlowItem(text, i, n);
+    items.push(item.value);
+    i = skipSpaces(text, item.next);
+    if (i >= text.length) throw new YamlFail(n, `an unterminated flow ${kind}`);
+    if (text[i] === ',') {
+      i++;
+      continue;
+    }
+    if (text[i] === close) return { value: items, end: i + 1 };
+    throw new YamlFail(n, `a flow ${kind} expects "," or "${close}"`);
+  }
+}
+
+function readFlowKey(text: string, start: number, n: number): { key: string; next: number } {
+  const ch = text[start]!;
+  if (isQuoted(ch)) {
+    const end = endOfQuoted(text, start);
+    if (end < 0) throw new YamlFail(n, 'an unterminated quoted string');
+    return { key: readQuoted(text.slice(start, end + 1), n), next: end + 1 };
+  }
+  let i = start;
+  while (i < text.length && text[i] !== ':' && text[i] !== ',' && text[i] !== '}') i++;
+  const key = text.slice(start, i).trim();
+  if (key === '') throw new YamlFail(n, 'a flow mapping key is empty');
+  refuseIndicators(key, n);
+  return { key, next: i };
+}
+
+function readFlowItem(text: string, start: number, n: number): FlowItem {
+  const ch = text[start]!;
+  if (ch === ']' || ch === '}' || ch === ',') throw new YamlFail(n, 'an empty item in a flow collection');
+  if (ch === '[' || ch === '{') {
+    const flow = parseFlow(text, start, n);
+    return { value: flow.value, next: flow.end };
+  }
+  if (isQuoted(ch)) {
+    const end = endOfQuoted(text, start);
+    if (end < 0) throw new YamlFail(n, 'an unterminated quoted string');
+    return { value: readQuoted(text.slice(start, end + 1), n), next: end + 1 };
+  }
+  let i = start;
+  while (i < text.length && text[i] !== ',' && text[i] !== ']' && text[i] !== '}') i++;
+  const token = text.slice(start, i).trim();
+  if (token === '') throw new YamlFail(n, 'an empty item in a flow collection');
+  refuseIndicators(token, n);
+  return { value: typeScalar(token), next: i };
+}
+
+function skipSpaces(text: string, from: number): number {
+  let i = from;
+  while (text[i] === ' ' || text[i] === '\t') i++;
+  return i;
 }
 
 function refuseIndicators(text: string, n: number): void {

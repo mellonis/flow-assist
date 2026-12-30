@@ -174,3 +174,100 @@ test('a broken JSON document is refused with a line', () => {
   expect(r.ok).toBe(false);
   if (!r.ok) expect(r.error).toMatch(/^line 1: /);
 });
+
+// flow collections
+
+test('a flow sequence as a mapping value is a list', () => {
+  const r = parseYaml('enum: [stable, beta]\n');
+  expect(r).toEqual({ ok: true, value: { enum: ['stable', 'beta'] } });
+});
+
+test('an empty flow sequence is an empty list', () => {
+  expect(parseYaml('allow: []\n')).toEqual({ ok: true, value: { allow: [] } });
+});
+
+test('a flow mapping as a mapping value is an object', () => {
+  const r = parseYaml('args: { version: "1.2.3" }\n');
+  expect(r).toEqual({ ok: true, value: { args: { version: '1.2.3' } } });
+});
+
+test('an empty flow mapping is an empty object', () => {
+  expect(parseYaml('args: {}\n')).toEqual({ ok: true, value: { args: {} } });
+});
+
+test('nested flow sequences nest', () => {
+  expect(parseYaml('k: [[a], b]\n')).toEqual({ ok: true, value: { k: [['a'], 'b'] } });
+  expect(parseYaml('k: [a, {b: [1, 2]}]\n')).toEqual({ ok: true, value: { k: ['a', { b: [1, 2] }] } });
+});
+
+test('flow items are typed scalars, with whitespace tolerated inside the brackets', () => {
+  expect(parseYaml('k: [ 1 , true , null , "x, y" , \'z\' ]\n')).toEqual({
+    ok: true,
+    value: { k: [1, true, null, 'x, y', 'z'] },
+  });
+});
+
+test('a flow collection inside a block sequence item is read', () => {
+  const r = parseYaml('- [a, b]\n- {p: x, n: 1}\n');
+  expect(r).toEqual({
+    ok: true,
+    value: [
+      ['a', 'b'],
+      { p: 'x', n: 1 },
+    ],
+  });
+});
+
+test('an unterminated flow sequence is refused with its line', () => {
+  const r = parseYaml('a: 1\nenum: [stable, beta\n');
+  expect(r.ok).toBe(false);
+  if (!r.ok) expect(r.error).toMatch(/^line 2: .*[Uu]nterminated flow sequence/);
+});
+
+test('an unterminated flow mapping is refused with its line', () => {
+  const r = parseYaml('args: {a: 1\n');
+  expect(r.ok).toBe(false);
+  if (!r.ok) expect(r.error).toMatch(/^line 1: .*[Uu]nterminated flow mapping/);
+});
+
+test('a bad flow item is refused with its line', () => {
+  const r = parseYaml('k: [a, , b]\n');
+  expect(r.ok).toBe(false);
+  if (!r.ok) expect(r.error).toMatch(/^line 1: /);
+  const missing = parseYaml('k: {a: 1, b}\n');
+  expect(missing.ok).toBe(false);
+  if (!missing.ok) expect(missing.error).toMatch(/^line 1: /);
+});
+
+test('text after a flow collection is refused with its line', () => {
+  const r = parseYaml('k: [a] b\n');
+  expect(r.ok).toBe(false);
+  if (!r.ok) expect(r.error).toMatch(/^line 1: /);
+});
+
+// indicator characters inside quotes
+
+test('a quoted * or & is a plain string, never an alias or an anchor', () => {
+  expect(parseYaml("allow: '*'\n")).toEqual({ ok: true, value: { allow: '*' } });
+  expect(parseYaml('allow: "*"\n')).toEqual({ ok: true, value: { allow: '*' } });
+  expect(parseYaml("allow: '&'\n")).toEqual({ ok: true, value: { allow: '&' } });
+  expect(parseYaml('- "*"\n- \'*\'\n')).toEqual({ ok: true, value: ['*', '*'] });
+  expect(parseYaml("k: ['*', \"&\"]\n")).toEqual({ ok: true, value: { k: ['*', '&'] } });
+});
+
+test('an unquoted alias or anchor in a flow item is refused', () => {
+  const r = parseYaml('k: [*x]\n');
+  expect(r.ok).toBe(false);
+  if (!r.ok) expect(r.error).toMatch(/^line 1: .*anchors and aliases/);
+});
+
+test('a quoted string starting with [ or { stays a string', () => {
+  expect(parseYaml('k: "[x]"\n')).toEqual({ ok: true, value: { k: '[x]' } });
+  expect(parseYaml("k: '{a: 1}'\n")).toEqual({ ok: true, value: { k: '{a: 1}' } });
+  expect(parseYaml('- "[x]"\n')).toEqual({ ok: true, value: ['[x]'] });
+});
+
+test('a # inside a flow collection is kept when quoted and cut when it opens a comment', () => {
+  const r = parseYaml("k: ['#', a] # tail\n");
+  expect(r).toEqual({ ok: true, value: { k: ['#', 'a'] } });
+});
