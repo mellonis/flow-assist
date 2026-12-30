@@ -688,7 +688,9 @@ test('a click that opens a watched block puts its first row at the top of the wa
   const rows = rowsOf(ui);
   const noteAt = rows.findIndex((r) => /│ in [~/]/.test(r));
   expect(noteAt).toBeGreaterThan(0);
-  expect(rows[noteAt + 1]).toContain('▾ 14 tools:');
+  // The blank row under the note keeps the strip off the conversation; the block opens
+  // one row below it.
+  expect(rows[noteAt + 2]).toContain('▾ 14 tools:');
   expect(frameOf(ui)).not.toContain('❯ WATK do it');
   expect(watching(ui)).toBe(true);
   a!.release();

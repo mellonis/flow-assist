@@ -165,12 +165,10 @@ test('with everything open a new turn arrives open, and /clear goes back to fold
 // its last: landing on the last line would show a report opened to be read from its
 // end instead.
 
-// The conversation's own top row: the frame's title, then its padding.
-// The conversation's top row: the row under the "where it is" note, which draws at the
-// top of the column and steels the row the frame used to give the conversation. (The
-// old truth: `rowOf(ui, 'ƒ Flow Assist') + 2` — the first row under the frame's top
-// border and padding was the conversation's; the note draws there now.)
-const contentTop = (ui: Ui) => rowOf(ui, '│ in ') + 1;
+// The conversation's top row: the where note draws at the top of the column and the
+// blank row under it keeps the strip off the conversation, so the conversation starts
+// two rows below the note.
+const contentTop = (ui: Ui) => rowOf(ui, '│ in ') + 2;
 // A block scrolled to its top lands its own first row here — one below the
 // conversation's top row, which the pinned question covers whenever the block is
 // taller than the window — so what a reader sees first is the block's own first row,

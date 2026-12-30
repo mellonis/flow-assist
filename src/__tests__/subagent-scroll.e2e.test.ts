@@ -30,19 +30,20 @@ async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('
 const items = (prefix: string, from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `- ${prefix} ${String(from + i).padStart(2, '0')}`).join('\n');
 
-// 28 terminal rows leave the chat's conversation 19 rows — the frame's borders and
-// padding, the "where it is" note and the rows around the field take the rest.
+// 28 terminal rows leave the chat's conversation 18 rows of it readable — the frame's
+// borders and padding, the "where it is" note with the blank row under it, and the rows
+// around the field take the rest.
 const ROWS = 28;
-const CONVERSATION_ROWS = 19;
+const CONVERSATION_ROWS = 18;
 
 // The conversation's lines, top to bottom: under the frame's top border and its
-// padding row and the where note, above the status or hint line, the field and the rows
-// around them.
+// padding row, the where note and the blank row under it, above the status or hint
+// line, the field and the rows around them.
 function conversation(frame: string): string[] {
   const lines = frame.split('\n');
   const top = lines.findIndex((l) => l.includes('╭'));
   const bottom = lines.findIndex((l) => l.includes('╰'));
-  const rows = lines.slice(top + 3, bottom - 5).map((l) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd());
+  const rows = lines.slice(top + 4, bottom - 5).map((l) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd());
   expect(rows).toHaveLength(CONVERSATION_ROWS);
   return rows;
 }

@@ -19,7 +19,8 @@ the canvas or opens the plugin's screen; a refusal shows as a toast), and
 `· <label>  <value>` rows give the model, the project, the shell and the project's
 instructions from the host's notes. Those notes leave the transcript once the strip holds
 them; the conversation and its journal still keep them. The `/clear` note stays a
-transcript row: it answers your command. A chat box too short to
+transcript row: it answers your command. A blank row under the strip keeps it off the
+conversation, folded as it is open. A chat box too short to
 keep three transcript rows leaves the strip closed, and an open strip caps its screen
 rows to fit.
 
