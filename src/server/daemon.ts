@@ -326,15 +326,21 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // carries the rehearsal flag, the occurrence's dedupe key and the project the run
       // starts in; `project` names the project `canRun` asks about.
       runPipeline: (plugin, name, args, opts) => {
-        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(opts?.project !== undefined ? { project: opts.project } : {}) };
-        return runPipeline(hub!.pipelineDoor(opts?.project), caller, name, args, {
-          ...(opts?.dryRun ? { dryRun: true } : {}),
-          ...(opts?.dedupeKey !== undefined ? { dedupeKey: opts.dedupeKey } : {}),
+        // A record the door can read: a non-object `args` or `opts` from a plugin is
+        // coerced rather than reaching the door as anything else.
+        const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+        const o = (opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {}) as { dryRun?: boolean; dedupeKey?: string; project?: string };
+        const project = typeof o.project === 'string' ? o.project : undefined;
+        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(project !== undefined ? { project } : {}) };
+        return runPipeline(hub!.pipelineDoor(project), caller, name, a, {
+          ...(o.dryRun ? { dryRun: true } : {}),
+          ...(typeof o.dedupeKey === 'string' ? { dedupeKey: o.dedupeKey } : {}),
         });
       },
       canRunPipeline: (plugin, name, project) => {
-        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(project !== undefined ? { project } : {}) };
-        return canRunPipeline(hub!.pipelineDoor(project), caller, name);
+        const p = typeof project === 'string' ? project : undefined;
+        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(p !== undefined ? { project: p } : {}) };
+        return canRunPipeline(hub!.pipelineDoor(p), caller, name);
       },
       pushPluginEvent,
       listenerCount: listeningCount,

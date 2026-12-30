@@ -1,9 +1,12 @@
 // A plugin asks the host for a pipeline run. The daemon's plugin surface carries the
 // launch (`host.services.pipelines.launch`) over the same seam the person and a schedule
 // use, with the source the plugin's own event: a plugin never speaks as the person, and a
-// plugin's launch may only use an agent file the person's record already trusts. A host
-// without the capability (an older one, or the client half of a two-half plugin) has no
-// member at all, so a plugin checks for it instead of assuming it.
+// plugin's launch may only use an agent file the person's record already trusts. Beside
+// it is the named-pipeline door (`host.services.pipelines.run` and `.canRun`): a plugin
+// runs a pipeline by name as its own caller, so the definition's `allow` list decides and
+// a refusal answers the door's reason and words. A host without the capability (an older
+// one, or the client half of a two-half plugin) has no member at all, so a plugin checks
+// for it instead of assuming it.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';

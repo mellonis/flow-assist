@@ -121,13 +121,14 @@ which plugins may start it (`docs/usage.md`, "Pipelines that run themselves"):
 { "name": "notes", "version": "0.1.0", "hostApi": 4, "pipelines": ["pipelines/release.yaml"] }
 ```
 
-A pipeline is named `<plugin>/<name>` (`notes/release`), and `release` names it while no
-other plugin's pipeline has that short name; a project's and the person's definitions come
-first, as they do for agents and scopes. A path that leaves the plugin's directory (a link
-out included), a file with an error, a name two of the plugin's files share and a value
-that is not a list of paths are shown as errors by `/pipeline` and the definition is not
-offered. The definitions are found only while the plugin is installed, enabled and trusted,
-and they need no trust of their own: trusting a plugin trusts its pipelines. `pipelines` is
+A plugin's pipeline is named `<plugin>/<name>` (`notes/release`, `run('notes/release', …)`):
+the plugin's name is part of the name, so it shadows and is shadowed by neither a project's
+nor the person's definition. A path that leaves the plugin's directory (a link out
+included), a duplicate name or a `pipelines` value that is not a list of paths is shown as
+an error by `/pipeline` and the definition is not offered; a broken definition's file — a
+parse or definition error — is listed with its reason and no door starts it. The
+definitions are found only while the plugin is installed, enabled and trusted, and they
+need no trust of their own: trusting a plugin trusts its pipelines. `pipelines` is
 additive — `hostApi` stays 4, an older host ignores the field, and a plugin that relies on
 it checks that the host offers its pipeline door (`host.services.pipelines.run` and
 `.canRun`, below).
@@ -832,7 +833,9 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   event or the person's word. `opts.dryRun` marks a rehearsal (the run carries the rehearsal
   fact and the ledger row says `dryRun: true`); `opts.dedupeKey` names the occurrence —
   absent, the key is a hash over the pipeline and its bound arguments, so the same work
-  runs once; `opts.project` is where the run starts, and absent the run has no project.
+  runs once — and a `dedupeKey` is durable and should carry no secret (the dedupe registry
+  keeps it in clear by design); `opts.project` is where the run starts, and absent the run
+  has no project.
   The answer is `{ ok: true, sessionId }` or `{ ok: false, reason, message }` with the
   door's reason (`not-found`, `not-allowed`, `disabled`, `agent-not-found`, `invalid-args`,
   `cap-reached`) and its words. Check that the member is there before you call it: an older
@@ -848,7 +851,9 @@ entry: ['notes'],                     // the key that leads in, on the start scr
 
 - `host.services.pipelines.canRun(pipeline, opts)` answers whether that run may start
   now, without starting it: `{ ok: true }` or `{ ok: false, reason, message }` with the
-  same reasons, and `opts.project` where the run would start. Ask it when your screen wants
+  door's reasons (`not-found`, `not-allowed`, `disabled`, `agent-not-found`,
+  `cap-reached` — it never answers `invalid-args`, which only a run's bound arguments
+  produce), and `opts.project` where the run would start. Ask it when your screen wants
   to say why nothing started — `not-allowed` names the `allow` list, `disabled` names the
   lever, `cap-reached` the full lane. Check it is there the same way: an older host and
   the client half have no `canRun`.

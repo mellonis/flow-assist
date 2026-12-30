@@ -133,15 +133,21 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
   // line does.
   if (opts.runPipeline) {
     const run = opts.runPipeline;
-    pipelines.run = async (pipeline, args = {}, runOpts = {}) => {
-      const out = await run(plugin.name, pipeline, args, runOpts);
+    // `args` and `opts` are coerced the way the launch and trigger specs are: a plugin's
+    // code may hand a non-object, and the door reads a record.
+    pipelines.run = async (pipeline, args, runOpts) => {
+      const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+      const o = (runOpts && typeof runOpts === 'object' && !Array.isArray(runOpts) ? runOpts : {}) as PipelineRunOptions;
+      const out = await run(plugin.name, pipeline, a, o);
       return out.ok ? out : { ...out, message: redactSecrets(out.message) };
     };
   }
   if (opts.canRunPipeline) {
     const canRun = opts.canRunPipeline;
-    pipelines.canRun = async (pipeline, canOpts = {}) => {
-      const out = await canRun(plugin.name, pipeline, canOpts.project);
+    pipelines.canRun = async (pipeline, canOpts) => {
+      const o = (canOpts && typeof canOpts === 'object' && !Array.isArray(canOpts) ? canOpts : {}) as { project?: string };
+      const project = typeof o.project === 'string' ? o.project : undefined;
+      const out = await canRun(plugin.name, pipeline, project);
       return out.ok ? out : { ...out, message: redactSecrets(out.message) };
     };
   }
