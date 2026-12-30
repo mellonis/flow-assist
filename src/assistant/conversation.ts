@@ -36,13 +36,15 @@ import { formatDuration } from './duration.js';
 // without a message from the person (`ai.leftMaxWakes` overrides it).
 export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
+import { SKILL_TOOL } from './skill-file.js';
+import { allowToolsOf, type ResolvedScope } from './scope-resolve.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
 import { resultData, type JournalOwn } from './tool-results.js';
 import { imageStoreStamp, storedImageRefs } from './tool-images.js';
 import { pickVerb, verbList } from './verbs.js';
 import type { ViewRecord } from './views.js';
-import type { ToolDef } from '../loader/tools.js';
+import { chatToolDefs, type ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
 import { inboxDrawnRows } from './conversation-types.js';
@@ -271,6 +273,9 @@ export class Conversation {
   // tool groups it may use besides the core group (null: every group).
   agent: AgentRef | null = null;
   toolGroups: readonly string[] | null = null;
+  // The resolved scope a child runs under (its dropped prompt parts and skills mode), copied
+  // from its ChildSpec at the start; null — the conversation's own shape, with no scope.
+  scope: ResolvedScope | null = null;
   // Images (src/assistant/images.ts): what each `[Image #N]` of this conversation stands
   // for, and the last N given out. The conversation's, like the plan: saved with the
   // session, emptied by /clear. The TEXT decides what a message sends — the tokens in it
@@ -964,7 +969,7 @@ export class Conversation {
     this.landedEnds.clear();
     if (changed) this.treeChanged(this);
   }
-  // The person ends a job of this conversation (the work strip's `ctrl+d` answered `y`,
+  // The person ends a job of this conversation (the work strip's `ctrl+d` twice, or
   // `/status`'s `x` answered `y`).
   killJob(job: ShellJob, by: JobKilledBy = 'person'): boolean {
     if (this.jobs.get(job.id) !== job || !job.kill(by)) return false;
@@ -1624,6 +1629,8 @@ export class Conversation {
     // starter's: a starter that is itself a child carries a silent `pushLog`, and the
     // line must land somewhere the person can read it.
     const policy = childPolicy(writes, mayVouch, (line) => host.deps.pushLog(`[bg] ${line}`));
+    // The scope this child runs under: its own, else the one its parent carries.
+    const scope = spec.scope ?? this.scope ?? null;
     const deps: ConversationDeps = {
       ...this.deps,
       sessionsDir: () => null, screens: () => undefined, screen: () => [], canAsk: policy.kind === 'ask',
@@ -1633,7 +1640,17 @@ export class Conversation {
       // whose writes are `deny` is offered no write tools as well (`WRITE_TOOLS_WITHHELD`),
       // whatever its groups hold.
       // The tool groups a child may use bind its own turns and the runs its tools start.
-      chatLLM: (m, o) => this.deps.chatLLM(m, { ...o, withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(o?.withholdTools ?? [])])], ...(child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}) }),
+      // A scoped child's exact allow-list replaces the groups, and its run sends every
+      // allowed tool in full: under on-demand an allow-listed tool would only be indexed
+      // and reached through `tools_load`, which the scope need not allow. The scope is the
+      // lens for everything the child starts too: a child that names no scope of its own
+      // inherits its parent's (tools, skills mode and dropped prompt parts alike).
+      chatLLM: (m, o) => this.deps.chatLLM(m, {
+        ...o,
+        ...(scope ? { allowTools: allowToolsOf(scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
+        withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(scope?.skills === 'none' ? [SKILL_TOOL] : []), ...(o?.withholdTools ?? [])])],
+        ...(!scope && child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}),
+      }),
     };
     const child = new Conversation(deps, { kind: spec.kind, policy });
     child.parent = this;
@@ -1653,6 +1670,7 @@ export class Conversation {
     // The allow-list is inherited: a child of a conversation that has one gets it, and the
     // intersection when it names its own.
     child.toolGroups = this.toolGroups && spec.toolGroups ? spec.toolGroups.filter((g) => this.toolGroups!.includes(g)) : (spec.toolGroups ?? this.toolGroups);
+    child.scope = scope;
     // The summary handed over is the start of the subagent's own: it rides every round's
     // system prompt, and a compaction of a long run folds it into the next one.
     if (spec.kind === 'subagent' && spec.summary) child.summary = spec.summary;
@@ -2919,7 +2937,7 @@ export class Conversation {
       // The tools the next request will CARRY — with tools on demand, the core ones,
       // what was loaded and the index; not every tool there is.
       // The history as it goes out: a stubbed item counts as its stub, not its content.
-      { system: [baseStatic(cfg), this.screensBlock(), projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.memoryBlock(false), plan: planBlock(this.plan.snapshot(), this.plan.promises()), summary: summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
+      { system: [baseStatic(cfg), this.screensBlock(), this.scope?.drop.includes('agents-md') ? '' : projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.scope?.drop.includes('memory') ? '' : this.memoryBlock(false), plan: planBlock(this.plan.snapshot(), this.plan.promises()), summary: this.scope?.drop.includes('summary') ? '' : summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
       this.contextWindow(),
       u ? u.promptTokens + u.completionTokens : undefined,
     );

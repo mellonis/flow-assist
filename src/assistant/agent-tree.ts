@@ -1,6 +1,7 @@
 // The agent tree as `/status` lists it (ask-children-spec.md (agent tree)): `agentsPanelRows` —
 // the live nodes, then the ones that ended, each with its state — and `stopQuestion`, what
 // the panel asks before a stop. Pure: the panel draws what these return.
+import { keyGlyph } from '../playback/keys.js';
 import type { PanelRow } from './command-panel.js';
 import type { EndedChild, TreeNode } from './conversation-types.js';
 import { formatDuration } from './duration.js';
@@ -64,10 +65,24 @@ export function endedVerdict(outcome: string): string {
   return outcome === 'answer' ? 'done' : outcome;
 }
 
-// The question that stands in place of a row before a stop; `y` stops the node and what it started.
-export function stopQuestion(node: Pick<TreeNode, 'label' | 'below'> & { kind?: TreeNode['kind'] }): string {
-  if (node.kind === 'shell') return `kill ${node.label}? y yes · n no`;
-  return `stop ${node.label}${node.below ? ` and ${node.below} below it` : ''}? y yes · n no`;
+// What the question asks about: `kill sh-3` for a shell, `stop a and 2 below it` for a
+// node with children.
+type StopNode = Pick<TreeNode, 'label' | 'below'> & { kind?: TreeNode['kind'] };
+function stopWhat(node: StopNode): string {
+  if (node.kind === 'shell') return `kill ${node.label}`;
+  return `stop ${node.label}${node.below ? ` and ${node.below} below it` : ''}`;
+}
+
+// The question that stands in place of a row before a stop in the work panel: the second
+// `^d` on the row stops the node and what it started.
+export function stopQuestion(node: StopNode): string {
+  return `${stopWhat(node)}? ${keyGlyph({ name: 'd', ctrl: true })} again`;
+}
+
+// The same question where `y`/`n` answer it: the `/status` panel's stop row and the
+// watch's own stop ask (`y` stops the node and what it started).
+export function stopQuestionYesNo(node: StopNode): string {
+  return `${stopWhat(node)}? y yes · n no`;
 }
 
 // An ended shell as `/status` lists it: its words are the job's own (`exited 0`, `killed (person)`).
@@ -93,7 +108,7 @@ export function hiddenResting(nodes: readonly TreeNode[], asking: string | null 
 export function agentsPanelRows(nodes: readonly TreeNode[], ended: readonly EndedChild[], now = Date.now(), asking: string | null = null, endedShells: readonly EndedShell[] = [], chatModel?: string, opts?: { all?: boolean }): PanelRow[] {
   const hidden: readonly TreeNode[] = opts?.all === true ? [] : hiddenResting(nodes, asking);
   const rows: PanelRow[] = nodes.filter((n) => !hidden.includes(n)).map((n): PanelRow => {
-    if (n.key === asking) return { id: n.key, text: stopQuestion(n), tone: 'warn' };
+    if (n.key === asking) return { id: n.key, text: stopQuestionYesNo(n), tone: 'warn' };
     if (n.shell) {
       return {
         id: n.key,

@@ -332,10 +332,11 @@
   project instructions' "said once" check reads too. A
   write is temp file + rename; a file that does not parse is skipped. A fresh run's
   first chat starts a NEW session and never resumes one silently — continuation is
-  explicit: `/resume` and the picker (`/resume` numbers only the current project's
-  sessions, the top level's when there is no project — `projectSessions`;
-  `/resume <n>` opens one; the others are reached in the picker, which opens on every
-  session). `/clear`
+  explicit: `/resume` and the picker (`/resume` numbers only the current project's live
+  sessions, the top level's when there is no project — `projectSessions`, which leaves
+  out an archived row; `/resume <n>` opens one; the others are reached in the picker,
+  which opens on every live session and shows the archived ones under its own scope).
+  `/clear`
   starts a new one and keeps the old on `/resume`, and when other sessions exist and
   this project has none a start-up message says where they are
   (`No session in this project yet — ^s shows every session`).
@@ -596,16 +597,24 @@
   not followed (`its journal is nested too deep to show`). A start line with no `id`, or
   an export with no reader, is drawn as the two lines alone.
   **The picker** (`/sessions`, and the assistant's `sessions` key — `^s`, `config.keys.sessions`
-  moves it) opens on every session (`scope: 'all'`), grouped by project — the current
+  moves it) opens on every live session (`scope: 'all'`), grouped by project — the current
   project's group first, then each other by its newest session — under a dim, bold header
-  row with the project's path (cut from the left, `no project` for the top level); Tab
-  switches to the current project's sessions (`scope: 'project'`; no project is the top
-  level's) and Tab again back;
+  row with the project's path (cut from the left, `no project` for the top level). Tab
+  walks the scope ring `all → project → archived → all` (`nextScope`; `project` is the
+  current project's live sessions, no project being the top level's; `archived` is the
+  archived sessions grouped by project as `all` groups them).
   headers are drawn only, never a cursor stop, and the list's offset counts them
-  (`pickerGroups`). The title says the scope: `Sessions · N · <project>` or
-  `Sessions · all · N`. The filter works in both, and a scope with nothing in it says
-  Tab shows all. Newest first, one row each: the title, its status in a word,
-  `sessionWhen`, the file's size (`formatBytes`), the messages. The row that is this
+  (`pickerGroups`). The title says the scope: `Sessions · N · <project>`,
+  `Sessions · all · N` or `Sessions · archived · N`, counting that scope's own rows.
+  An archived row is shown by the `archived` scope alone and never matches a filter in
+  the other two; each scope filters its own rows. A scope with nothing in it says where
+  the rows went: `No archived sessions.`; in `project` with archived ones
+  `No sessions in this project yet — ⇥ shows archived N`; in `all` with every session
+  archived `No live sessions yet — ⇥⇥ shows archived N`; `No saved sessions yet.` only
+  when there are none at all. Newest first, one row each: the title, its status in a
+  word,
+  `sessionWhen`, the file's size (`formatBytes`), the messages; an archived row carries
+  the mark `archived <sessionWhen archivedAt>`. The row that is this
   chat's sits on the person's ground (`userBg`) with its own ink (`text`), whichever
   view stands. **The status**
   (`SessionStatus`) comes from what is on disk and in this process: `working` — this
@@ -652,13 +661,13 @@
   on the session it was on (`pickerReload`: a session put away sorts anew, and the
   highlight stays with its row, not its index; a row gone leaves it where it still can
   be) — so a session held here that is put away while the picker is open turns from
-  `here · working` to what its file says with no key pressed. Only in its list mode: a
-  reload returns to it, so a rename being typed or a delete being confirmed is left as
-  it is; a change heard meanwhile is remembered, and the list catches up on the return
-  to it (Esc out of the rename, n or Esc on the confirm — the chat's `setPicker`).
+  `here · working` to what its file says with no key pressed. Only in its rename mode: a
+  reload returns to the list, so a rename being typed is left as it is; a change heard
+  meanwhile is remembered, and the list catches up on the return to it (Esc out of the
+  rename — the chat's `setPicker`).
   ⏎ on it takes that conversation back as it is (`openSession` → `reclaimLive`, which
   drops the list the chat last drew of it, so a save before the next render writes
-  what landed while it was away); delete and move are refused ("is still open
+  what landed while it was away); delete, archive and move are refused ("is still open
   here" — a `here` row may run its own turn or wait on an answer, not only keep
   background tasks); a rename goes through the conversation that holds it, as this
   chat's own does, so its later saves keep the new title. `done` rests on two times the
@@ -690,7 +699,7 @@
   a session whose file went since the list was read is said to be gone.
   `^p` moves the row under the cursor into the
   CURRENT project (`state.project`, fixed for the picker's life, so a move mid-Tab
-  still targets where it opened on) — no y/n, unlike delete: it changes nothing a
+  still targets where it opened on) — no question and no armed press: it changes nothing a
   session held, only where its files live. Refused purely, off the row (no disk read),
   the same way `^r`/`^x` refuse: a HELD one (`it cannot be moved`), this chat's own
   (`switch away first` — its OWN files are not to be moved from under the very
@@ -720,9 +729,34 @@
   files moved from under it. On success the picker's own mirror-directory cleanup
   runs too (`dropEmptyDirs`, the same one delete uses), and `homes` (above) is updated
   if this chat still holds the id.
-  `^x` deletes after a y/n line of the picker's own — a bare `y` deletes, `n` or Esc
-  keeps, ⏎ and a chord are no answer — through `removeSession`, refused for a HELD
-  session and for this chat's own. A pending y/n or
+  `^a` archives the row under the cursor in `all`/`project` and unarchives it in the
+  `archived` scope, one press, no confirmation (archive is reversible): the archived scope
+  yields `{ kind: 'unarchive', id }`, the others `{ kind: 'archive', id }`. Delete and
+  archive refuse a HELD row, this chat's own and one still open here (`putAwayRefusal`;
+  the brain re-checks them with the lock). Archiving patches `archivedAt` into the state
+  file IN PLACE (tmp + rename, `redactDeep`; `rev`, `updatedAt` and the messages
+  untouched), compresses `<id>.log.jsonl` and each `<id>.sub/*.log.jsonl` to `.gz`
+  (tmp + rename, source unlinked after, `archivedAt` written LAST so a crash mid-way
+  resumes), and removes the `<id>.state.json` mirror; unarchiving gunzips the journals
+  back byte for byte and drops the stamp. Every walker (`sessionDirs`, `orphanSubs`,
+  `isSubDir`, `sweepJournals`, `moveSessionToProject`) recognises the `.gz` names.
+  `listSessions`/`sessionRows` still list archived rows, flagged `archived`, but
+  attention (`unseen`/`waiting`), `peers()`, the start screen's continuation, `/resume`
+  (`projectSessions`) and `pruneSessions` (`KEEP_SESSIONS`) ignore them; `/usage` is
+  untouched (its own shard). `openSession` refuses an archived session
+  (`openSession: «<title>» is archived — unarchive it in the picker (Tab to archived,
+  ^a)`): its journals are `.gz`, so there is nothing to restore until the picker
+  unarchives it — the picker's `⏎` refuses the row itself, the brain's check is the
+  backstop for every other door.
+  On an archived row ⏎ refuses `"<name>" is archived — ^a unarchives it` and `^p` refuses
+  `"<name>" is archived — unarchive it first`; `^r` rename and `^x` twice delete work.
+  `^x` deletes on its second press: the first arms the row (`armed { id, at }`, the
+  renderer's notice row `^x again to delete «title»` inside `ARM_MS` 2 s), and a second
+  `^x` on that row inside the window deletes through `removeSession`; any other key, a
+  refusal or a click that moves the cursor takes the arm away, and a press past the
+  window arms afresh. The hint row is `pickerHintTable(picker)` through `fitHints`
+  (`? keys` always last; the archived scope drops `⏎ open` and `^p move`), and `?` on an
+  empty filter or rename field opens the mini key dialog. A pending y/n or
   `ask_user` question wins over the picker — drawn in its place and answered first (a
   turn may start while it is up), the picker back once it is settled.
   The picker holds the keys while up; while it is DRAWN (no y/n or question in its

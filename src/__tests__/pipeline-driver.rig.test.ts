@@ -293,3 +293,42 @@ test("the file's own ask mode caps the night's writes too", async () => {
   await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'night-file-ask-1'));
   expect(fs.existsSync(path.join(rig.root, 'file-ask.txt'))).toBe(false);
 });
+
+test('a scoped agent file launches on its scope: exact allow-list, dropped parts, toolLoading all', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'scoped' } }], [{ text: 'Done.' }]);
+  // An on-demand config: a scoped run still sends its allow-list in full.
+  const rig = conversationRig(model, { ai: { toolLoading: 'onDemand' } });
+  fs.writeFileSync(path.join(rig.root, 'AGENTS.md'), 'RIG-PROJECT-RULES\n');
+  const scopesDir = path.join(hostStateDir(), 'scopes');
+  fs.mkdirSync(scopesDir, { recursive: true });
+  const scopeFile = path.join(scopesDir, 'rig-scope.md');
+  fs.writeFileSync(scopeFile, '---\ndescription: rig scope\ntools: todo\ndrop: agents-md, memory\n---\n');
+  agentFiles.push(scopeFile);
+  const agentsDir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(agentsDir, { recursive: true });
+  const file = path.join(agentsDir, 'rig-scoped.md');
+  fs.writeFileSync(file, '---\ndescription: rig scoped\nauto: reads\nwrites: deny\nscope: rig-scope\n---\nTidy and report.\n');
+  agentFiles.push(file);
+
+  const out = driverOn(rig).launch(spec('rig-scoped', rig.root, 'rig-scoped-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.requests.length > 0);
+  const req = model.requests[0]!;
+  const names = ((req.tools ?? []) as Array<{ function: { name: string } }>).map((t) => t.function.name);
+  expect(names).toEqual(['todo']);
+  expect(JSON.stringify(req.messages)).not.toContain('RIG-PROJECT-RULES');
+});
+
+test('a plain agent file on the same rig still gets the project block — the drop is the scope\'s doing', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'plain' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model, { ai: { toolLoading: 'onDemand' } });
+  fs.writeFileSync(path.join(rig.root, 'AGENTS.md'), 'RIG-PROJECT-RULES\n');
+  agentFile('rig-plain');
+  const out = driverOn(rig).launch(spec('rig-plain', rig.root, 'rig-plain-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.requests.length > 0);
+  const req = model.requests[0]!;
+  expect(JSON.stringify(req.messages)).toContain('RIG-PROJECT-RULES');
+});

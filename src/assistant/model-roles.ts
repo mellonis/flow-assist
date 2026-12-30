@@ -4,7 +4,9 @@
 // over built-in). A conversation runs ONE model ref; an agent file and the `subagent`
 // tool ask for a ROLE, so a file that travels between machines names `fast` and the
 // machine says what that runs on WITHIN the provider the conversation is scoped to
-// (ask-children-spec.md (models)). Pure: `config.ai` in, values out.
+// (ask-children-spec.md (models)); a scope's `model:` names a class or a
+// `<provider>/<id>` ref, resolved by the ladder the same way. Pure: `config.ai` in,
+// values out.
 import { DEFAULT_CONTEXT_WINDOW, short } from './context-meter.js';
 import type { PanelRow } from './command-panel.js';
 
@@ -62,6 +64,85 @@ export function roleStart(ai: unknown, role: unknown, provider?: string): { mode
     note: pid
       ? `role "${key}" is not held here (${pid}) — using the conversation's model`
       : `role "${key}" is not held here — using the conversation's model`,
+  };
+}
+
+// A model ref as a scope's `model:` writes it: a CLASS (`default`, `fast`, `deep` — the
+// role words a catalogue entry carries) or a model REF (`<provider>/<id>`, or a bare id
+// within the run's provider).
+export type ModelRef = { kind: 'class'; name: string } | { kind: 'ref'; provider?: string; id: string };
+
+// The words a class is: a bare word that is one of them names a class, and any other
+// text names a model of the run's provider.
+const CLASS_NAMES: readonly string[] = ['default', 'fast', 'deep'];
+
+// The classes a class falls back to within the run's provider, nearest first, when the
+// provider holds no holder of the one asked for.
+const CLASS_FALLBACK: Record<string, readonly string[]> = {
+  deep: ['fast', 'default'],
+  fast: ['default'],
+  default: [],
+};
+
+// What a scope's `model:` names: a class word, or a ref. A string carrying a `/` names
+// its provider before the first one (the provider is checked against `ai.providers` at
+// resolution, which has the config); any other word is a bare model id within the run's
+// provider.
+export function parseModelRef(raw: string): ModelRef {
+  const text = raw.trim();
+  if (CLASS_NAMES.includes(text)) return { kind: 'class', name: text };
+  const cut = text.indexOf('/');
+  if (cut > 0) return { kind: 'ref', provider: text.slice(0, cut), id: text.slice(cut + 1) };
+  return { kind: 'ref', id: text };
+}
+
+// What a model ref resolves to: the model the run takes, and — when the exact ask was
+// not met — one note saying what was asked and what is used instead. Never an error: a
+// ref that resolves to nothing leaves `model` out, and the run keeps the conversation's
+// model.
+// - A ref naming a provider resolves against THAT provider's catalogue, whatever the
+//   run's provider is;
+// - a bare id resolves within the run's provider (the argument, else the marked-default
+//   one);
+// - a class resolves within the run's provider along the ladder: the asked class, its
+//   nearest classes (`deep` → `fast` → `default`, `fast` → `default`), the first model
+//   that provider holds, and the first model anywhere (`firstModel`) when the provider
+//   holds none at all.
+export function resolveModelRef(ai: unknown, ref: ModelRef, provider?: string): { model?: string; note?: string } {
+  const pid = provider ?? markedDefaultId(ai);
+  if (ref.kind === 'class') return classStart(ai, ref.name, pid);
+  if (ref.provider !== undefined) {
+    const p = ref.provider;
+    if (Object.prototype.hasOwnProperty.call(catalogueOf(ai, p), ref.id)) return { model: refOf(ai, p, ref.id) };
+    return { note: `model "${p}/${ref.id}" is not held here — using the conversation's model` };
+  }
+  if (pid && Object.prototype.hasOwnProperty.call(catalogueOf(ai, pid), ref.id)) return { model: refOf(ai, pid, ref.id) };
+  return {
+    note: pid
+      ? `model "${ref.id}" is not held here (${pid}) — using the conversation's model`
+      : `model "${ref.id}" is not held here — using the conversation's model`,
+  };
+}
+
+// A class within the run's provider, climbed: the asked class, its nearest classes, the
+// first model the provider holds, else the first model anywhere. Every rung but the
+// asked one is one note naming what was asked and what is used.
+function classStart(ai: unknown, asked: string, pid: string | undefined): { model?: string; note?: string } {
+  const held = (cls: string): string | undefined => roleModel(ai, cls, pid);
+  const holder = held(asked);
+  if (holder && pid) return { model: refOf(ai, pid, holder) };
+  for (const cls of CLASS_FALLBACK[asked] ?? []) {
+    const near = held(cls);
+    if (near && pid) return { model: refOf(ai, pid, near), note: `model class "${asked}" is not held here — using "${cls}"` };
+  }
+  const own = pid ? Object.keys(catalogueOf(ai, pid))[0] : undefined;
+  if (own && pid) return { model: refOf(ai, pid, own), note: `model class "${asked}" is not held here — using "${own}"` };
+  const first = firstModel(ai);
+  if (first) return { model: refOf(ai, first.provider, first.id), note: `model class "${asked}" is not held here — using "${first.id}"` };
+  return {
+    note: pid
+      ? `model class "${asked}" is not held here (${pid}) — using the conversation's model`
+      : `model class "${asked}" is not held here — using the conversation's model`,
   };
 }
 

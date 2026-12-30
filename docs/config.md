@@ -180,8 +180,11 @@ assistant may set or save".
   (`ai.providers.RWB2 is not fully configured — set its baseUrl and the token env
   (tokenEnv, default RWB_LLM_2_TOKEN); a conversation that names it needs both`), so a
   secondary endpoint whose token is not exported yet never keeps the app from starting.
-  The model id is not a gate condition: with no entry marked `role: 'default'`, no
-  model id is sent and the endpoint's own default answers. Discovery runs per record
+  The model id is a gate condition through the map's invariants: a config whose
+  `ai.providers` carries no model marked `role: 'default'` is refused at load
+  (`ai.providers marks no first model — one model must carry role: default`); a config
+  with no `ai.providers` at all sends no model id and each endpoint's own default
+  answers. Discovery runs per record
   too: each endpoint's own `/models` is asked once at start (the marked-default one
   first) and fills in the limits you have not set yourself — in an entry or the
   record's `base`; a record that fails logs once and never blocks the others.
@@ -267,16 +270,23 @@ provider must carry default: true`): write the whole record first, or set
 `ai.providers` whole, as above. Any set under `ai.providers` waits for the next start
 and says so.
 
-- **`role: 'default'`** is the first model — at most one in the whole map (a second is
-  refused with the issue naming both refs). A conversation without a model of its own
-  starts there, and `/model default` returns to it. No entry carries it: no model id
-  is sent anywhere, and each endpoint's own default answers.
-- **`fast` and `deep`** are held per provider — at most one model per role within one
-  record (a second is refused with the issue naming the provider and the role), and as
-  many records as want may each carry the role. A role the conversation's provider
-  does not hold is not an error: the work runs on the conversation's model and one
-  note says so (`role "deep" is not held here (RWB) — using the conversation's
-  model`).
+- **`role: 'default'`** is the first model — exactly one model in the whole map carries
+  it: a map with none is refused at load (`ai.providers marks no first model — one model
+  must carry role: default`), and a second is refused with the issue naming both refs. A
+  conversation without a model of its own starts there, and `/model default` returns to
+  it.
+- **`fast` and `deep`** are held per provider, and several models may carry the same role
+  — within one record or across records; a role resolves to the first model of the
+  provider's catalogue that carries it. A role the conversation's provider does not hold
+  is not an error: the work runs on the conversation's model and one note says so (`role
+  "deep" is not held here (RWB) — using the conversation's model`).
+- **A scope's `model:` is a model ref** — a class (`default`, `fast`, `deep`) or
+  `<provider>/<id>`. A class climbs a ladder within the run's provider: the class asked
+  for, the nearest classes below it (`deep` → `fast` → `default`, `fast` → `default`), the
+  first model that provider holds, the first model anywhere — each rung but the asked one
+  with a note saying what was used. A ref that names a provider resolves against that
+  provider's catalogue, whatever provider the conversation runs on (see
+  [usage.md](usage.md), "Scopes").
 - **Refs** name a model across providers: `<provider>/<model>` for another record's
   model, a bare model id for the marked-default record's. The text before the first
   `/` is read as a provider only when one by that name exists, so a bare id may still
@@ -285,10 +295,12 @@ and says so.
   the UI calls it, never what matches (see [usage.md](usage.md), "The model this
   conversation runs").
 - **A child stays on its provider.** A subagent or task inherits the conversation's
-  provider and can never leave it: a role resolves within that provider's catalogue —
-  same provider, different model. The `subagent` tool's `model` argument is a ROLE the
-  person marked on a model of this conversation's provider, never a way to another
-  endpoint; switching provider is your act, `/model` with a ref.
+  provider, and a role resolves within that provider's catalogue — same provider,
+  different model. The `subagent` tool's `model` argument is a ROLE the person marked on
+  a model of this conversation's provider, never a way to another endpoint; switching
+  provider is your act, `/model` with a ref. A scope's `model:` ref that names a provider
+  (`<provider>/<id>`) resolves against the provider it names, whatever provider the
+  conversation runs on (see [usage.md](usage.md), "Scopes").
 - **`input`** on a catalogue entry names the modalities the model takes
   (`["text", "image"]`); unset reads as both. A model without `image` in its entry
   gets an attached image's name as text with a one-line note instead of the bytes —
@@ -341,7 +353,8 @@ The whole `ai.providers` map sits under `ai`, the model's own leash: only you ca
 it (see [safety.md](safety.md), "What the assistant may set or save"), and it waits
 for the next start — a set under it, by you or by `flow-assist config set`, takes
 effect at the next start and says so. The map's invariants (exactly one
-`default: true`, one first model, one holder per role per provider) are re-checked
+`default: true`, exactly one model carrying `role: 'default'`, and any number of holders
+for the other roles) are re-checked
 over the whole subtree before anything is written — by `config set`, by the settings
 guard, and at `serve --reload`; a change that would land an incoherent map is refused
 with the schema's issue, naming the ids and the role.

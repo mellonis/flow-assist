@@ -435,8 +435,8 @@ test('a schedule add records trust in its agent file', async () => {
 
   const added = await client.scheduleAdd({ line: '0 4 * * *', tz: 'Europe/Moscow', agentFile: 'schedule-trust', project: rig.root, enabled: true });
   if ('refused' in added) throw new Error(added.refused);
-  const record = JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string> };
-  expect(record.files[`person:${fs.realpathSync(file)}`]).toMatch(/^[a-f0-9]{64}$/);
+  const record = JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, unknown> };
+  expect(record.files[`person:${fs.realpathSync(file)}`]).toEqual({ agentHash: expect.stringMatching(/^[a-f0-9]{64}$/), scopes: [] });
   expect((await client.scheduleList()).some((s) => s.id === added.id)).toBe(true);
 
   // A trust record the state directory refuses refuses the add by name, and writes no

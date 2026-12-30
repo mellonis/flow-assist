@@ -105,6 +105,9 @@ test('the fresh chat says how many of this project\'s sessions wait — /resume 
   });
   saveSession(projectHome(sessions, base), saved('an older question', '2026-09-20T09:00:00.000Z'));
   saveSession(projectHome(sessions, base), saved('another old question', '2026-09-21T09:00:00.000Z'));
+  // An archived session is no continuation: its journals are `.gz` and only the
+  // picker's archived scope reaches it, so the note counts the live ones alone.
+  saveSession(projectHome(sessions, base), { ...saved('a put-away question', '2026-09-22T09:00:00.000Z'), archivedAt: '2026-09-23T09:00:00.000Z' });
   const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { sessions: { dir: sessions }, shell: { roots: [base] } }, { startDir: base });
   await settleUntil(() => ui.backend.lastFrame.includes('2 sessions — /resume to pick one'), 4000);
   ui.app.unmount();

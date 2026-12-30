@@ -12,6 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
 import { resolveAgent } from '../assistant/agent-find.js';
+import { scopeChainOf } from '../assistant/scope-resolve.js';
 import type { AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
 import { rereadSkill } from '../assistant/skill-file.js';
@@ -29,7 +30,7 @@ import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, Outcome, PendingConfirm } from '../assistant/conversation-types.js';
 import { outcomeStamps } from '../assistant/outcome.js';
-import { bySomeone, closeSession, cutTitle, dropEmptyDirs, JOURNAL_DAYS, KEEP_SESSIONS, listSessions, loadSession, moveSessionToProject, pruneSessions, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, sweepJournals, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
+import { archiveSession, bySomeone, closeSession, cutTitle, dropEmptyDirs, JOURNAL_DAYS, KEEP_SESSIONS, listSessions, loadSession, moveSessionToProject, pruneSessions, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, sweepJournals, acquireLock, unarchiveSession, type ArchiveOutcome, type MoveOutcome, type RemoveOutcome, type RenameOutcome, type SessionInfo, type SessionRow, type UnarchiveOutcome } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
 import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
@@ -164,6 +165,16 @@ const pathWordWall = (word: string): string | null =>
     : lastWord(word) !== word
       ? 'completePath: the word is one word — a name\'s space is written "a\\ b"'
       : null;
+
+// The picker's write verbs that go to the session store, and the word a refusal names the
+// act by. A verb the table lacks has no word of its own — a compile error, not a fallback.
+type PickerVerb = 'rename' | 'moveToProject' | 'remove' | 'archive' | 'unarchive';
+const VERB_DONE: Record<PickerVerb, string> = { rename: 'renamed', moveToProject: 'moved', remove: 'deleted', archive: 'archived', unarchive: 'unarchived' };
+// What the session store's picker writes answer besides the success words no refusal
+// carries (`renamed`, `moved`, `deleted`, `unarchived`; `archived` is also a move's
+// refusal): the outcomes `sessionRefusal` words, each of them — a refusal the store adds
+// fails to compile there, never a bare `${verb}: ${outcome}` line on screen.
+type RefusalOutcome = Exclude<RenameOutcome | MoveOutcome | RemoveOutcome | ArchiveOutcome | UnarchiveOutcome, 'renamed' | 'moved' | 'deleted' | 'unarchived'>;
 
 // A question's state with the person's words as the answer of the page on screen: the
 // free-text answer a client gives a question it does not step key by key.
@@ -637,7 +648,10 @@ export class LocalBrainClient implements BrainClient {
     const started = asked === undefined ? this.startedAgentHash.get(agentKey(agent)) : undefined;
     if (asked !== undefined && asked !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
     if (asked === undefined && started !== undefined && started !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
-    return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash })
+    // The scope files the file's `scope:` resolves through now: the record covers them
+    // beside the agent file's own bytes (#185).
+    const chain = scopeChainOf(agent, agentStarterOf(c).scopes?.());
+    return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash }, chain)
       ? { ok: true }
       : { ok: 'refused', error: recordRefusedNote(`@${agent.id}`) };
   }
@@ -698,16 +712,15 @@ export class LocalBrainClient implements BrainClient {
   // write is.
   private recordStartedAgent(c: Conversation, ref: { id: string; hash: string; source: string; path?: string }): void {
     if (ref.source === 'plugin' || typeof ref.hash !== 'string' || !ref.hash) return;
-    const path = ref.path ?? this.agentPathOf(c, ref.id);
+    const starter = agentStarterOf(c);
+    const hit = resolveAgent(ref.id, starter.found());
+    const path = ref.path ?? (hit.ok ? hit.agent.path : undefined);
     if (!path) return;
     this.startedAgentHash.set(agentKey({ path, source: { kind: ref.source } }), ref.hash);
-    recordAgentStart({ path, source: { kind: ref.source } as AgentSource, hash: ref.hash });
-  }
-
-  // Where an agent file of this conversation lives — the record key a start writes under.
-  private agentPathOf(c: Conversation, id: string): string | undefined {
-    const hit = resolveAgent(id, agentStarterOf(c).found());
-    return hit.ok ? hit.agent.path : undefined;
+    // The scope files the file's `scope:` resolves through now: the record covers them
+    // beside the started bytes.
+    const chain = hit.ok ? scopeChainOf(hit.agent, starter.scopes?.()) : [];
+    recordAgentStart({ path, source: { kind: ref.source } as AgentSource, hash: ref.hash }, chain);
   }
 
   // The brain's session list: what the picker draws, read from disk with this registry's
@@ -743,8 +756,10 @@ export class LocalBrainClient implements BrainClient {
       });
     }
     rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
-    for (const r of rows) if (r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) this.brain.registry.forget(r.id);
-    this.brain.registry.keepUnseen(rows.map((r) => r.id));
+    // An archived session is out of sight: the attention bookkeeping forgets it and its
+    // id is kept out of `keepUnseen`, so an archive ends whatever the session was owed.
+    for (const r of rows) if (r.archived || r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) this.brain.registry.forget(r.id);
+    this.brain.registry.keepUnseen(rows.filter((r) => !r.archived).map((r) => r.id));
     return rows.map((r) => (this.brain.registry.owedUnread(r.id) ? { ...r, unseen: true } : r));
   }
 
@@ -962,6 +977,49 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // Archive and its reverse on a parked session: `archive` compresses the journals and
+  // stamps the state file archived (`archiveSession`), and `unarchive` puts the journals
+  // back and drops the stamp. A session live here is refused in the live-here words. The
+  // store's success word answers `{ ok: true }` and any other outcome comes back to be
+  // worded, so the store's type is what keeps the two apart.
+  async archive(id: string): Promise<WriteOutcome> {
+    return this.archiveWrite('archive', id, (info) => {
+      const outcome = archiveSession(info.dir, id, this.brain.registry.lockToken);
+      return outcome === 'archived' ? null : outcome;
+    });
+  }
+
+  async unarchive(id: string): Promise<WriteOutcome> {
+    return this.archiveWrite('unarchive', id, (info) => {
+      const outcome = unarchiveSession(info.dir, id, this.brain.registry.lockToken);
+      return outcome === 'unarchived' ? null : outcome;
+    });
+  }
+
+  // Both archive verbs on the class's own write seam. A throw before the session is
+  // resolved (`rootOf`/`parked`) is the seam's own refusal, already in the verb's words;
+  // a throw from the store itself (an IO or zlib error) is answered here, naming the
+  // session as every sibling refusal does. Every refusal passes `redactSecrets`, as every
+  // line leaving the brain does.
+  private archiveWrite(verb: 'archive' | 'unarchive', id: string, run: (info: SessionInfo) => RefusalOutcome | null): WriteOutcome {
+    const act = verb === 'archive' ? 'archived' : 'unarchived';
+    const fate = this.write((): WriteOutcome => {
+      const live = this.brain.registry.bySession(id);
+      if (live) return { refused: this.heldLive(live, act) };
+      const root = this.rootOf(verb);
+      const info = this.parked(verb, root, id);
+      let outcome: RefusalOutcome | null;
+      try {
+        outcome = run(info);
+      } catch (e) {
+        return { refused: `${this.nameOf(info)} could not be ${act} — ${e instanceof Error ? e.message : String(e)}` };
+      }
+      if (outcome !== null) return { refused: this.sessionRefusal(verb, info, outcome) };
+      return { ok: true };
+    });
+    return 'refused' in fate ? { refused: redactSecrets(fate.refused) } : fate;
+  }
+
   // A fresh session of the brain's own. The id is this client's own name for it — its
   // process key until it keeps a session id — so the first send, save and close all name
   // the one conversation. The carry is the chat it replaces (its ↑/↓ history, turn, last
@@ -1112,6 +1170,13 @@ export class LocalBrainClient implements BrainClient {
       const fp = sessionFingerprint(info.dir, id);
       const s = loadSession(info.dir, id);
       if (!s) return { refused: `openSession: ${id} cannot be read` };
+      // An archived session's journals are `.gz` on disk: restoring it would come back
+      // with no history, so the open is refused until the picker unarchives it. The
+      // picker's `⏎` refuses an archived row itself; this is the brain's own backstop
+      // for every other door (`/resume <n>` among them).
+      if (info.archived || s.archivedAt) {
+        return { refused: `openSession: «${info.title || id}» is archived — unarchive it in the picker (Tab to archived, ^a)` };
+      }
       if (acquireLock(info.dir, id, this.brain.registry.lockToken).status === 'held') {
         return { refused: `openSession: «${s.title || id}» is open in another flow-assist process` };
       }
@@ -1248,6 +1313,7 @@ export class LocalBrainClient implements BrainClient {
           ...(spec.skills ? { skills: spec.skills as never } : {}),
           ...(spec.head ? { head: spec.head } : {}),
           ...(spec.model ? { model: spec.model } : {}),
+          ...(spec.scope ? { scope: spec.scope } : {}),
         },
         0,
         {
@@ -1506,19 +1572,30 @@ export class LocalBrainClient implements BrainClient {
     return info;
   }
 
-  private heldLive(c: Conversation, verb: 'moved' | 'deleted'): string {
+  // What a session is called in a refusal: its title, else its id.
+  private nameOf(info: SessionInfo): string {
+    return `"${info.title || info.id}"`;
+  }
+
+  private heldLive(c: Conversation, verb: 'moved' | 'deleted' | 'archived' | 'unarchived'): string {
     const name = `"${c.title || c.sessionId}"`;
     return `${name} is still open here — it cannot be ${verb} until its work has ended`;
   }
 
-  private sessionRefusal(verb: string, info: SessionInfo, outcome: string): string {
-    const name = `"${info.title || info.id}"`;
-    if (outcome === 'held') return `${name} is open in another flow-assist process — it cannot be ${verb === 'rename' ? 'renamed here' : verb === 'remove' ? 'deleted' : 'moved'}`;
-    if (outcome === 'ours') return `${name} is still open here — it cannot be ${verb === 'rename' ? 'renamed' : verb === 'remove' ? 'deleted' : 'moved'} until it is put away`;
+  private sessionRefusal(verb: PickerVerb, info: SessionInfo, outcome: RefusalOutcome): string {
+    const name = this.nameOf(info);
+    const done = VERB_DONE[verb];
+    if (outcome === 'held') return `${name} is open in another flow-assist process — it cannot be ${verb === 'rename' ? 'renamed here' : done}`;
+    if (outcome === 'ours') return `${name} is still open here — it cannot be ${done} until it is put away`;
     if (outcome === 'missing') return `${name} is gone — its file was removed`;
+    if (outcome === 'archived') return `${name} is archived — unarchive it first`;
+    if (outcome === 'not-archived') return `${name} is not archived`;
     if (outcome === 'here') return `${name} is already in this project`;
     if (outcome === 'exists') return `${name} could not be moved — a session already exists there`;
-    return `${verb}: ${outcome}`;
+    // Every refusal outcome is worded above: a new one fails to compile here, never a bare
+    // `${verb}: ${outcome}` line on screen.
+    const unworded: never = outcome;
+    return `${verb}: ${String(unworded)}`;
   }
 
   enqueue(id: string, text: string): void {

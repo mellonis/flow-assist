@@ -140,7 +140,7 @@ test('opening a session from the picker saves the one being left and loads the c
   t.ui.app.unmount();
 });
 
-test('delete asks y/n and removes an idle session and nothing else; this chat’s own is refused', async () => {
+test('delete takes two ^x inside 2 s and removes an idle session and nothing else; this chat’s own is refused', async () => {
   const dir = dirOf();
   const t = await boot(dir, 'doomed answer', 'kept answer');
   await t.ui.press('F');
@@ -152,18 +152,71 @@ test('delete asks y/n and removes an idle session and nothing else; this chat’
   expect(flat(t.ui.backend.lastFrame!)).toContain(flat('"kept question" is the session in this chat'));
   await t.ui.press('down');
   await t.chord('x');
-  expect(t.ui.backend.lastFrame).toContain('Delete «doomed question»? y deletes it for good · n keeps it');
-  await t.ui.press('n');
-  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 2');
-  expect(fileWith(dir, 'doomed question')).toBeDefined();
+  expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
+  expect(fileWith(dir, 'doomed question')).toBeDefined(); // one press only arms
+  await t.ui.press('up', 'down'); // a move takes the arm away
+  expect(t.ui.backend.lastFrame).not.toContain('again to delete');
   await t.chord('x');
-  await t.ui.press('y');
+  expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
+  // A click that moves the cursor takes the arm away as ↑/↓ do: the line goes with it.
+  await clickRow(t.ui, 'kept question');
+  expect(t.ui.backend.lastFrame).not.toContain('again to delete');
+  expect(t.ui.backend.lastFrame).toMatch(/› kept question/);
+  await clickRow(t.ui, 'doomed question');
+  expect(t.ui.backend.lastFrame).toMatch(/› doomed question/);
+  expect(t.ui.backend.lastFrame).not.toContain('again to delete');
+  await t.chord('x');
+  expect(t.ui.backend.lastFrame).toContain('^x again to delete «doomed question»');
+  await t.chord('x');
   const frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Deleted «doomed question»');
   expect(frame).toContain('Sessions · all · 1');
   expect(fileWith(dir, 'doomed question')).toBeUndefined();
   expect(listTree(dir).filter((n) => n.endsWith('.lock'))).toHaveLength(1); // this chat's own, only
   expect(fileWith(dir, 'kept question')).toBeDefined();
+  t.ui.app.unmount();
+});
+
+test('^a archives the row under the cursor in one press; the archived scope shows it, ⏎ and ^p say what stands in the way, and ^a unarchives it', async () => {
+  const dir = dirOf();
+  const t = await boot(dir, 'parked answer', 'live answer');
+  await t.ui.press('F');
+  await t.ask('parked question');
+  await t.command('/new');
+  await t.ask('live question');
+  await t.chord('s');
+  // The cursor rests on this chat's own session: ^a refuses it in the picker's own words.
+  await t.chord('a');
+  expect(flat(t.ui.backend.lastFrame!)).toContain(flat('"live question" is the session in this chat'));
+  // The parked session below it archives on one press — no arm, no y/n.
+  await t.ui.press('down');
+  await t.chord('a');
+  let frame = t.ui.backend.lastFrame!;
+  expect(frame).toContain('Archived «parked question»');
+  expect(frame).toContain('Sessions · all · 1');
+  expect(frame.split('\n').filter((l) => l.includes('parked question'))).toHaveLength(1); // the notice alone: no row
+  const put = fileWith(dir, 'parked question')!;
+  expect((put.s as { archivedAt?: string }).archivedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  const tree = listTree(dir);
+  expect(tree.some((n) => n.endsWith('.log.jsonl.gz'))).toBe(true); // its journal, compressed
+  expect(tree.some((n) => n.endsWith('.log.jsonl'))).toBe(true); // this chat's own, plain
+
+  // Tab twice reaches the archived scope: the row stands there, marked with its day.
+  await t.ui.press('tab', 'tab');
+  frame = t.ui.backend.lastFrame!;
+  expect(frame).toContain('Sessions · archived · 1');
+  expect(rowOf(frame, 'parked question')).toMatch(/archived (\d{2}:\d{2}|20\d\d-\d\d-\d\d \d{2}:\d{2})/);
+  expect(frame).toContain('^a unarchive');
+  await t.ui.press('return');
+  expect(flat(t.ui.backend.lastFrame!)).toContain(flat('"parked question" is archived — ^a unarchives it'));
+  await t.chord('p');
+  expect(flat(t.ui.backend.lastFrame!)).toContain(flat('"parked question" is archived — unarchive it first'));
+  await t.chord('a');
+  frame = t.ui.backend.lastFrame!;
+  expect(frame).toContain('Unarchived «parked question»');
+  expect(frame).toContain('Sessions · archived · 0');
+  expect((fileWith(dir, 'parked question')!.s as { archivedAt?: string }).archivedAt).toBeUndefined();
+  expect(listTree(dir).some((n) => n.endsWith('.log.jsonl.gz'))).toBe(false);
   t.ui.app.unmount();
 });
 
@@ -277,7 +330,7 @@ const clickRow = async (ui: Awaited<ReturnType<typeof bootApp>>, text: string) =
   await settle(6);
   return y;
 };
-const PAGER_HINT = 'the wheel scroll · Esc close';
+const PAGER_HINT = 'PgUp/PgDn scroll · Esc close';
 
 test('a click over the picker reaches nothing it hides: no pager opens over it, and none is waiting once it closes', async () => {
   const dir = dirOf();

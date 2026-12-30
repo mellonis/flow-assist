@@ -7,6 +7,8 @@
 //   params:      comma-separated names, a trailing `?` marks an optional one, optional
 //                ones only after the required ones; the body spells one `{{name}}`
 //   tools:       comma-separated tool group ids
+//   scope:       a scope name, or `<plugin>/<name>` — the scope whose tools, skills mode,
+//                dropped prompt parts, model and leash a run of the agent wears
 //   skills:      comma-separated skill names, loaded into the agent's first message when it starts
 //   auto:        ask | reads | all (omitted: ask)
 //   model:       a role the config marks on a model — never a model id, so the
@@ -21,6 +23,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { TaskWrites } from './conversation-types.js';
 import { parseOnAsk, type OnAsk } from './agent-rules.js';
+import { SCOPE_REF } from './scope-file.js';
 
 export type AgentSource = { kind: 'project' } | { kind: 'person' } | { kind: 'plugin'; plugin: string };
 export type AgentAuto = 'ask' | 'reads' | 'all';
@@ -30,6 +33,7 @@ export interface Agent {
   description: string;
   params: AgentParam[];
   tools: string[] | null; // null — the key is omitted
+  scope?: string; // a scope name, or `<plugin>/<name>`, as written; absent — the key is omitted
   skills: string[]; // the skills preloaded at the start, in order; [] — the key is omitted
   auto: AgentAuto;
   model?: string; // a role name, as written; absent — the key is omitted
@@ -43,7 +47,7 @@ export interface Agent {
 export interface AgentError { path: string; line: number; message: string }
 export type ParsedAgent = { ok: true; agent: Agent } | { ok: false; errors: AgentError[] };
 
-export const AGENT_KEYS = ['description', 'params', 'tools', 'skills', 'auto', 'model', 'writes', 'on-ask'] as const;
+export const AGENT_KEYS = ['description', 'params', 'tools', 'scope', 'skills', 'auto', 'model', 'writes', 'on-ask'] as const;
 export const AGENT_AUTOS: readonly AgentAuto[] = ['ask', 'reads', 'all'];
 // The same membership check `taskWritesOf` maps a call's own `writes` argument with.
 const AGENT_WRITES: Record<TaskWrites, true> = { allow: true, ask: true, deny: true };
@@ -125,6 +129,17 @@ export function parseAgentFile(file: string, content: string | Uint8Array, sourc
     }
   }
 
+  // The scope a run of the agent wears: a name, or `<plugin>/<name>`. Which scopes exist
+  // is read at the start, never here — the file names one and is valid as a file.
+  let scope: string | undefined;
+  const scopeAt = seen.get('scope');
+  if (scopeAt) {
+    const value = scopeAt.value.trim();
+    if (!value) err(scopeAt.line, 'scope is empty — a scope name, or plugin/name');
+    else if (!SCOPE_REF.test(value)) err(scopeAt.line, `malformed scope name «${value}» — a name, or plugin/name`);
+    else scope = value;
+  }
+
   const skills: string[] = [];
   const skillsAt = seen.get('skills');
   if (skillsAt && skillsAt.value) {
@@ -185,7 +200,7 @@ export function parseAgentFile(file: string, content: string | Uint8Array, sourc
 
   if (errors.length || name === null || !description) return { ok: false, errors };
   const body = lines.slice(close + 1).join('\n').replace(/^\s*\n/, '').trimEnd();
-  return { ok: true, agent: { name, description: description.value, params, tools, skills, auto, ...(model ? { model } : {}), writes, onAsk, body, path: file, source, hash: agentHash(typeof content === 'string' ? Buffer.from(content, 'utf8') : content) } };
+  return { ok: true, agent: { name, description: description.value, params, tools, ...(scope ? { scope } : {}), skills, auto, ...(model ? { model } : {}), writes, onAsk, body, path: file, source, hash: agentHash(typeof content === 'string' ? Buffer.from(content, 'utf8') : content) } };
 }
 
 // The body with every `{{name}}` replaced by its value; a name with none (an optional

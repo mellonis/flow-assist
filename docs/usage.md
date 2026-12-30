@@ -7,6 +7,22 @@ variable is on [config.md](config.md).
 
 ## Sessions
 
+### The head strip
+
+At the top of the chat's conversation sits one quiet head strip that says where the
+session is — the project and the shell's directory, and for a resumed session its title
+and last time — with `▸ info` and, when the plugins report a screen, `▸ N screens`.
+`ctrl+g` (`config set keys.headInfo <key>` moves it) or a click on that row unfolds the
+strip in place: `· on screen` lists what the plugins' `chatContext` reports, the current
+screen marked `▸` and each focusable row led by `⏎` (a click opens that screen — focuses
+the canvas or opens the plugin's screen; a refusal shows as a toast), and
+`· <label>  <value>` rows give the model, the project, the shell and the project's
+instructions from the host's notes. Those notes leave the transcript once the strip holds
+them; the conversation and its journal still keep them. The `/clear` note stays a
+transcript row: it answers your command. A chat box too short to
+keep three transcript rows leaves the strip closed, and an open strip caps its screen
+rows to fit.
+
 ### A session belongs to a project
 
 The chat is saved as you go: every session stays on the list, so a restart or an update
@@ -48,23 +64,39 @@ that declared an outcome shows it in the row's `outcome` column — `done` or `f
 the summary's first words. The declaration is not a terminal state: while the row's
 status is `working`, the cell says `working —` first, so `done` never reads as
 "finished now" over a run that still works. The column is what the session says, not an
-action: the picker's keys are unchanged. Tab shows
-the current project's sessions only, and Tab again brings every session back. The
-session you are in carries its own ground wherever its row sits. Type to filter by the title
+action: the picker's keys are unchanged. Tab walks the scopes: `all` (every live session,
+grouped by project — what the picker opens on), `project` (the current project's), and
+`archived` (the archived ones, grouped by project as `all` groups them), then back to
+`all`. Each scope counts and filters its own rows; an archived session never appears in
+`all` or `project` and matches no filter there. The session you are in carries its own
+ground wherever its row sits. Type to filter by the title
 or by any word of the conversation; ⏎ opens one (the session you are in is saved first;
 it comes back as you left it: its draft with the caret, its folds and notes mode, its place
 in the list and the `/diff` panel's view, by the session's own id whether the chat still
 holds it here or reads it from its file; a session this chat has never seen, and one
 started fresh by `/clear` or `/new`, opens folded, on the config's notes mode, at its end,
-and one left at its end opens at its end and follows what arrives), Ctrl+N starts a new one,
-Ctrl+R renames, Ctrl+P moves it into the current project (its file and journal with it),
-Ctrl+X deletes after a y/n.
-A session open in another process can be neither opened, renamed, moved nor deleted
-from here, and your own open session refuses a move too — switch away from it first. A
-`here` one can be opened and renamed, but not moved or deleted until it is put away (once
-nothing of its own runs or waits on you: its turn, its children's work and its background
-shells have ended, no y/n or question of it is open and nothing of yours is queued — a
-subagent left sleeping is put away with it and needs no stop first).
+and one left at its end opens at its end and follows what arrives), `^n` starts a new one,
+`^r` renames, `^p` moves it into the current project (its file and journal with it), `^a`
+archives the row under the cursor in `all`/`project` and unarchives it in the archived
+scope, and `^x` twice deletes it — the first `^x` arms the row, the notice row says
+`^x again to delete «title»`, and a second `^x` on the same row within two seconds deletes
+it (any other key, or a click that moves the cursor, takes the arm away; the picker's
+hint row names the keys that act, and `? keys` lists them all — see The hint row, and the
+`? keys` dialog). Archiving is reversible and takes one press: the row leaves
+`all`/`project` and is drawn only in the archived scope, marked `archived <when>`; the
+session's state file stays where it is, its journal and its subagents' journals are
+compressed (`<id>.log.jsonl` → `<id>.log.jsonl.gz`), and unarchiving restores them and
+drops the mark, opening the session as it was left (it is not sorted to the top). On an
+archived row ⏎ says `"<title>" is archived — ^a unarchives it` and `^p` says `"<title>" is
+archived — unarchive it first`; rename and delete still work there, and the hint row
+offers neither `⏎ open` nor `^p move`.
+A session open in another process can be neither opened, renamed, moved, archived nor
+deleted from here, and your own open session refuses a move, an archive and a delete too —
+switch away from it or start another one (`^n`) first. A `here` one can be opened and
+renamed, but not moved, archived or deleted until it is put away (once nothing of its own
+runs or waits on you: its turn, its children's work and its background shells have ended,
+no y/n or question of it is open and nothing of yours is queued — a subagent left sleeping
+is put away with it and needs no stop first).
 
 ### Naming, `/new`, `/fork`, `/clear` and `/resume`
 
@@ -124,6 +156,14 @@ A background task has no file of its own; its calls are in the journal of whoeve
 it. The `.sub` directory goes with the session — when it is deleted, pruned beyond
 `sessions.keep`, or has its journal removed by `sessions.journalDays` — and moves with it
 into another project.
+
+Archiving a session (`^a` in the picker) leaves its state file in place and patches it with
+`archivedAt` (every other field — `rev`, `updatedAt`, the messages — untouched), and
+compresses its journal and every subagent journal under `.sub` to `.gz`; unarchiving
+restores them byte for byte and drops the stamp. An archived session is not counted as
+`done` or waiting, is nobody's peer, is skipped by the start screen's continuation, by
+`/resume`'s list and by `sessions.keep` pruning, and `/usage` is unaffected — it reads its
+own usage log. It opens again exactly as it was left when it is unarchived.
 
 `/export [path]` turns the journal into a markdown document you can read — the
 conversation, each tool call folded with its arguments and result, the `/compact`
@@ -444,12 +484,12 @@ conversation above it stays on screen (see The work picker below for its rows an
 included; a deeper `↑` only moves the cursor. The strip's hint says which: `↑ close · ↓
 pick` on the first row, `↑↓ pick` below it, and `↑ close` alone on a list of one row (no
 move to pick from). `⏎` on a subagent's row watches it and leaves the strip up (see Watching
-a subagent or task), and on a shell's opens its kept output in the pager; `ctrl+d` stops a
-subagent with everything it started — the work pauses and sleeps with what it had said — or
-kills a shell, after the question that names its row. The strip stays while a child or a
-job is watched: its own keys act on the strip (↑/↓ move its cursor, `⏎` opens the row under
-it, ←/→ switch its tabs, `ctrl+d` asks to stop the row) and the keys it does not name — the
-details key, End, `x`, a child's `y`/`n`, the stop question's `y`/`n` — reach the watch.
+a subagent or task), and on a shell's opens its kept output in the pager; `ctrl+d` twice
+stops a subagent with everything it started — the work pauses and sleeps with what it had
+said — or kills a shell, after the question that names its row. The strip stays while a
+child or a job is watched: its own keys act on the strip (↑/↓ move its cursor, `⏎` opens
+the row under it, ←/→ switch its tabs, `ctrl+d` twice stops the row) and the keys it does
+not name — the details key, End, `x`, a child's `y`/`n` — reach the watch.
 `Esc`, and `↑` on the strip's first row, end the watch and close the strip; with no watch
 they only close it. With a stop question up, a closing `↑` drops the question with the
 strip, exactly as Esc does.
@@ -561,24 +601,25 @@ reads `↑ close · ↓ pick` on the first row of a list with rows to move betwe
 below it, and `↑ close` alone on a list of one row. ⏎ opens what is under the cursor: a
 subagent's conversation as the watch draws it, or a shell's kept output in the pager,
 growing while the job prints. The strip stays up under the watch or the pager — its own
-keys act on it first (↑/↓ its cursor, `⏎` its row, ←/→ its tabs, `ctrl+d` its stop) and the
-keys it does not name reach the watch — and Esc, or ↑ on its first row, closes it and
-whatever stands under it; with nothing under it they only close the strip. ⏎ on the row
-already watched (or the shell already open in the pager) does nothing. ⏎ on a subagent
-that waits on you just closes the strip: its request block takes the keyboard at once.
+keys act on it first (↑/↓ its cursor, `⏎` its row, ←/→ its tabs, `ctrl+d` twice its stop)
+and the keys it does not name reach the watch — and Esc, or ↑ on its first row, closes it
+and whatever stands under it; with nothing under it they only close the strip. ⏎ on the
+row already watched (or the shell already open in the pager) does nothing. ⏎ on a
+subagent that waits on you just closes the strip: its request block takes the keyboard at
+once.
 
-`ctrl+d` stops a subagent or kills a shell, after the question that names its row —
-`stop review and 2 below it? y yes · n no`, `kill sh-3? y yes · n no` — the same words and
-the same stop `/status` asks with `x`: a subagent and everything it started pause and sleep
-with what they had said. `y` answers the row the question names, wherever the cursor has moved to since,
-and nothing else; `n` leaves it as it was. While the question stands the keys are `y`, `n`
-and `^d cancel` — the tabs' arrows are not offered then — and `↑`/`↓` still move, `↑` on the
-first row closing the strip and dropping the question, as Esc does. The question stays on
-screen even when its work ends while it is up, and a `y` then stops nothing and says so.
-The counts beside the tabs are live work: `Subagents (0)` can sit beside a question still
-standing for a row that has ended. `ctrl+d` again drops the pending question and stops
-nothing. Esc closes the strip with its question — the watch beneath it stays — and `↑` on
-the first row closes the strip and everything under it.
+`ctrl+d` twice stops a subagent or kills a shell. The first press arms the row: its text
+becomes the question `stop review and 2 below it? ^d again` or `kill sh-3? ^d again`, and
+a second `^d` on that same row within two seconds stops the subagent — with everything it
+started, which pause and sleep with what they had said — or kills the shell: the same stop
+`/status` asks with `x` then `y`. A press past the two-second window arms the row again.
+Any other key of the strip — ↑/↓, ⏎, a tab arrow, `a` — takes the arm away, so the second
+`^d` acts on the row it armed and never on another; `↑` on the first row closes the strip
+and drops the question, as Esc does. The question stays on screen even when its work ends
+while it is up, and a second `^d` then stops nothing and says so. The counts beside the
+tabs are live work: `Subagents (0)` can sit beside a question still standing for a row
+that has ended. Esc closes the strip with its question — the watch beneath it stays — and
+`↑` on the first row closes the strip and everything under it.
 
 ## Agent files
 
@@ -626,6 +667,11 @@ Read the diff, then answer with the findings, worst first. In a code block, brac
 - `params` names the values the prompt takes, separated by commas; a trailing `?` makes one
   optional, and the optional ones come after the required ones.
 - `tools` narrows the tool groups the agent may use (see What it may do).
+- `scope` names a scope the agent runs under (see Scopes, below). The scope's `tools:` is
+  then the run's exact tool list and the file's own `tools:` is not used; the scope's
+  `auto`/`writes` override the file's (still capped by `agents.maxAuto`), and a scope that
+  states a `model:` sets what the run runs on; a file with no `scope:` reads as these
+  bullets say.
 - `skills` names skills loaded into the agent's first message (see Skills, below).
 - `auto` is `ask`, `reads` or `all`; without it the agent asks.
 - `model` names the ROLE the agent runs on — a role your config marks on a model (see
@@ -711,15 +757,16 @@ read far from its chat still carries what led to it.
 
 ### Which model it runs
 
-`model:` names a **role** — `fast`, `deep`, a name you choose — never a model id: the file
-is yours to carry between machines, and the model ids are each config's own. A role is a
-mark your config puts on a model of a provider (`ai.providers.<id>.models.<model>.role`;
-docs/config.md, "Models and roles"): the model carrying it, within the provider the
-conversation runs on, is what serves the work. Without a `model:` line — and for a
-subagent or task that names no role — the work runs the model of the conversation that
-started it: the chat's (what `/model` chose for that session, else the config's first
-model; see The model this conversation runs), or for a task a subagent starts, that
-subagent's.
+`model:` names a **role** — `fast` or `deep` — never a model id: the file is yours to carry
+between machines, and the model ids are each config's own. A role is a mark your config
+puts on a model of a provider (`ai.providers.<id>.models.<model>.role`; docs/config.md,
+"Models and roles"): the model carrying it, within the provider the conversation runs on,
+is what serves the work — several models may carry one role, and the first model the
+provider's catalogue holds that carries it is the one the role resolves to. Without a
+`model:` line — and for a subagent or task that names no role — the work runs the model of
+the conversation that started it: the chat's (what `/model` chose for that session, else
+the config's first model; see The model this conversation runs), or for a task a subagent
+starts, that subagent's.
 
 A role the conversation's provider holds no model for is not an error: the work runs on
 that same model and one note says so (`role "deep" is not held here (RWB) — using the
@@ -733,8 +780,9 @@ the job needs it: a cheap one for a read, `deep` for one with a big context to h
 An agent file is somebody else's instructions, so what you have not started does not run on
 the assistant's word.
 
-- A **project file** asks at its first start, and again after its content changes: a y/n shows
-  the file's path, its description, the tool groups, the auto mode after the cap, the
+- A **project file** asks at its first start, and again after its content changes or a scope
+  the file's `scope:` resolves through changes (see Scopes, "Trust"): a y/n shows the file's
+  path, its description, the tool groups, the auto mode after the cap, the
   `writes` it states with what each means (see What it may do), the role it runs on
   when the file names one (`model: deep (a role your config marks on a model)`), the
   parameters and the size of the prompt. `y` starts the agent and remembers this content; `n` starts nothing.
@@ -744,8 +792,9 @@ the assistant's word.
   installer that runs `plugins trust … --yes` as it installs, its agents with it; a plugin
   linked to a development checkout changes its agents without a new trust.
 
-The record is `agents.accepted.json` in the config directory. A start made from a command the
-assistant runs records nothing.
+The record is `agents.accepted.json` in the config directory, and it holds the hash of every
+scope file the file's `scope:` chain stands on beside the agent file's own (see Scopes,
+"Trust"). A start made from a command the assistant runs records nothing.
 
 ### The assistant starts one
 
@@ -757,7 +806,8 @@ marks on a model too, as the file's own `model:` line does — and the call's ro
 over the file's; a plain task may name one the same way. A child runs on this
 conversation's provider either way — a role resolves within it, never across — and a
 role it holds no model for runs the work on the conversation's model, with one note
-(see Which model it runs). The agent runs as a background
+(see Which model it runs); the one way a child's model crosses to another provider is a
+scope's `<provider>/<id>` ref (see Scopes). The agent runs as a background
 task whose `writes` says what it may change (see What it may do): `ask` (the default) waits for your y/n on
 every write and command, `deny` is a read-only run, `allow` runs each write unasked and says each one in
 the log. Its result comes back to the assistant as any task's does. A call that names an agent you have not started, an unknown parameter or a missing
@@ -809,6 +859,149 @@ verified" when the review left none or no `@reviewer` file you have trusted can 
 nothing, `on` routes the run unasked, `ask` puts one y/n first, and a no leaves the
 answer exactly as written. Set it with `config set ai.reviewer on`. The fixed answer
 ends on a line like `Stands on the reviewer's verdict: approve — reviewer`.
+
+## Scopes
+
+A scope is the lens a run sees through: the exact tools the model is offered, the mode its
+skills arrive in, the parts of the prompt it is not given, the model it runs on and the
+leash it wears. It is composition, not a prompt — a scope file has a header and no body. An
+agent file names one with `scope:` (see Agent files, "The file"), and `/scope <name>` names
+one for the next `/subagent @<name>` start (see `/scope`, below); an agent file with no
+`scope:` and no `/scope` behind it reads as the sections above describe.
+
+The keys a scope states:
+
+- `tools` is the exact allow-list of the tools the run is offered, by the names the model
+  sees them by: `read_file`, `todo`, or a clash-qualified `notes:card` — never a group id,
+  never a slash. Nothing else is offered: no `core` group for its own sake, no `tools_load`
+  unless the list names it, and a call to any other tool answers `Unknown tool: <name>`.
+- `skills` is the mode the run's skills arrive in: `none`, `listed` or `preload` (see Skills
+  mode, below).
+- `drop` names the prompt parts the run is not given: `agents-md` (the project's
+  instructions), `memory` (the memory block), `agents-list` (the agent files the assistant
+  may start), `children` (what runs below the conversation), `summary` (the compacted
+  summary), `screens` (the screens block — a chat's, so an agent start has none to drop), or
+  the single word `all`.
+- `model` is a model ref: a class (`default`, `fast`, `deep`) or `<provider>/<id>` (see The
+  model a scope names, below).
+- `auto` and `writes` are the leash — the run's auto mode and what it may change — never
+  above your `agents.maxAuto` (see Agent files, "What it may do").
+
+### Where the scopes are
+
+- **The project's**: `.flow-assist/scopes/*.md` in the project, read as the project's agent
+  files are: only inside `shell.roots`, by real path, a file that is a link out of the roots
+  reported as an error and not read. With no roots set no project scope is read, and
+  `/scope` says so.
+- **Your own**: `~/.config/flow-assist/scopes/*.md`.
+- **A plugin's**: the files its manifest lists under `scopes`, named `<plugin>/<name>`; only
+  an enabled, trusted plugin's are found (docs/plugins.md, "Scopes").
+
+The name is the file's name without `.md`: letters, digits and `-`. One namespace serves all
+three places, so a scope includes one of another place by name, and a plugin's as
+`<plugin>/<name>`. A project scope and one of yours with the same name: the project's is
+offered and yours is marked shadowed. A file larger than 32 KiB, or with any error, is not a
+scope; `/scope` lists each error as `path:line: message`. The names `global` and `bare` are
+built in — a file may not take them.
+
+### The file
+
+A header between two `---` lines, and nothing after it:
+
+```markdown
+---
+description: Every tool but close_tab, without the project's instructions or your memory
+include: [global]
+exclude: [close_tab]
+drop: agents-md, memory
+model: fast
+---
+```
+
+```markdown
+---
+description: The repo's reads and nothing else
+tools: [read_file, search]
+---
+```
+
+- `description` is one line, optional, and is what `/scope` and its completion show.
+- `include` names the scopes this one inherits, separated by commas.
+- `exclude` names tool names and prompt parts to remove after the union (see below).
+- `tools` names the tools the run uses, as the model sees them.
+- `skills` is `none`, `listed` or `preload`.
+- `drop` is a comma-separated list of prompt parts, or `all`.
+- `model` is a class name or `<provider>/<id>`.
+- `auto` is `ask`, `reads` or `all`; `writes` is `allow`, `ask` or `deny`.
+- An unknown or repeated key, a malformed value and an unclosed header are errors, as in an
+  agent file.
+
+### Include, exclude and the two built-ins
+
+`include` is multiple inheritance, walked in the order written and ending with the file
+itself. `tools` and `drop` are sets: the union of the chain and the file's own, then every
+`exclude` in the chain removes from it — a tool a parent brought in and a tool the file
+itself lists alike, and an item that names nothing is no error. `skills`, `model`, `auto` and
+`writes` are last-wins: the last scope in the chain that states one, the file itself last, so
+the order of `include` decides them. A cycle in `include` is an error naming the chain
+(`include cycle: a → b → a`).
+
+Two scopes are built in:
+
+- **`global`** is the whole lens: every tool, `skills: preload`, nothing dropped.
+- **`bare`** is the empty one: no tool, `skills: none`, every prompt part dropped.
+
+Nothing is inherited unasked: a scope with no `include` is `bare` plus the keys it states
+itself, so the second file above offers exactly `read_file` and `search`, loads no skills and
+drops every prompt part. `include: [global]` is the way to inherit everything and take away
+what you do not want — the first file above offers every tool but `close_tab`. A `tools:`
+line on a scope that includes `global` joins that every-tool set rather than narrowing it.
+
+### Skills mode
+
+- **`none`** drops the skills index from the prompt and the `skill` tool with it.
+- **`listed`** keeps the index — what there is to load — and loads nothing ahead of time.
+- **`preload`** shows the index and loads the agent file's own `skills:` names into its
+  first message (see Agent files and skills); `global` states it.
+
+### The model a scope names
+
+A scope's `model:` is a model ref, not the role word of an agent file: a class — `default`,
+`fast` or `deep` — or `<provider>/<id>`. A class resolves within the run's provider, down a
+ladder: the class asked for, then the nearest classes below it (`deep` → `fast` →
+`default`, `fast` → `default`), then the first model the provider's catalogue holds, then
+the first model anywhere. Every rung but the asked one comes with one note saying what was
+used (`model class "deep" is not held here — using "fast"`). A ref that names a provider
+resolves against that provider's catalogue, whatever provider the conversation runs on; a
+bare id resolves within the run's provider. Nothing is an error: a ref that resolves to
+nothing leaves the run on the conversation's model, with a note.
+
+A scope's `model:` stands in place of the agent file's `model:`; the `subagent` tool's
+`model` argument, a role, wins over both (see Which model it runs).
+
+### Trust
+
+A scope is somebody else's composition, and the model can write project files — a scope file
+among them. A start records the agent file's hash together with the hash of every scope file
+its `scope:` resolves through, in `agents.accepted.json`; a scope of that chain edited after
+the start makes the agent changed, so it asks again at your next `/subagent @<name>` start —
+and the assistant may not start it until then. A plugin's scope follows the plugin, as a
+plugin's agents do, and has no record of its own.
+
+### `/scope`
+
+- `/scope` alone lists the built-ins and the scopes found: each one's name, description and
+  source (`project`, `person`, `plugin <name>`, `built-in`), a shadowed one marked, the
+  pending choice marked `pending`, and every broken file with its errors.
+- `/scope <name>` sets the scope for the next `/subagent @<name>` start in this conversation,
+  in place of the agent file's own `scope:`. It is one-shot: the start uses it and clears it,
+  and a chat turn or a tool round neither uses nor clears it. A name no place offers is
+  refused (`/scope: scope "x" is not found — /scope lists them`) and the pending choice
+  stands.
+- `/scope none` clears it, and the next start uses the agent file's own `scope:`.
+
+The pending choice is the chat's own — not the config's, not the session's — and a new
+conversation starts with none.
 
 ## Skills
 
@@ -910,6 +1103,26 @@ that are loaded into the agent's first message when it starts, after its prompt.
 one the assistant may load, as above: a start that names a missing, ambiguous or untrusted skill
 fails, saying which and what to run, and nothing starts. The bodies together, framed, are limited to
 64 K characters. The agent keeps the `skill` tool. The start note and the journal list the skills.
+
+## The hint row, and the `? keys` dialog
+
+Every modal draws its hint row from its own table of `cap label` tokens — the keys that
+act there. A token is kept whole, never cut mid-token: when the row runs out of room the
+later tokens drop out, and `? keys` is the last one that stays, so even a narrow panel
+shows the way to the full list. Three rows stand outside those tables and carry no
+`? keys`: the watch box's state row (`x stop · Esc back`), the chat's row in shell mode
+(the directory, then `⇥ path · ↑↓ history`) and the `/context` panel's own line
+(`/compact summarises · … · Esc / ⏎ close`).
+
+`?` opens a mini key dialog over the screen: the screen's whole table, one `cap label`
+row each, scrolling when it is taller than the screen, with `Esc close` under it; `Esc` or
+`?` closes it, and every other key — the mouse included — belongs to it while it is up.
+It opens on the chat (with an empty field), the session picker (with an empty filter or
+rename field), a command panel, the pager, the log, `:help`, a `/btw` dialog, and a
+question or y/n block — on any screen with a text field or filter it opens only while that
+field is empty; with text in it, `?` is a character you typed. The `/diff` viewer's help
+key — bound to `?` by default, `config set keys.diffHelp` moves it — opens this same
+dialog, and its hint row draws the binding's own cap.
 
 ## Clicks and folds
 
@@ -1238,8 +1451,9 @@ it runs the config's first model again. A new session (`/clear`, `/new`) starts 
 too — a
 switch is that session's, not a setting. A subagent or task you start runs this
 conversation's model too, unless its role — an agent file's `model:` line, or the
-`subagent` call's `model` — names another. The frame's title says which model the chat is
-on, after its name: `ƒ Flow Assist (big-model)`.
+`subagent` call's `model` — or a scope's `model:` ref names another (a `<provider>/<id>`
+ref reaches another provider's model; see Scopes). The frame's title says which model the
+chat is on, after its name: `ƒ Flow Assist (big-model)`.
 
 A name your config does not know — a model id not in this conversation's provider's
 catalogue, a role nothing defines — is refused with `no model or role "nope" here
@@ -1502,10 +1716,11 @@ line count (`○ sh-3 · bun run dev`, `running 4m · 312 lines`), and among the
 state, time and line count (`exited 0 · 4m · 312 lines`). A running one counts as working.
 ⏎ on its row — in the strip or in `/status` — opens the output in the pager: the whole kept
 buffer (a first line says how many characters were dropped), growing while you look. Opening
-an ended job reads it, its live row giving way to the ended list. `ctrl+d` in the strip, or
-`x` in `/status`, asks `kill sh-3? y yes · n no` about a running shell, and `y`
-stops it: SIGTERM to the whole process group, SIGKILL after 2 seconds. On an ended shell `x`
-only says there is nothing to stop, and the job stays in `/status`. The last 20 ended shells
+an ended job reads it, its live row giving way to the ended list. `ctrl+d` twice in the
+strip stops a running shell: the first press arms the row with `kill sh-3? ^d again` and
+the second kills it; `/status` asks `kill sh-3? y yes · n no` on `x` and `y` stops it.
+Either way: SIGTERM to the whole process group, SIGKILL after 2 seconds. On an ended shell
+`x` only says there is nothing to stop, and the job stays in `/status`. The last 20 ended shells
 stay in `/status` with their state, time and line count, and ⏎ opens their output in the
 pager. The row of a shell the assistant started leaves `/status`'s live rows once a request
 to the assistant has carried its end (a held-back wake keeps it until your next message does); the

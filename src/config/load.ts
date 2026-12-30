@@ -622,8 +622,8 @@ function aiSubtreeRefusal(issue: { path: PropertyKey[]; message: string; code: s
 // The whole `ai` subtree, re-checked over what the files and the session would hold after
 // the write. A single-key write is checked against its own node first; this is the part
 // that single key cannot see — the invariants over `ai.providers` as a whole (one
-// `default: true`, one role carrier each), which a set or an unset of one leaf completes
-// or breaks. The removed flat keys are checked here too: the schema STRIPS a key it does
+// `default: true`, one `role: 'default'` carrier), which a set or an unset of one leaf
+// completes or breaks. The removed flat keys are checked here too: the schema STRIPS a key it does
 // not carry, so a parse reads one as absent, and the gate's move line is the whole
 // migration message wherever the subtree is checked — the start gate and this check alike.
 // Returns the first issue's refusal, or null when the subtree holds.

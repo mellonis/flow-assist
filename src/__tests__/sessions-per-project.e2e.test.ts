@@ -223,10 +223,10 @@ test('the picker opens on every session under its project, the current one first
   expect(frame).toContain('app older');
   expect(frame).not.toContain('other newest');
   expect(frame).not.toContain('loose flat one');
-  expect(frame).toContain('⇥ all');
+  expect(frame).toContain('⇥ archived');
 
   // The filter works here too; ⏎ opens a session of another project.
-  await t.ui.press('tab'); // every session again
+  await t.ui.press('tab', 'tab'); // the archived scope, then every session again
   await t.ui.type('other');
   frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Sessions · all · 1 of 4');
@@ -251,7 +251,7 @@ test('a delete from the picker removes the state file and the journal under the 
   expect(rowOf(t.ui.backend.lastFrame!, 'doomed question')).toContain('doomed question');
   await t.ui.press('down');
   await t.chord('x');
-  await t.ui.press('y');
+  await t.chord('x');
   expect(t.ui.backend.lastFrame).toContain('Deleted «doomed question»');
   expect(fs.existsSync(path.join(home, `${doomed}.json`))).toBe(false);
   expect(fs.existsSync(journalPath(home, doomed))).toBe(false);
@@ -270,7 +270,7 @@ test('a delete from the picker removes a mirror directory it leaves empty', asyn
   await t.chord('s');
   await t.ui.press('down');
   await t.chord('x');
-  await t.ui.press('y');
+  await t.chord('x');
   expect(t.ui.backend.lastFrame).toContain('Deleted «the lone other»');
   expect(fs.existsSync(projectHome(dir, other))).toBe(false);
   expect(fs.existsSync(dir)).toBe(true);

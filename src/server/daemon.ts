@@ -37,6 +37,7 @@ import { usageReply } from '../assistant/usage-command.js';
 import { collectContext, type ContextItem } from '../assistant/screen-context.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
+import type { ResolvedScope } from '../assistant/scope-resolve.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { setupBrainPlugins } from './brain-plugins.js';
@@ -611,6 +612,29 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         if (c.autoMode !== null && !(AUTO_CYCLE as readonly string[]).includes(String(c.autoMode))) return 'startChild: autoMode must be ask, reads or all';
         spec.autoMode = c.autoMode as StartChildSpec['autoMode'];
       }
+      if (c.scope !== undefined) {
+        const raw = c.scope;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: scope must be a resolved scope';
+        const s = raw as Record<string, unknown>;
+        if (typeof s.name !== 'string' || !s.name) return 'startChild: scope.name must be a word';
+        if (!Array.isArray(s.tools) || s.tools.some((t) => typeof t !== 'string')) return 'startChild: scope.tools must be words';
+        if (s.skills !== 'none' && s.skills !== 'listed' && s.skills !== 'preload') return 'startChild: scope.skills must be none, listed or preload';
+        if (!Array.isArray(s.preload) || s.preload.some((p) => typeof p !== 'string')) return 'startChild: scope.preload must be words';
+        if (!Array.isArray(s.drop) || s.drop.some((d) => typeof d !== 'string' || !['agents-md', 'memory', 'agents-list', 'children', 'summary', 'screens'].includes(d))) return 'startChild: scope.drop must name prompt parts';
+        if (s.model !== undefined && typeof s.model !== 'string') return 'startChild: scope.model must be a word';
+        if (s.auto !== null && !(AUTO_CYCLE as readonly string[]).includes(String(s.auto))) return 'startChild: scope.auto must be ask, reads or all';
+        if (s.writes !== null && s.writes !== 'ask' && s.writes !== 'allow' && s.writes !== 'deny') return 'startChild: scope.writes must be ask, allow or deny';
+        spec.scope = {
+          name: s.name,
+          tools: [...(s.tools as string[])],
+          skills: s.skills as ResolvedScope['skills'],
+          preload: [...(s.preload as string[])],
+          drop: [...(s.drop as ResolvedScope['drop'])],
+          ...(s.model !== undefined ? { model: s.model as string } : {}),
+          auto: s.auto as ResolvedScope['auto'],
+          writes: s.writes as ResolvedScope['writes'],
+        };
+      }
       return spec;
     };
     // A pipeline's launch: the agent file, the project, the work's own key and the source
@@ -1125,6 +1149,20 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'remove: an id is required'); return; }
             const removed = await hub!.remove(id);
             if ('refused' in removed) refuse(peer, n, redactSecrets(removed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'archive': {
+            if (!id) { refuse(peer, n, 'archive: an id is required'); return; }
+            const archived = await hub!.archive(id);
+            if ('refused' in archived) refuse(peer, n, redactSecrets(archived.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'unarchive': {
+            if (!id) { refuse(peer, n, 'unarchive: an id is required'); return; }
+            const unarchived = await hub!.unarchive(id);
+            if ('refused' in unarchived) refuse(peer, n, redactSecrets(unarchived.refused));
             else answer(peer, n);
             return;
           }

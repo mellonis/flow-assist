@@ -2,11 +2,13 @@
 // gave are checked against the file's parameters and every refusal is worded for the
 // model to read (never a question to the person). Also the block of the system prompt
 // that lists the agents it may start. Pure but for the trust record the check reads.
-import { agentKey, agentTrusted, standingNow, type AgentStanding } from './agent-trust.js';
+import { agentKey, agentTrusted, standingNow, type AgentStanding, type Recorded } from './agent-trust.js';
 import { fillPrompt, paramsText } from './agent-file.js';
 import { resolveAgent, type FoundAgent, type FoundAgents } from './agent-find.js';
-import { agentAutoMode, agentRef, agentToolGroups } from './agent-start.js';
-import { roleStart } from './model-roles.js';
+import { agentRef, agentToolGroups, leashOf } from './agent-start.js';
+import { resolveAgentScope, scopeChainHashes, scopeChainOf, type ResolvedScope } from './scope-resolve.js';
+import type { FoundScopes } from './scope-find.js';
+import { parseModelRef, resolveModelRef, roleStart } from './model-roles.js';
 import type { AutoMode } from './auto.js';
 import type { AgentRef, TaskWrites } from './conversation-types.js';
 import type { OnAsk } from './agent-rules.js';
@@ -20,6 +22,9 @@ export interface AgentStarter {
   cap: () => AutoMode;
   loaded: () => ReadonlySet<string>;
   labels: () => string[];
+  // The scope files as of now, for a file whose `scope:` names one. Absent: no scope is
+  // found here, so a file that names one cannot start.
+  scopes?: () => FoundScopes;
   // The identities (`agentKey`) of the agent files the asking conversation and every
   // conversation above it run: none of them can be started again below. Absent: none.
   running?: () => ReadonlySet<string>;
@@ -39,23 +44,51 @@ export const AGENTS_LISTED_MAX = 20;
 
 export type AgentStartPlan =
   | { ok: false; message: string }
-  | { ok: true; id: string; label: string; prompt: string; mode: AutoMode; agent: AgentRef; toolGroups: string[] | null; absent: string[]; skills: PreloadedSkill[]; head: string; note: string; writes: TaskWrites; onAsk: OnAsk[]; model?: string; roleNote: string };
+  | { ok: true; id: string; label: string; prompt: string; mode: AutoMode; agent: AgentRef; toolGroups: string[] | null; absent: string[]; skills: PreloadedSkill[]; head: string; note: string; writes: TaskWrites; onAsk: OnAsk[]; model?: string; roleNote: string; scope?: ResolvedScope };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export function planAgentStart(starter: AgentStarter, call: { agent: string; args: unknown; prompt: string; model?: string }): AgentStartPlan {
-  const hit = resolveAgent(call.agent, starter.found());
+  const found = starter.found();
+  const hit = resolveAgent(call.agent, found);
   if (!hit.ok) return { ok: false, message: `subagent: ${hit.message}` };
   const agent = hit.agent;
   const id = agent.id;
   if (starter.running?.().has(agentKey(agent))) {
     return { ok: false, message: `subagent: you are already running @${id} (or you were started below it) — do this work yourself instead of starting it again` };
   }
-  if (!agentTrusted(agent)) return { ok: false, message: `subagent: @${id} is not trusted here — ask the person to start @${id} once` };
-  // The call's role wins over the file's; the role resolves within the starting
-  // conversation's provider, a role that provider does not hold is one note, and the
-  // agent runs on the conversation's model.
-  const started = roleStart(starter.ai?.() ?? {}, call.model?.trim() || agent.model, starter.provider?.());
+  // The scope the file names, resolved as of now: the name first (a built-in, the exact
+  // name, a plugin's short one), then the include chain into one flat scope. A name no
+  // place offers, an ambiguous one, a file with errors and a cycle each refuse the start
+  // in the model's own words, as a missing finder does — a start with no way to find
+  // scopes finds none.
+  let scope: ResolvedScope | undefined;
+  let chain: { id: string; hash: string }[] = [];
+  if (agent.scope) {
+    const scopes = starter.scopes?.();
+    if (!scopes) return { ok: false, message: `subagent: @${id} names scope "${agent.scope}", which is not found here` };
+    const resolved = resolveAgentScope(agent.scope, scopes);
+    if (!resolved.ok) return { ok: false, message: `subagent: @${id} ${resolved.message}` };
+    scope = resolved.scope;
+    chain = scopeChainHashes(agent.scope, scopes);
+  }
+  // The record covers the agent file and every scope file its chain stands on: a start
+  // is trusted only while both are the ones the person started.
+  if (!agentTrusted(scope ? { ...agent, scopes: chain } : agent)) return { ok: false, message: `subagent: @${id} is not trusted here — ask the person to start @${id} once` };
+  // The call's role wins over the scope's and the file's. The call and the file name a
+  // ROLE, resolved within the starting conversation's provider; a scope's `model:` is a
+  // model ref (`parseModelRef`) — a class climbs the ladder within that provider, and a
+  // `<provider>/<id>` ref resolves against the provider it names whatever the chat runs.
+  // Anything unresolved is one note and the agent runs on the conversation's model.
+  const ai = starter.ai?.() ?? {};
+  const fromCall = call.model?.trim();
+  const started = fromCall
+    ? roleStart(ai, fromCall, starter.provider?.())
+    : scope?.model
+      ? resolveModelRef(ai, parseModelRef(scope.model), starter.provider?.())
+      : agent.model
+        ? roleStart(ai, agent.model, starter.provider?.())
+        : {};
   if (call.args !== undefined && !isMap(call.args)) return { ok: false, message: `subagent: args must be an object of parameter values for @${id}` };
   const given = (call.args ?? {}) as Record<string, unknown>;
   const declared = agent.params.map((p) => p.name);
@@ -68,21 +101,25 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   const missing = agent.params.filter((p) => !p.optional && !(Object.hasOwn(values, p.name) ? values[p.name]! : '').trim()).map((p) => p.name);
   if (missing.length) return { ok: false, message: `subagent: @${id} needs ${missing.join(', ')}` };
   const extra = call.prompt.trim();
-  const loaded: Preload = agent.skills.length ? (starter.preload ? starter.preload(agent.skills, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
+  const wantsPreload = !scope || scope.skills === 'preload';
+  const loaded: Preload = agent.skills.length && wantsPreload ? (starter.preload ? starter.preload(agent.skills, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { ok: false, message: `subagent: ${loaded.message}` };
   const filled = fillPrompt(agent, values);
   const body = withPreload(filled, loaded.text);
-  const groups = agentToolGroups(agent, starter.loaded());
+  // A scope's tool names replace the file's groups (#185): the plan carries the scope
+  // and names no group — the groups belong to a file with no `scope:`.
+  const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
   return {
     ok: true,
     id,
     label: uniqueLabel(id, starter.labels()),
     prompt: extra ? `${body}\n\n${AGENT_FOLLOW_UP}\n${extra}` : body,
     head: extra ? `${filled}\n\n${AGENT_FOLLOW_UP}\n${extra}` : filled,
-    mode: agentAutoMode(agent.auto, starter.cap()),
-    // What a run of the agent may change: the file's own `writes`, the worker default
-    // where the key is omitted.
-    writes: agent.writes ?? 'ask',
+    mode: leashOf(agent.auto, scope?.auto ?? null, starter.cap()),
+    // What a run of the agent may change: the scope's `writes` when it states one (the
+    // last scope in its chain wins), else the file's own, the worker default where both
+    // are omitted.
+    writes: scope?.writes ?? agent.writes ?? 'ask',
     agent: agentRef(agent, id),
     onAsk: agent.onAsk,
     toolGroups: groups.groups,
@@ -91,7 +128,15 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     note: preloadNote(id, loaded.skills),
     ...(started.model ? { model: started.model } : {}),
     roleNote: started.note ?? '',
+    ...(scope ? { scope } : {}),
   };
+}
+
+// Where an agent file stands against the person's record, the scope files its `scope:`
+// resolves through counted in: the record covers the chain as well as the file, so a
+// standing read from the file alone would call every scoped agent changed.
+export function standingOf(standing: (a: Recorded) => AgentStanding, found: Pick<FoundScopes, 'scopes' | 'failed'> | undefined): (a: FoundAgent) => AgentStanding {
+  return (a) => standing({ ...a, scopes: scopeChainOf(a, found) });
 }
 
 export const AGENT_DESCRIPTION_MAX = 200;

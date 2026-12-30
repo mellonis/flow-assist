@@ -47,6 +47,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { configDir } from '../config/load.js';
 import { isImageRef, type ImageRef } from './images.js';
 import { createRecallState, saveRecallState } from './recall.js';
@@ -61,13 +62,13 @@ import { OUTCOME_AT, outcomeInput } from './outcome.js';
 import type { PromiseItem } from './plan.js';
 import { KEEP_VIEWS } from './view-memory.js';
 import { cutTitle, sessionTitle } from './session-text.js';
-import { JOURNAL_EXT, SESSION_ID as ID, journalPath, lockPath, subJournalPath } from './session-paths.js';
+import { JOURNAL_EXT, JOURNAL_GZ_EXT, SESSION_ID as ID, journalGzPath, journalPath, lockPath, subJournalPath } from './session-paths.js';
 import type { RecordedVerdict } from './reviews.js';
 
 export { KEEP_VIEWS } from './view-memory.js';
 export { cutTitle, TITLE_MAX, sessionTitle, sessionWhen } from './session-text.js';
 export { projectSessions } from './session-choice.js';
-export { journalPath, subJournalPath, lockPath } from './session-paths.js';
+export { journalPath, journalGzPath, subJournalPath, lockPath } from './session-paths.js';
 
 export const SESSION_VERSION = 1;
 // What the state file keeps of a long conversation: the summary plus this many latest
@@ -154,12 +155,17 @@ export interface Session {
   project?: string | null;             // the project it started in (`projectOf`), decided once; absent — none
   answeredAt?: string;                 // when an answer or a background result last came; absent — none yet
   seenAt?: string;                     // when a chat last showed its end (`unseenAnswer`)
+  // When the session was archived (`archiveSession`): its row leaves the list and its
+  // journals are compressed beside it; absent — not archived. Additive like `outcome`:
+  // `version` stays 1, and a reader that knows no archive ignores the key.
+  archivedAt?: string;
   rev?: number;                        // bumped by every saveSession; absent (an older host) reads as 0
 }
 
 // `dir` — the directory the file was found in (the session's own, for every
-// `(dir, id)` function); `project` — the one it recorded, null for none.
-export interface SessionInfo { id: string; title: string; updatedAt: string; turns: number; closed: boolean; dir: string; project: string | null }
+// `(dir, id)` function); `project` — the one it recorded, null for none; `archived` —
+// whether its state file carries `archivedAt` (`archiveSession`).
+export interface SessionInfo { id: string; title: string; updatedAt: string; turns: number; closed: boolean; archived: boolean; dir: string; project: string | null }
 
 // null — sessions stay in memory. That is the case under `bun test` (NODE_ENV=test)
 // with no dir named: a test that boots the app must never write into, or continue,
@@ -210,6 +216,13 @@ const MAX_DEPTH = 64;
 const SUB_DIR = /^([0-9T-]{19}-[0-9a-f]{4})\.sub$/;
 const FIRST_LINE_MAX = 64 * 1024;
 
+// The extension a journal's name carries: `.log.jsonl`, or `.log.jsonl.gz` for a
+// journal its session's archive compressed; null for any other name.
+function journalExtOf(name: string): string | null {
+  if (name.endsWith(JOURNAL_GZ_EXT)) return JOURNAL_GZ_EXT;
+  return name.endsWith(JOURNAL_EXT) ? JOURNAL_EXT : null;
+}
+
 // The first line of a file, read without the rest of it; null when it is unreadable or
 // longer than `FIRST_LINE_MAX`.
 function firstLineOf(file: string): string | null {
@@ -227,26 +240,64 @@ function firstLineOf(file: string): string | null {
   }
 }
 
+// How much one compressed journal's bounded inflate may yield: room past the line bound
+// for the lines after the first, so a journal whose first line fits still reads while a
+// stream that inflates past all reason stops at this many bytes.
+const GZ_READ_MAX = FIRST_LINE_MAX * 4;
+
+// The first line of a compressed journal (`*.log.jsonl.gz`), read without the rest of
+// it: a bounded prefix of the file is inflated under an output bound, and the line it
+// opens with is bounded as `firstLineOf` bounds a plain journal's. A prefix yields the
+// start of the journal, so the first line is the first thing it carries; a prefix whose
+// output would exceed the bound is tried shorter, and one that yields no line end is
+// given up on. null when the file is unreadable, is no gzip at all, or its first line
+// runs past the bound.
+function firstLineOfGz(file: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(FIRST_LINE_MAX);
+    const n = fs.readSync(fd, buf, 0, FIRST_LINE_MAX, 0);
+    if (n === 0) return '';
+    for (let take = n; take > 0; take = Math.floor(take / 2)) {
+      let text: string;
+      try {
+        text = zlib.gunzipSync(buf.subarray(0, take), { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: GZ_READ_MAX }).toString('utf8');
+      } catch { continue; } // over the output bound, or no gzip — a shorter prefix, else give up
+      const nl = text.indexOf('\n');
+      if (nl >= 0) return text.slice(0, nl);
+      // No line end in it: only the whole file read gives the journal's single line.
+      if (take === n && n < FIRST_LINE_MAX) return text.length < FIRST_LINE_MAX ? text : null;
+      return null;
+    }
+    return null;
+  } catch { return null; } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* closed */ } }
+  }
+}
+
 // Whether a directory entry is a session's `.sub`. The name is `<session-id>.sub` and
 // the entry is a directory (or a link, which is only ever unlinked). With that session's
-// state file or journal beside it, it is that session's, whatever it holds, and nothing
-// in it is read. With neither beside it, it is a `.sub` only when every entry in it is a
-// plain file ending in `.log.jsonl` whose first line names that session as its `root`
-// (an empty one qualifies). A name alone is not enough: a project directory can be
-// called anything, and the sessions inside one are the person's, to be listed and kept.
-// A directory of that name that fails the test is an ordinary project directory.
+// state file or journal beside it — plain or compressed, which is what an archived
+// session keeps — it is that session's, whatever it holds, and nothing in it is read.
+// With neither beside it, it is a `.sub` only when every entry in it is a plain file
+// ending in `.log.jsonl` or `.log.jsonl.gz` whose first line names that session as its
+// `root` (an empty one qualifies). A name alone is not enough: a project directory can
+// be called anything, and the sessions inside one are the person's, to be listed and
+// kept. A directory of that name that fails the test is an ordinary project directory.
 function isSubDir(dir: string, e: fs.Dirent): boolean {
   const m = SUB_DIR.exec(e.name);
   if (!m) return false;
   if (e.isSymbolicLink()) return true;
   if (!e.isDirectory()) return false;
-  if (fs.existsSync(fileOf(dir, m[1]!)) || fs.existsSync(journalPath(dir, m[1]!))) return true;
+  if (fs.existsSync(fileOf(dir, m[1]!)) || fs.existsSync(journalPath(dir, m[1]!)) || fs.existsSync(journalGzPath(dir, m[1]!))) return true;
   const sub = path.join(dir, e.name);
   let inside: fs.Dirent[];
   try { inside = fs.readdirSync(sub, { withFileTypes: true }); } catch { return false; }
   for (const i of inside) {
-    if (!i.isFile() || !i.name.endsWith(JOURNAL_EXT)) return false;
-    const line = firstLineOf(path.join(sub, i.name));
+    const ext = i.isFile() ? journalExtOf(i.name) : null;
+    if (!ext) return false;
+    const line = ext === JOURNAL_GZ_EXT ? firstLineOfGz(path.join(sub, i.name)) : firstLineOf(path.join(sub, i.name));
     if (line === null) return false;
     try { if ((JSON.parse(line) as { root?: unknown } | null)?.root !== m[1]) return false; } catch { return false; }
   }
@@ -394,6 +445,27 @@ export function saveSession(dir: string, s: Session): SessionFingerprint {
   fs.renameSync(tmp, file);
   const stat = fs.statSync(file);
   return { rev, mtimeMs: stat.mtimeMs, size: stat.size };
+}
+
+// The state file rewritten where it lies, through a temp file renamed over it,
+// `redactDeep` and 0600 as every write here. The in-place patches go through it — a
+// move's `project`, an archive's `archivedAt` — keeping every other field verbatim: a
+// plain parse-patch-write, never `saveSession`, which would re-trim the screen and bump
+// `rev`, and a patch is not a content edit.
+function writeSessionFile(file: string, body: Record<string, unknown>): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(redactDeep(body)), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+// The state file's JSON as it lies on disk, parsed and not normalized — what the
+// in-place patches read before they write; null when the file is missing, does not
+// parse, or holds anything but an object.
+function readSessionFile(file: string): Record<string, unknown> | null {
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  } catch { return null; }
 }
 
 // A saved subject; an old session may hold a number there.
@@ -570,6 +642,7 @@ export function loadSession(dir: string, id: string): Session | null {
       project: projectRead(s.project),
       answeredAt: typeof s.answeredAt === 'string' ? s.answeredAt : '',
       seenAt: typeof s.seenAt === 'string' ? s.seenAt : '',
+      archivedAt: typeof s.archivedAt === 'string' && s.archivedAt ? s.archivedAt : undefined,
     };
   } catch {
     return null;
@@ -584,7 +657,7 @@ export function listSessions(root: string): SessionInfo[] {
       const id = n.replace(/\.json$/, '');
       if (!n.endsWith('.json') || !ID.test(id)) continue;
       const s = loadSession(dir, id);
-      if (s) out.push({ id, title: s.title || sessionTitle(s.messages), updatedAt: s.updatedAt, turns: s.messages.filter(bySomeone).length, closed: s.closed === true, dir, project: s.project ?? null });
+      if (s) out.push({ id, title: s.title || sessionTitle(s.messages), updatedAt: s.updatedAt, turns: s.messages.filter(bySomeone).length, closed: s.closed === true, archived: !!s.archivedAt, dir, project: s.project ?? null });
     }
   }
   return out.sort(newestFirst);
@@ -607,8 +680,9 @@ export function dropEmptyDirs(dir: string, root: string): void {
 export const SEARCH_TEXT_MAX = 64 * 1024;
 // One session as the list carries it. `unseen` is the brain's attention mark — a put-away
 // answer nobody here has read (the registry's `unseen` bookkeeping) — carried so a screen
-// counts what the brain owes the person; absent is "not owed".
-export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; closed?: boolean; outcome?: Outcome; unseen?: boolean; text: string; dir: string; project: string | null }
+// counts what the brain owes the person; absent is "not owed". `archived` is the moment
+// the session was archived (`archiveSession`); absent — it is in the list.
+export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; closed?: boolean; archived?: string; outcome?: Outcome; unseen?: boolean; text: string; dir: string; project: string | null }
 
 // What a session is doing, for the picker to say — the brain's own reading of its live
 // conversations and of what is on disk: `working` and `waiting` are a live conversation
@@ -670,6 +744,7 @@ export function sessionRows(root: string, token: string, deps: LockDeps = {}): S
         id, title: (typeof s.title === 'string' && s.title) || sessionTitle(messages), updatedAt: String(s.updatedAt ?? ''),
         turns: messages.filter(bySomeone).length, bytes, lock, text: searchText(messages),
         ...(s.closed === true ? { closed: true } : {}),
+        ...(typeof s.archivedAt === 'string' && s.archivedAt ? { archived: s.archivedAt } : {}),
         ...(outcome ? { outcome } : {}),
         status: lock === 'held' ? 'held' : unseenAnswer(messages, typeof s.answeredAt === 'string' ? s.answeredAt : '', typeof s.seenAt === 'string' ? s.seenAt : '') ? 'done' : 'idle',
         dir, project: projectRead(s.project),
@@ -700,16 +775,18 @@ function removeSub(dir: string, id: string): void {
   } catch { /* none, or already gone */ }
 }
 
-// The state file, the journal and the subagents' journals go together.
+// The state file, the journal — plain or compressed by an archive — and the subagents'
+// journals go together.
 export function deleteSession(dir: string, id: string): void {
   try { fs.unlinkSync(fileOf(dir, id)); } catch { /* already gone */ }
   try { fs.unlinkSync(journalPath(dir, id)); } catch { /* none, or already gone */ }
+  try { fs.unlinkSync(journalGzPath(dir, id)); } catch { /* none, or already gone */ }
   removeSub(dir, id);
   removeStateFile(dir, id);
 }
 
-// The `.sub` entries of a directory whose session has neither a state file nor a
-// journal beside it — what a deleted session or a crash leaves behind.
+// The `.sub` entries of a directory whose session has no state file and no journal —
+// plain or compressed — beside it: what a deleted session or a crash leaves behind.
 function orphanSubs(dir: string): string[] {
   let entries: fs.Dirent[];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
@@ -717,10 +794,19 @@ function orphanSubs(dir: string): string[] {
   for (const e of entries) {
     if (!isSubDir(dir, e)) continue;
     const id = e.name.slice(0, -'.sub'.length);
-    if (fs.existsSync(path.join(dir, `${id}.json`)) || fs.existsSync(journalPath(dir, id))) continue;
+    if (fs.existsSync(path.join(dir, `${id}.json`)) || fs.existsSync(journalPath(dir, id)) || fs.existsSync(journalGzPath(dir, id))) continue;
     out.push(id);
   }
   return out;
+}
+
+// Whether the session's state file carries `archivedAt` — read from the file alone, so
+// a sweep can ask it before taking any lock.
+function isArchived(dir: string, id: string): boolean {
+  try {
+    const raw = JSON.parse(fs.readFileSync(fileOf(dir, id), 'utf8')) as { archivedAt?: unknown } | null;
+    return typeof raw?.archivedAt === 'string' && raw.archivedAt !== '';
+  } catch { return false; }
 }
 
 // Retention, swept at start, and only when the person asks for it: by default (0) a
@@ -729,14 +815,18 @@ function orphanSubs(dir: string): string[] {
 // its subagents' journals, and its session, which stays, gets a note row saying so: a state file whose record is
 // gone must not look like one that still has it. A journal whose session a live chat
 // holds is left alone, and so is one whose state file never got written (a crash in
-// the first moments of a session) until it is as old as any other.
+// the first moments of a session) until it is as old as any other. An archived
+// session's journals — the `.log.jsonl.gz` its archive left — are the archive itself,
+// and retention leaves them alone whatever their age: it is about what is still listed.
 export function sweepJournals(root: string, days = JOURNAL_DAYS, now = Date.now()): number {
   if (!(days > 0)) return 0;
   let removed = 0;
   for (const dir of sessionDirs(root)) for (const n of namesIn(dir)) {
-    if (!n.endsWith(JOURNAL_EXT)) continue;
-    const id = n.slice(0, -JOURNAL_EXT.length);
+    const ext = journalExtOf(n);
+    if (!ext) continue;
+    const id = n.slice(0, -ext.length);
     if (!ID.test(id)) continue;
+    if (isArchived(dir, id)) continue;
     const file = path.join(dir, n);
     let mtimeMs: number;
     try { mtimeMs = fs.statSync(file).mtimeMs; } catch { continue; }
@@ -759,14 +849,21 @@ export function sweepJournals(root: string, days = JOURNAL_DAYS, now = Date.now(
 }
 
 // Keeps the newest `keep` of each project — each directory of the tree, the top level
-// one of them; returns how many session files went. A session whose
+// one of them; returns how many session files went. An archived session is never pruned
+// and takes no place among the `keep`: retention counts only the sessions the list
+// still shows, and an archive is kept whole until it is deleted. A session whose
 // lock is currently HELD by a live process (this one or another) is left alone —
 // deleting its file out from under a process still writing it would be a second
 // way to lose data. A `.lock` whose session file is already gone (deleted just
 // above, or by hand) is swept too, unless it is itself still held.
 export function pruneSessions(root: string, keep = KEEP_SESSIONS): number {
   const byDir = new Map<string, SessionInfo[]>();
-  for (const s of listSessions(root)) byDir.set(s.dir, [...(byDir.get(s.dir) ?? []), s]);
+  const dirs = new Set<string>();
+  for (const s of listSessions(root)) {
+    dirs.add(s.dir);
+    if (s.archived) continue;
+    byDir.set(s.dir, [...(byDir.get(s.dir) ?? []), s]);
+  }
   let removed = 0;
   for (const s of [...byDir.values()].flatMap((list) => list.slice(keep))) {
     if (isLockHeld(s.dir, s.id)) continue;
@@ -777,10 +874,10 @@ export function pruneSessions(root: string, keep = KEEP_SESSIONS): number {
     for (const id of orphanSubs(dir)) {
       if (isLockHeld(dir, id)) continue;
       removeSub(dir, id);
-      byDir.set(dir, byDir.get(dir) ?? []);
+      dirs.add(dir);
     }
   }
-  for (const dir of byDir.keys()) dropEmptyDirs(dir, root);
+  for (const dir of dirs) dropEmptyDirs(dir, root);
   for (const dir of sessionDirs(root)) for (const n of namesIn(dir)) {
     if (!n.endsWith('.lock')) continue;
     const id = n.slice(0, -'.lock'.length);
@@ -995,6 +1092,118 @@ export function removeSession(dir: string, id: string, token: string, deps: Lock
   }
 }
 
+// ─── Archive ────────────────────────────────────────────────────────────────────
+// Archiving takes a session out of the list and leaves every file where it lies: the
+// state file gains `archivedAt` — `rev`, `updatedAt` and the messages untouched, so
+// unarchiving opens the session exactly as it was, in the same place in the list — and
+// each journal, the session's own and every `<id>.sub/*.log.jsonl`, is compressed
+// beside itself as `.log.jsonl.gz`. Nothing changes directory: the lock and the `.sub`
+// never part from the state file.
+//
+// The order of the writes is what makes a crash resumable. The journals are compressed
+// first, then the `<id>.state.json` mirror goes (`removeStateFile` — a live chat's
+// snapshot of a session no chat runs), and `archivedAt` is patched in LAST: a crash
+// before it leaves the session listed with its journals already compressed, and the
+// next archive finds no plain journal to compress and finishes the patch.
+// `unarchiveSession` runs the same order backwards — the journals are restored first
+// and the stamp dropped last — so an `archivedAt` on disk always means an archive to
+// complete.
+//
+// Refused as a remove is: a session another process holds (`held`) and this token's
+// own (`ours`) are left alone; an `archivedAt` already on disk leaves the state file
+// written not at all, and the journals are compressed once more — a crash between
+// unarchive's restore and its stamp deletion is repaired by the next archive. An
+// archived session's journals are therefore the `.gz`, and only those.
+
+// One journal compressed where it lies: the gzip lands in `<file>.gz.tmp`, is renamed
+// to `<file>.gz`, and the source is unlinked only after the rename. A source that is
+// not there is a journal already compressed — re-running after a crash costs nothing.
+function gzipJournalFile(file: string): void {
+  let bytes: Buffer;
+  try { bytes = fs.readFileSync(file); } catch { return; }
+  const tmp = `${file}.gz.tmp`;
+  fs.writeFileSync(tmp, zlib.gzipSync(bytes), { mode: 0o600 });
+  fs.renameSync(tmp, `${file}.gz`);
+  try { fs.unlinkSync(file); } catch { /* already gone */ }
+}
+
+// The inverse of `gzipJournalFile`, on the same plain-journal path: `<file>.gz` is
+// inflated into a temp file renamed to `<file>`, and the archive is unlinked after. A
+// journal with no `.gz` beside it is already restored.
+function gunzipJournalFile(file: string): void {
+  let bytes: Buffer;
+  try { bytes = fs.readFileSync(`${file}.gz`); } catch { return; }
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, zlib.gunzipSync(bytes), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+  try { fs.unlinkSync(`${file}.gz`); } catch { /* already gone */ }
+}
+
+// The journals in a session's `<id>.sub` directory, as full paths, by the extension
+// they carry — the plain ones an archive compresses, or the `.gz` ones it restores. A
+// `.sub` that is not a plain directory (a link, a file) holds none of ours.
+function subJournalFiles(dir: string, id: string, ext: string): string[] {
+  const sub = path.join(dir, `${id}.sub`);
+  try {
+    if (!fs.lstatSync(sub).isDirectory()) return [];
+    return fs.readdirSync(sub, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.endsWith(ext))
+      .map((e) => path.join(sub, e.name));
+  } catch { return []; }
+}
+
+function compressJournals(dir: string, id: string): void {
+  gzipJournalFile(journalPath(dir, id));
+  for (const file of subJournalFiles(dir, id, JOURNAL_EXT)) gzipJournalFile(file);
+}
+
+function restoreJournals(dir: string, id: string): void {
+  gunzipJournalFile(journalPath(dir, id));
+  for (const file of subJournalFiles(dir, id, JOURNAL_GZ_EXT)) gunzipJournalFile(file.slice(0, -'.gz'.length));
+}
+
+export type ArchiveOutcome = 'archived' | 'held' | 'ours' | 'missing';
+export function archiveSession(dir: string, id: string, token: string, deps: LockDeps = {}): ArchiveOutcome {
+  const lock = acquireLock(dir, id, token, deps);
+  if (lock.status === 'held') return 'held';
+  if (lock.status === 'ours') return 'ours';
+  try {
+    const file = fileOf(dir, id);
+    const raw = readSessionFile(file);
+    if (!raw) return 'missing';
+    if (typeof raw.archivedAt === 'string' && raw.archivedAt) {
+      compressJournals(dir, id); // a plain journal left by an interrupted unarchive
+      return 'archived';
+    }
+    compressJournals(dir, id);
+    removeStateFile(dir, id);
+    writeSessionFile(file, { ...raw, archivedAt: new Date().toISOString() });
+    return 'archived';
+  } finally {
+    releaseLock(dir, id, token);
+  }
+}
+
+export type UnarchiveOutcome = 'unarchived' | 'held' | 'ours' | 'missing' | 'not-archived';
+export function unarchiveSession(dir: string, id: string, token: string, deps: LockDeps = {}): UnarchiveOutcome {
+  const lock = acquireLock(dir, id, token, deps);
+  if (lock.status === 'held') return 'held';
+  if (lock.status === 'ours') return 'ours';
+  try {
+    const file = fileOf(dir, id);
+    const raw = readSessionFile(file);
+    if (!raw) return 'missing';
+    if (typeof raw.archivedAt !== 'string' || !raw.archivedAt) return 'not-archived';
+    restoreJournals(dir, id);
+    const body: Record<string, unknown> = { ...raw };
+    delete body.archivedAt;
+    writeSessionFile(file, body);
+    return 'unarchived';
+  } finally {
+    releaseLock(dir, id, token);
+  }
+}
+
 // Moves a session — from the picker, into another project's mirror directory
 // (`projectHome`) — that no chat holds: the lock is taken FIRST, so a process with the
 // session open (this token's own included — 'ours' means this very chat, refused the
@@ -1002,7 +1211,8 @@ export function removeSession(dir: string, id: string, token: string, deps: Lock
 // released after, at the SOURCE (the file is gone from there by then). "Already here"
 // is judged by the directory (`dir` against `projectHome(root, project)`), not the
 // file's own `project` field — the field is patched before the file itself moves (see
-// below), so a retry after a crash must not read that patched value as "done".
+// below), so a retry after a crash must not read that patched value as "done". An
+// archived session is refused (`archived`): it stays where its archive lies.
 //
 // The state file is what makes a session findable — `listSessions`/`sessionRows` walk
 // the tree by `.json` name — so it is the ONE thing whose location changes, and it
@@ -1030,7 +1240,7 @@ export function removeSession(dir: string, id: string, token: string, deps: Lock
 //      the two renames — it stays at the source with nothing beside it, and the next
 //      prune removes it as an orphan. `exists` (destFile already there) refuses rather than
 //      picking a side — it is checked before step 1 ever touches anything.
-export type MoveOutcome = 'moved' | 'held' | 'ours' | 'missing' | 'here' | 'exists';
+export type MoveOutcome = 'moved' | 'held' | 'ours' | 'missing' | 'here' | 'exists' | 'archived';
 export function moveSessionToProject(dir: string, id: string, root: string, project: string | null, token: string, deps: LockDeps = {}): MoveOutcome {
   const dest = projectHome(root, project);
   if (path.resolve(dir) === path.resolve(dest)) return 'here';
@@ -1039,8 +1249,11 @@ export function moveSessionToProject(dir: string, id: string, root: string, proj
   if (lock.status === 'ours') return 'ours';
   try {
     const file = fileOf(dir, id);
-    let raw: Record<string, unknown>;
-    try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>; } catch { return 'missing'; }
+    const raw = readSessionFile(file);
+    if (!raw) return 'missing';
+    // An archived session stays where its archive lies: its journals are compressed
+    // beside the state file that names them, and a move would part them.
+    if (typeof raw.archivedAt === 'string' && raw.archivedAt) return 'archived';
     const destFile = fileOf(dest, id);
     if (fs.existsSync(destFile)) return 'exists';
     // 1. Patch `project` in place, at the source. `redactDeep` is the same backstop
@@ -1050,9 +1263,7 @@ export function moveSessionToProject(dir: string, id: string, root: string, proj
     //    itself be a secret, so this never loses anything real.
     const body: Record<string, unknown> = { ...raw };
     if (project) body.project = project; else delete body.project;
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(redactDeep(body)), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    writeSessionFile(file, body);
     fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
     // 2. The journal and `.sub`, before the state file — resumable: each moves only
     //    if the destination does not already have it.

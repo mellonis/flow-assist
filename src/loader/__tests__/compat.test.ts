@@ -11,6 +11,7 @@ import { loadPlugins } from '../build';
 import { createPluginRepo } from '../repo';
 import { installPluginArchive } from '../archive-install';
 import { FLOWTTY_VERSION, HOST_API } from '../../version';
+import { findScopes } from '../../assistant/scope-find';
 
 const HOST = { api: 2, flowtty: '1.0.0-alpha.26' };
 
@@ -272,4 +273,41 @@ test('a linked plugin is listed with its missing settings, and a link to nothing
   const listed = await d.repo.list();
   expect(listed.find((e) => e.name === 'corp')?.missingSettings).toEqual(['FLOW_ASSIST_TEST_NEVER_SET']);
   expect(listed.find((e) => e.name === 'gone')).toMatchObject({ source: 'linked', broken: true });
+});
+
+// `manifest.scopes` is additive: a plugin declares scope files inside its directory and a
+// host at the current API still loads it — an older host ignores the field.
+test('a manifest may declare scopes — a host at HOST_API 4 still loads the plugin and findScopes offers its scope', async () => {
+  const d = pluginsDir({ tk: { manifest: { hostApi: HOST_API, flowtty: FITS, scopes: ['scopes/base.md'] } } });
+  const dir = join(d.availableDir, 'tk');
+  mkdirSync(join(dir, 'scopes'), { recursive: true });
+  writeFileSync(join(dir, 'scopes', 'base.md'), '---\ndescription: a base\n---\n');
+  expect(pluginCompat({ hostApi: HOST_API, flowtty: FITS, scopes: ['scopes/base.md'] }, { api: HOST_API, flowtty: FLOWTTY_VERSION }))
+    .toEqual({ ok: true });
+  const notes: string[] = [];
+  const warn = console.warn;
+  console.warn = () => {};
+  let plugins;
+  try {
+    plugins = await loadPlugins({ config: {}, repo: d.repo, enabledDir: d.enabledDir, notes });
+  } finally {
+    console.warn = warn;
+  }
+  expect(plugins.map((p) => p.name)).toContain('tk');
+  expect(notes.filter((l) => l.includes('skip tk'))).toEqual([]);
+  const found = findScopes({ config: { shell: { roots: [] } }, cwd: null, plugins: [{ name: 'tk', dir }], personDir: '/nonexistent' });
+  expect(found.scopes.map((s) => s.id)).toEqual(['tk/base']);
+  expect(found.scopes[0]).toMatchObject({ name: 'base', description: 'a base', source: { kind: 'plugin', plugin: 'tk' } });
+});
+
+test('a manifest scopes that is not a list of paths is refused in the manifest\'s own words', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fa-compat-scopes-'));
+  const dir = join(root, 'tk');
+  mkdirSync(dir, { recursive: true });
+  for (const scopes of ['scopes/base.md', [42], ['']]) {
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ name: 'tk', hostApi: HOST_API, scopes }));
+    const found = findScopes({ config: { shell: { roots: [] } }, cwd: null, plugins: [{ name: 'tk', dir }], personDir: join(root, 'person') });
+    expect(found.scopes).toEqual([]);
+    expect(found.errors.map((e) => e.message)).toEqual(['"scopes" is not a list of paths inside the plugin']);
+  }
 });

@@ -175,6 +175,29 @@ test('skills: a malformed or repeated name is an error on the key\'s line, and t
   expect(at('skill: a')[0]!.message).toContain('skills');
 });
 
+test('scope: a name or plugin/name, trimmed; a key left out is no scope', () => {
+  const at = (header: string) => parseAgentFile('/a/b.md', `---\ndescription: d\n${header}\n---\nbody`);
+  const local = at('scope: local');
+  expect(local.ok && local.agent.scope).toBe('local');
+  const plugin = at('scope:   tk/base  ');
+  expect(plugin.ok && plugin.agent.scope).toBe('tk/base');
+  const none = parseAgentFile('/a/b.md', '---\ndescription: d\n---\nbody');
+  expect(none.ok && none.agent.scope).toBeUndefined();
+  expect(none.ok && Object.hasOwn(none.agent, 'scope')).toBe(false);
+  // The file names a scope; which scopes exist is the start's question, never the parser's.
+  expect(parseAgentFile('/a/b.md', '---\ndescription: d\nscope: nowhere\n---\nbody').ok).toBe(true);
+});
+
+test('scope: an empty or malformed value is an error on its own line; the key is known and a repeated one a duplicate', () => {
+  const at = (header: string) => errorsOf(`---\ndescription: d\n${header}\n---\nbody`);
+  expect(at('scope:')[0]).toMatchObject({ path: P, line: 3, message: expect.stringContaining('scope is empty') });
+  expect(at('scope:   ')[0]).toMatchObject({ line: 3, message: expect.stringContaining('scope is empty') });
+  expect(at('scope: a b')[0]).toMatchObject({ line: 3, message: expect.stringContaining('malformed scope name «a b»') });
+  expect(at('scope: /x')[0]).toMatchObject({ line: 3, message: expect.stringContaining('malformed scope name') });
+  expect(at('scope: a/b/c')[0]).toMatchObject({ line: 3, message: expect.stringContaining('malformed scope name') });
+  expect(at('scope: a\nscope: b')[0]).toMatchObject({ line: 4, message: expect.stringContaining('duplicate key "scope"') });
+});
+
 test('model: a role name, trimmed; an omitted key leaves it out', () => {
   const at = (header: string) => parseAgentFile('/a/b.md', `---\ndescription: d\n${header}\n---\nbody`);
   const fast = at('model: fast');

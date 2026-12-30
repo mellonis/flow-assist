@@ -4,6 +4,7 @@
 // modal and `views.help` — a plugin brings its own views.
 
 import { chatHoldsKeys } from '../loader/registry.js';
+import { HELP_KEY } from '../views/hints.js';
 import type { Make } from '../loader/plugin.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
@@ -61,7 +62,11 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
         const { ui, host } = api as PluginApi;
         return function HelpModal() {
           const { width, height } = host.useTerminalSize();
-          const [helpModal, setHelpModal] = ui.useState(false);
+          const [helpModal, setHelpModalState] = ui.useState(false);
+          // The mini key dialog over the help: `?` opens it, Esc or `?` closes it and
+          // every other key is swallowed while it is up.
+          const [keyHelp, setKeyHelp] = ui.useState(false);
+          const setHelpModal = (open: boolean) => { setHelpModalState(open); if (!open) setKeyHelp(false); };
           // The key rows are the plugins' `keycaps` answers AT THE MOMENT the help
           // opened — the state it was called from, which its own handler then freezes
           // (it eats every key). A string per answer, as the footer composes them; the
@@ -80,6 +85,13 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
             priority: (ui) => ui.cmdOpen ? 0 : (helpModal ? 180 : 0),
             handler: (key) => {
               if (!helpModal) return false;
+              const help = key.name === HELP_KEY && !key.ctrl && !key.meta;
+              // The key dialog holds the keyboard: Esc or `?` closes it, every other
+              // key is swallowed.
+              if (keyHelp) {
+                if (key.name === 'escape' || help) { setKeyHelp(false); host.notify(); }
+                return true;
+              }
               // Esc is the help's over the typing: it closes it wherever the keyboard
               // is, and the keyboard stays with its holder.
               if (key.name === 'escape') { setHelpModal(false); return true; }
@@ -88,15 +100,16 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
               // typing — `q` is a letter and goes into the field, while the help reads
               // on above it.
               if (chatHoldsKeys(host.store)) return false;
+              if (help) { setKeyHelp(true); host.notify(); return true; }
               if (key.name === 'q') { setHelpModal(false); return true; }
               // PgUp/PgDn and the wheel are the scroll box's — it hears them before this
               // race.
               return true;
             },
           });
-          host.store.help = { setHelpModal, helpModal, keyHints: openedHints.current ?? [] };
+          host.store.help = { setHelpModal, helpModal, keyHints: openedHints.current ?? [], keyHelp };
           if (!helpModal) return null;
-          return (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: helpModal, commands: host.commandRegistry, keys: host.keys, keyHints: openedHints.current });
+          return (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: helpModal, commands: host.commandRegistry, keys: host.keys, keyHints: openedHints.current, keyHelp });
         };
       },
       // Reminder — a centered, top-most NON-blocking banner (like keycaps), driven

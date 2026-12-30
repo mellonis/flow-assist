@@ -3,6 +3,91 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## 0.3.0 — 2026-12-30
+
+- **A sticky head strip above the chat (#191).** The where-line (`"title" · last 16:36 ·
+  ~/project`) is one row pinned above the transcript instead of a note row glued to the
+  first `·` line; the notes that only carried facts — `model:`, `Project instructions:`,
+  `now in` — stop being transcript rows and live under it (the `/clear` note stays a row:
+  it answers a command). A click on the row, or Ctrl+G (`keys.headInfo` — a chord, since a
+  letter would be typed into the field), unfolds the strip: an `on screen` group listing
+  what the plugins' `chatContext` reports now, the current one marked, then the details
+  (model, project, shell, instructions). A click on an `on screen` row
+  focuses that screen — a canvas (`canvas:show` with its id) or a plugin's declared
+  screen — through the host's screens service. A `chatContext` item may now carry an
+  optional `focus: { screen, params }` handle (additive, `HOST_API` stays 4; the canvas
+  plugin 0.6.0, eas 0.4.0 and debt 0.7.0 ship it, and debt's ledger is now a declared
+  screen `ui_open("debt")` can open; canvas 0.7.0 names `C` in its `entry`, so the start
+  screen lists the key and says when nothing is drawn yet). The frame border is back to
+  `ƒ Flow Assist (model)`.
+
+- **Scopes: a named lens on what a run sees (#185).** A scope file — project
+  `.flow-assist/scopes/*.md`, person `~/.config/flow-assist/scopes/*.md`, or a plugin's
+  `manifest.scopes`, named `<plugin>/<name>` — is a header and no body, with `description`,
+  `include`, `exclude`, `tools`, `skills`, `drop`, `model`, `auto` and `writes`; an agent
+  file names one with `scope:`. `include` is multiple inheritance with two built-ins,
+  `global` (every tool, `skills: preload`, nothing dropped) and `bare` (no tool, `skills:
+  none`, every prompt part dropped); a scope with no `include` is `bare` plus its own keys,
+  `tools` and `drop` are sets (the chain's union, then every `exclude` removes from it —
+  a parent's tool and one the file itself lists alike), `skills`/`model`/`auto`/`writes`
+  are last-wins so the order of `include` decides them, and an `include` cycle is an error
+  naming the chain. A scope's `tools` is the exact allow-list by the names the model sees
+  (`read_file`, `notes:card`) and replaces the agent file's group ids; `skills` is the
+  mode (`none` drops the index and the `skill` tool, `listed` keeps the index, `preload`
+  also loads the file's own `skills:` names); `drop` removes prompt parts (`agents-md`,
+  `memory`, `agents-list`, `children`, `summary`, `screens`, or `all`); `model` is a class
+  (`default`, `fast`, `deep`, climbing the ladder within the run's provider) or
+  `<provider>/<id>`; `auto`/`writes` are the leash, still capped by `agents.maxAuto`.
+  Trust covers the whole chain: a start records the agent file's hash and every scope
+  file's in `agents.accepted.json`, so a scope edited afterwards makes the agent
+  untrusted until it is started once again; a plugin's scope follows the plugin's trust.
+  `/scope` lists the built-ins and the scopes found, `/scope <name>` sets the scope for
+  the next `/subagent` start only (one-shot — a chat turn does not consume it) and
+  `/scope none` clears it. `manifest.scopes` is additive: `HOST_API` stays 4. The config
+  rule that comes with it: `ai.providers` must carry exactly one model with
+  `role: 'default'` — a map with none is a load error (`ai.providers marks no first
+  model — one model must carry role: default`), and a second is refused naming both
+  refs — while several models may carry the same other role, and a scope's class climbs
+  the ladder when the asked one is not held.
+- **Archive sessions: `^a` in the picker and a third Tab scope.** `^a` archives the row
+  under the cursor in `all`/`project` on one press (no confirmation — it is reversible)
+  and unarchives it in the archived scope. Tab cycles `all → project → archived → all`;
+  each scope counts and filters its own rows, and an archived row never appears in the
+  other two. An archived row is marked `archived <when>`, refuses `⏎` (`"<title>" is
+  archived — ^a unarchives it`) and `^p` (`"<title>" is archived — unarchive it first`),
+  while rename and delete still work on it. Archiving leaves the state file in place
+  (additive `archivedAt`, every other field untouched) and gzips the journal and every
+  `.sub` journal in place; unarchiving restores them byte for byte and drops the stamp,
+  so the session opens as it was left. Archived sessions do not count as done/waiting,
+  are nobody's peer, are skipped by the start screen's continuation, by `/resume`'s list
+  and by `sessions.keep` pruning; `/usage` is untouched. Archive/unarchive refuse a session
+  another process holds, this chat's own, and one still open here, in the words
+  delete/move use.
+- **Destructive keys take a second press.** The session picker's `^x` arms the row on
+  the first press — the notice row says `^x again to delete «title»` — and a second `^x`
+  on the same row within 2 s deletes it; any other key, or a click that moves the
+  cursor, takes the arm away, and a press past the window arms afresh. In the work strip
+  `^d` arms the row (`stop review and 2 below it? ^d again`, `kill sh-3? ^d again`) and a
+  second `^d` on that row within 2 s stops the subagent with what it started or kills
+  the shell; the `y`/`n` answer there is gone, and a cursor move, `⏎`, `a` or a tab
+  switch disarms. `/status`'s `x` then `y` and the watch's own stop ask keep
+  `y yes · n no`; a y/n the model asks is unchanged.
+- **Hint rows fit whole tokens and `? keys` opens a mini key dialog.** Each screen's
+  hint row is built from its own `cap label` table and keeps only whole tokens that fit
+  in the row width, with `? keys` always last and reserved; a narrow panel drops later
+  keys instead of cutting a token. `?` opens a small `Keys` dialog listing that screen's
+  full table, one `cap label` row each (scrolling when tall, `Esc close` at the bottom);
+  `Esc` or `?` closes it and every other key, the mouse included, belongs to it while it
+  is up. On a screen with a text field or filter (`/sessions` filter/rename field, a
+  question's typing field, the chat field) `?` opens the dialog only while the field is
+  empty, otherwise it types. The `/diff` viewer's help key (bound to `?` by default,
+  `config set keys.diffHelp`) opens the same dialog instead of the big help modal and
+  its hint row draws the binding's cap.
+- **Plugins may ship scopes: `manifest.scopes`.** A plugin lists scope files inside its
+  directory (`"scopes": ["scopes/base.md"]`), named `<plugin>/<name>`, and its scopes
+  follow the plugin's trust like its agents. A plugin never controls composition: a
+  person's scope includes one explicitly by name (`include: [plugin-name/base-scope]`).
+  The field is additive — `HOST_API` stays 4, an older host ignores it.
 ## 0.2.5 — 2026-12-28
 
 - **A repeated tool call ends the turn instead of running to `ai.maxRounds`.**

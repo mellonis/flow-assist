@@ -1342,7 +1342,19 @@ that the window is gone.
     `open`, … — the host only gives them a default). A key in a help list is an
     instruction, so a key that does nothing here is not listed as if it did.
     `helpEntries` gives one entry per word a person types: a plugin's `core:quit` and
-    the host's `quit` are the same word, and the described one wins.
+    the host's `quit` are the same word, and the described one wins. Each screen also
+    fits its hint row from its own `Hint` table (`src/views/hints.ts`): whole tokens only,
+    the help token (`? keys`) reserved first and drawn last, so a narrow row drops later
+    keys rather than cutting one. Three rows are hand-built strings outside those tables
+    and carry no `? keys`: the watch box's state row (`watchStateBox`), the chat's row in
+    shell mode (the shell's directory, then `⇥ path · ↑↓ history`) and the `/context`
+    panel's own line. `?` opens the mini key dialog (`renderKeyHelp`, a
+    `Keys` frame over the screen, the screen's full table one `cap label` row each,
+    scrolling, `Esc close` under it); Esc or `?` closes it and every other key is
+    swallowed while it is up. It is wired on the chat (empty field), the session picker
+    (empty filter or rename field), a command panel, the pager, the log, `:help`, the
+    `/btw` dialog, the `/diff` viewer (its `diffHelp` binding, not the big help modal) and
+    a question or y/n block (a question's typing field only while empty).
   - A modal opened by a key names that key in the footer through `keycaps` (`L log`),
     and the flag the footer reads is patched synchronously AND followed by `notify()`
     on close as well as on open — the host draws the footer before the plugin re-renders.

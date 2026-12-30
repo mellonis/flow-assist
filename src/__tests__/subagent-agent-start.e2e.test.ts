@@ -10,6 +10,7 @@ import { READ_ONLY_TASK_DECLINE } from '../assistant/confirm-policy.ts';
 import { exportMarkdown, readJournal, type JournalEvent } from '../assistant/journal.ts';
 import { agentHash } from '../assistant/agent-file.ts';
 import { recordAgentStart } from '../assistant/agent-trust.ts';
+import { scopeHash } from '../assistant/scope-file.ts';
 import { refreshToolRegistry } from '../loader/tools.ts';
 import { hostStateDir } from '../config/load.ts';
 import { ScriptedModel, bootApp, firstUser, handoff, settle, settleUntil } from './helpers/scripted';
@@ -388,5 +389,36 @@ test('the start lines of the parent\'s journal and the child\'s file carry the a
   const md = exportMarkdown(events, { title: 't', id: 'x', child: () => own });
   expect(md).toContain('<summary>@job · job · ');
   void hostStateDir;
+  ui.app.unmount();
+});
+
+// ── the agent file's `scope:`
+test('the person\'s start resolves the agent\'s scope, refuses an unknown one in the model path\'s words, and hands it to the child', async () => {
+  const { agents, root, child, ui } = await chat('SCOPE-E2E');
+  fs.writeFileSync(path.join(root, 'AGENTS.md'), 'SCOPE-E2E-AGENTS\n');
+  const scopeText = '---\ninclude: global\ndrop: agents-md\nskills: none\n---\n';
+  const scopeFile = path.join(root, '.flow-assist', 'scopes', 'local.md');
+  fs.mkdirSync(path.dirname(scopeFile), { recursive: true });
+  fs.writeFileSync(scopeFile, scopeText);
+  const file = path.join(agents, 'job.md');
+  write(file, doc('scope: nope\n', 'SCOPE-E2E go'));
+  await ask(ui, '/subagent @job');
+  await settleUntil(() => frameOf(ui).includes('names scope "nope"'));
+  expect(frameOf(ui)).toContain('/subagent: @job names scope "nope", which is not found here');
+  await settle(10);
+  expect(child.requests).toHaveLength(0);
+  for (let i = 0; i < '/subagent @job'.length; i++) ui.backend.press({ name: 'backspace' });
+  const text = doc('scope: local\n', 'SCOPE-E2E go');
+  fs.writeFileSync(file, text);
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [{ id: 'local', hash: scopeHash(scopeText) }]);
+  child.script([{ text: 'ok' }]);
+  await ask(ui, '/subagent @job');
+  await settleUntil(() => child.requests.length === 1);
+  const req = child.requests[0]!;
+  expect(toolNames(req)).not.toContain('skill');
+  const sys = String((req.messages as Array<{ role: string; content?: unknown }>).find((m) => m.role === 'system')?.content ?? '');
+  expect(sys).not.toContain('## Project instructions');
+  expect(sys).not.toContain('SCOPE-E2E-AGENTS');
+  expect(sys).not.toContain('Skills you can load');
   ui.app.unmount();
 });

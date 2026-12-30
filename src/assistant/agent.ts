@@ -346,6 +346,11 @@ export interface AgentOpts {
   // Judged each time the registry is read, so a group that joins mid-run is excluded
   // unless named; what it bars is withheld as `withholdTools` withholds.
   allowGroups?: readonly string[];
+  // The exact names this run may use, as the model sees them (bare or `plugin:name`).
+  // When present, every other tool is withheld — `core` gets no exemption, and
+  // `allowGroups` is not applied. A call to a name outside the list answers as an
+  // unknown tool.
+  allowTools?: readonly string[];
   // Any remaining OpenAI-ish options (tools, signal, …) — spread into the round.
   [key: string]: unknown;
 }
@@ -943,6 +948,7 @@ export async function agentChat(
     systemPrompt,
     withholdTools = [],
     allowGroups,
+    allowTools,
     ...opts
   }: AgentOpts = {},
 ): Promise<AgentResult> {
@@ -977,6 +983,7 @@ export async function agentChat(
   // catalog or the wire names, so no request, index, `tools_load` or markup check sees it.
   const withheld = new Set(withholdTools);
   const allowed = allowGroups ? new Set(['core', ...allowGroups]) : null;
+  const exactTools = allowTools !== undefined ? new Set(allowTools) : null;
   const onWire = (t: ToolDef): ToolDef => {
     const wire = t.function.name.replace(/[^a-zA-Z0-9_-]/g, '__').slice(0, 128);
     realName.set(wire, t.function.name);
@@ -1001,7 +1008,10 @@ export async function agentChat(
     const at = toolRegistryRevision();
     if (at === toolsAt) return;
     toolsAt = at;
-    if (allowed) {
+    if (exactTools) {
+      const names = [...chatToolDefs().map((t) => t.function.name), ...extraTools.map((t) => t.function.name)];
+      for (const n of names) if (!exactTools.has(n)) withheld.add(n);
+    } else if (allowed) {
       const groupOf = chatToolGroupOf();
       const names = [...chatToolDefs().map((t) => t.function.name), ...extraTools.map((t) => t.function.name)];
       for (const n of names) if (!allowed.has(groupOf.get(n) ?? 'other')) withheld.add(n);

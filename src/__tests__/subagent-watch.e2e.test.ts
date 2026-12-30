@@ -11,7 +11,7 @@ import { acceptedConfigPath, guardConfigFiles, hostStateDir, loadConfig, resetSe
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
 import { createFrameMeter, type FrameMeter } from '../runtime/frame-stats.ts';
 import { askUp } from './helpers/ask-block';
-import { stripUp } from './helpers/work-panel';
+import { stripText, stripUp } from './helpers/work-panel';
 import { isSessionFile } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -353,14 +353,14 @@ test('x asks in the hint row; n drops the question and the watch stays; with the
   ui.app.unmount();
 });
 
-test('a node\'s confirm inside the pause is never the strip\'s pending stop question: y inside the pause answers nothing and the strip\'s row is not stopped', async () => {
+test('a node\'s confirm inside the pause is never the strip\'s armed stop row: y inside the pause answers nothing and the strip\'s row is not stopped', async () => {
   const { ui, file, release } = await watchedAsker('WRN', 'wrn-do');
   // The strip is up under the watch: its own stop question names the watched row.
   expect(stripUp(ui)).toBe(true);
   await ui.backend.press({ name: 'd', ctrl: true });
   await settle(4);
-  expect(frameOf(ui)).toContain('stop wrn-do-it? y yes · n no');
-  // The node's confirm arrives while the strip's question is pending.
+  expect(stripText(ui)).toContain('stop wrn-do-it? ^d again');
+  // The node's confirm arrives while the strip's question is up.
   await release();
   expect(frameOf(ui)).toContain(BLOCK);
   clock.t += 50;

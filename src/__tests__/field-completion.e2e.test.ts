@@ -170,7 +170,7 @@ test('/cd completes to directories only, moves the shell like !cd, and /cd - goe
   expect(field()).toContain('❯ /cd sub/');
   await ui.press('return');
   await settle(4);
-  expect(ui.backend.lastFrame).toContain(`now in ${path.join(root, 'sub')}`);
+  expect(ui.backend.lastFrame).toContain(`shell ${path.join(root, 'sub')}`);
   await ui.type('!');
   expect(ui.backend.lastFrame).toContain(`${short(path.join(root, 'sub'))} · ⇥ path`);
   await leaveShell(ui);
@@ -179,7 +179,7 @@ test('/cd completes to directories only, moves the shell like !cd, and /cd - goe
   await ui.type('/cd -');
   await ui.press('return');
   await settle(4);
-  expect(ui.backend.lastFrame).toContain(`now in ${root}`);
+  expect(ui.backend.lastFrame).toContain(`in ${root}`);
   await ui.type('!');
   expect(ui.backend.lastFrame).toContain(`${short(root)} · ⇥ path`);
   await leaveShell(ui);
@@ -232,7 +232,7 @@ test('/cd completes and accepts a directory name with a space', async () => {
   await settle(4);
   // Tab-completed and accepted — not refused as "not a directory" because the
   // backslash it offered was never unescaped.
-  expect(ui.backend.lastFrame).toContain(`now in ${path.join(root, 'a b')}`);
+  expect(ui.backend.lastFrame).toContain(`shell ${path.join(root, 'a b')}`);
   expect(ui.backend.lastFrame).not.toContain('is not a directory');
   ui.app.unmount();
 });

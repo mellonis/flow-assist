@@ -94,7 +94,7 @@ test('a click on a plain answer row changes nothing', async () => {
   const { ui } = await twoTurns();
   const before = ui.backend.lastFrame;
   await click(ui, rowOf(ui, 'It is Tuesday.'));
-  await click(ui, rowOf(ui, 'what day is it?'));
+  await click(ui, rowOf(ui, '❯ what day is it?'));
   expect(ui.backend.lastFrame).toBe(before);
   ui.app.unmount();
 });
@@ -242,7 +242,7 @@ test('opening a block starts at its FIRST row, not its last', async () => {
   expect(foldRow).not.toBe(contentTop(ui));
   await click(ui, foldRow);
   // Inline: it fits, so no pager.
-  expect(ui.backend.lastFrame).not.toContain('the wheel scroll · Esc close');
+  expect(ui.backend.lastFrame).not.toContain('the wheel scrolls');
   // Reading starts at the beginning of the block, and the wheel takes it from there.
   // Landing on the block's LAST line instead would show the end of the very thing the
   // person opened it to read. The last question is out of view, so it is pinned over

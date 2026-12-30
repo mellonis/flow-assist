@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
+import { keyGlyph } from '../../playback/keys.js';
 import { agentsPanelRows, stopQuestion } from '../agent-tree.js';
 import type { TreeNode } from '../conversation-types.js';
+
+// The stop question's own tail: the key that answers it, as the app draws it.
+const AGAIN = `${keyGlyph({ name: 'd', ctrl: true })} again`;
 
 const node = (key: string, over: Partial<TreeNode> = {}): TreeNode => ({
   key, label: key, kind: 'subagent', depth: 1, status: 'working', latest: '', startedAt: 0, until: null, below: 0, ...over,
@@ -11,9 +15,9 @@ test('an idle subagent reads sleeping, and answered once a later answer is unrea
   expect(panel.map((r) => [r.text, r.detail, r.tone])).toEqual([['◦ a', 'sleeping', undefined], ['◦ b', 'answered', 'warn']]);
 });
 
-test('the stop question names the node and what is below it', () => {
-  expect(stopQuestion({ label: 'a', below: 0 })).toBe('stop a? y yes · n no');
-  expect(stopQuestion({ label: 'a', below: 2 })).toBe('stop a and 2 below it? y yes · n no');
+test('the stop question names the node, what is below it, and the key that answers it', () => {
+  expect(stopQuestion({ label: 'a', below: 0 })).toBe(`stop a? ${AGAIN}`);
+  expect(stopQuestion({ label: 'a', below: 2 })).toBe(`stop a and 2 below it? ${AGAIN}`);
 });
 
 test('the /status rows: live nodes in tree order with their time, then the ended ones as the listing words them', () => {
@@ -74,8 +78,8 @@ const shell = (id: string, over: Partial<NonNullable<TreeNode['shell']>> = {}, n
 });
 
 test('killing a shell asks to kill it, and /status lists it with its state in the detail', () => {
-  expect(stopQuestion(shell('sh-3'))).toBe('kill sh-3? y yes · n no');
-  expect(stopQuestion({ label: 'a', below: 2 })).toBe('stop a and 2 below it? y yes · n no');
+  expect(stopQuestion(shell('sh-3'))).toBe(`kill sh-3? ${AGAIN}`);
+  expect(stopQuestion({ label: 'a', below: 2 })).toBe(`stop a and 2 below it? ${AGAIN}`);
   const panel = agentsPanelRows([shell('sh-3'), shell('sh-5', { state: 'exited 0', running: false }, { status: 'idle', answered: true })], [], 0, 'job:sh-3');
   expect(panel.map((r) => [r.id, r.text, r.detail, r.tone])).toEqual([
     ['job:sh-3', 'kill sh-3? y yes · n no', undefined, 'warn'],
