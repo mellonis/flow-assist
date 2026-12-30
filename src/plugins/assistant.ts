@@ -1014,6 +1014,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               mine.add(c.id);
               if (c.sessionId) mine.add(c.sessionId);
             }
+            // The mapping moves only the lock word: every other field a row carries — a
+            // run's `source` among them — travels as the brain listed it.
             return read.map((r) => (r.lock === 'ours' && !mine.has(r.id) ? { ...r, lock: 'here' } : r));
           };
           // The brain's list, as the picker draws it; every read is a fresh answer — and

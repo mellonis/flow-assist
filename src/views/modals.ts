@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, type PickerScope, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, sourceWords, type PickerScope, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -3622,9 +3622,9 @@ export function renderChatModal({
 
 // ─── The session picker (pure render) ─────────────────────────────────────────
 // `/sessions` in the chat's own frame, in the conversation's place — so it is the same
-// wherever the chat is. One row per session, each ONE terminal line: the title
-// (cut), whose it is, when it was last used, its size, how many messages. The state and
-// what a key does are src/assistant/session-picker.ts.
+// wherever the chat is. One row per session, each ONE terminal line: the title (cut),
+// the source line when it is a pipeline run's, whose it is, when it was last used, its
+// size, how many messages. The state and what a key does are src/assistant/session-picker.ts.
 const pickerField = (prompt: string, value: string, caret: number, m: Record<string, string | undefined>) => {
   // The caret cell is the whole cluster at the caret — a flag, an emoji with its
   // modifiers — never one code point of it.
@@ -3728,9 +3728,12 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : status === 'done' ? { text: 'done', style: { color: m.assistantAccent } }
       : null;
+    // A run's row names where it came from — `pipeline · schedule 09:00` and the like;
+    // an ordinary session's row has no source line.
+    const source = sourceWords(r.source);
     // The title is what a person picks by, so it keeps up to half the row; the meta gives
-    // way first (it shrinks far faster), then the declaration, then whose it is — each
-    // cut, never pushed off.
+    // way first (it shrinks far faster), then the declaration, then the source line, then
+    // whose it is — each cut, never pushed off.
     return h(ListRow, { key: r.id, hover: hover && !!pick, onClick: pick ? () => pick(i) : undefined,
       // This chat's own row sits on the person's ground with its own ink (a row that
       // paints a ground sets its ink) — with the cursor's `›` and title over it as ever.
@@ -3739,6 +3742,7 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
       h(Text, { key: 'mark', bold: true, color: m.accent, selectable: false }, active ? '› ' : '  '),
       h(Box, { key: 'title', flexGrow: 1, flexShrink: 1, overflow: 'hidden', minWidth: Math.min(cellWidth(title), Math.floor((inner - 2) / 2)) },
         h(Text, { wrap: 'truncate', bold: active, underline: lit, color: active ? m.accent : undefined }, title)),
+      source ? h(Box, { key: 'source', flexShrink: 10, overflow: 'hidden' }, h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `  ${source}`)) : null,
       declared ? h(Box, { key: 'outcome', flexShrink: 20, overflow: 'hidden' }, h(Text, { ...declared.style, selectable: false, wrap: 'truncate' }, `  ${declared.text}`)) : null,
       mark ? h(Box, { key: 'whose', flexShrink: 1, overflow: 'hidden' }, h(Text, { ...mark.style, selectable: false, wrap: 'truncate' }, `  ${mark.text}`)) : null,
       h(Box, { key: 'meta', flexShrink: 1000, overflow: 'hidden' }, h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `  ${meta}`))] });
