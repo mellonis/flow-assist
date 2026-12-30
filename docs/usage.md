@@ -65,7 +65,12 @@ that declared an outcome shows it in the row's `outcome` column — `done` or `f
 the summary's first words. The declaration is not a terminal state: while the row's
 status is `working`, the cell says `working —` first, so `done` never reads as
 "finished now" over a run that still works. The column is what the session says, not an
-action: the picker's keys are unchanged. Tab walks the scopes: `all` (every live session,
+action: the picker's keys are unchanged. A pipeline run's row carries one more cell — where
+the run came from: `pipeline · schedule <id>`, `pipeline · event <plugin>/<rule>`,
+`pipeline · plugin <name>`, or `pipeline · you` — and its title is the pipeline beside that
+trigger (`release-notes · schedule morning-digest`, `release-notes · event
+repo/release-watcher`, `release-notes · you`); an ordinary session's row carries no source
+cell. Tab walks the scopes: `all` (every live session,
 grouped by project — what the picker opens on), `project` (the current project's), and
 `archived` (the archived ones, grouped by project as `all` groups them), then back to
 `all`. Each scope counts and filters its own rows; an archived session never appears in
@@ -1993,7 +1998,8 @@ does not load; its refusal names that command.
 Your shell can complete the `flow-assist` command line: the subcommands and their flags,
 a `config` key (the same keys the `:` line offers, with the same meaning), the plugin
 names of `plugins install|trust|remove|update`, the schedule ids of `schedule
-remove|history`. Nothing else: the words of a prompt and a path (`pipeline run`,
+remove|history|pause|resume`, and the flags of `schedule add` and `pipeline run`. Nothing
+else: the words of a prompt and a path (`pipeline run`,
 `plugins install <archive>`) are yours, and your shell's own file completion fills them.
 
 Install it once per shell:
@@ -2029,66 +2035,356 @@ is for.
 
 ## Pipelines that run themselves
 
-A pipeline is a headless session the daemon starts for you, a schedule or a plugin event,
-and drives until it declares its outcome. Its runs are kept in a ledger — launch, end,
-verdict, deferrals — that `flow-assist schedule history <id>` prints for a schedule's lane.
-The person's and a plugin event's lanes have no CLI verb in this release: a remote client
-reads them with the `pipelineRuns` request, which answers each run's row. **A run reports
-itself**: its declaration raises the one alert above, naming the agent file it worked
-under, and the same line rides the wire; a run the daemon resumes after a crash says
+A pipeline is a named run: an agent file, the typed arguments it takes, and which plugins
+may start it. It is a headless session the daemon starts for you, a schedule or a plugin
+event, and drives until it declares its outcome. Every run is kept in a ledger — launch,
+end, verdict, deferrals. A pipeline's runs are the rows that carry its name across the
+lanes the ledger keeps: `/pipeline show <name>`, `/pipeline status <name>` and the desk
+read them, and `flow-assist schedule history <id>` prints one schedule's lane newest
+first: when each run began, its verdict (`outcome`, `stopped`, `cancelled`), what it
+declared, and the `recovered` / `caught up` stamps. **A run reports itself**: its
+declaration raises the one alert above, naming the agent file it worked under, and the
+same line rides the wire; a run the daemon resumes after a crash says
 `recovered — <agent file>` once, at the door, and its later declaration is its own
 notification. A `done` with a `skipped: …` summary is the run's judgment that there was
 nothing to do — the summary's words, never a status of their own. The menubar's night desk
 reads the runs at work and the parked asks over `flow-assist.sock` and answers an ask
 there; a run's ask carries its `replyBy` deadline as a fact of the ask.
 
-A run starts from one of three doors, all landing the same seam. **You** start one with
-`flow-assist pipeline run <agent-file> [-p <project>]`, which raises the daemon when it is
-not answering and prints the session the run lives in; the run then goes on behind the
-command. A **schedule** is a line and a zone in the daemon's registry:
-`flow-assist schedule add '<minute> <hour> <day-of-month> <month> <day-of-week>'
-<agent-file> [-p <project>] [--tz <zone>] [--seed <text>]`. The line is the five-field
-cron subset — `*`, `*/n`, a value, a range `a-b`, and lists of those — read on the wall of
-`--tz` (the machine's own zone when it is not named), and the answer carries the id and the
-next planned instant. `flow-assist schedule list` shows the entries and when each one next
-comes due, `flow-assist schedule remove <id>` takes one out, and `flow-assist schedule
-history <id>` prints that source's ledger newest first: when each run began, its verdict
-(`outcome`, `stopped`, `cancelled`), what it declared, and the `recovered` / `caught up`
-stamps. Adding a schedule is your act and records trust in the
-named agent file, as starting it in the chat would. A **plugin** starts a run when it sees
-an event of its own (`host.services.pipelines.launch`, docs/plugins.md, "Commands, keys and
-the footer"): the host runs no subscription of its own — the plugin owns the watching, the
-protocol and the polling — and a plugin may launch only a file that is already trusted: a
-plugin is not you, so its launch never records trust. A door fills the agent file's
-parameters by name — `--param <name>=<value>`, repeated, on `pipeline run` and
-`schedule add`, `params` on a plugin's launch — and a schedule keeps the values it was
-added with, filling them into every run it starts. A required parameter with no value
-refuses the run before it starts, and so does a name the file never declared: that is how
-one file serves a person, a schedule and an event. A plugin that sees its event again
-while that run is live nudges it with `host.services.pipelines.trigger`
-(`{ key, dedupeKey, facts? }`): the message lands in the run as data and never starts a
-twin, and a remote client reaches the same seam as the wire verb `pipelineTrigger`. A run
-may answer `defer: <why>` to wait for the next trigger, up to `pipelines.maxDeferrals` in
-one chain, and a chain that sees none for `pipelines.restWaitMs` gets a single wrap-up
-turn and comes to rest.
+A run starts from one of four doors, all landing the same seam. **You** start one by name
+with `/pipeline run <name> [k=v …] [--dry-run]` in the chat (see The chat commands), or by
+agent file with `flow-assist pipeline run <agent-file> [-p <project>]
+[--param <name>=<value>]`, which raises the daemon when it is not answering and prints the
+session the run lives in; the run then goes on behind the command. A **schedule** entry in
+your schedule file starts one when its line or moment comes due (see The schedule file). A
+**trigger binding** starts one when a plugin raises the event its rule names (see The
+trigger binding). A **plugin** starts a run when it sees an event of its own
+(`host.services.pipelines.launch`, docs/plugins.md, "Commands, keys and the footer"; and
+`host.services.pipelines.run` for a named pipeline): the host runs no subscription of its
+own — the plugin owns the watching, the protocol and the polling — and a plugin may launch
+only a file that is already trusted: a plugin is not you, so its launch never records
+trust. A door fills the agent file's parameters by name — `--param <name>=<value>` on the
+CLI's `pipeline run`, `--arg <name>=<value>` on `schedule add`, `k=v` on `/pipeline run`,
+`args` on a schedule entry, the event's captures, `params` on a plugin's launch — and a
+schedule entry keeps the values it was added with, filling them into every run it starts.
+A required parameter with no value refuses the run before it starts, and so does a name
+the file never declared: that is how one file serves a person, a schedule and an event. A
+plugin that sees its event again while that run is live nudges it with
+`host.services.pipelines.trigger` (`{ key, dedupeKey, facts? }`): the message lands in the
+run as data and never starts a twin, and a remote client reaches the same seam as the wire
+verb `pipelineTrigger`. A run may answer `defer: <why>` to wait for the next trigger, up to
+`pipelines.maxDeferrals` in one chain, and a chain that sees none for
+`pipelines.restWaitMs` gets a single wrap-up turn and comes to rest.
 
-A machine that slept catches up in one run: the missed slots are packed, newest first, into
-the run's facts (`caught up` on its ledger row), capped at a page with the rest counted,
-and the agent file decides whether to do the work once, slot by slot, or declare
-`skipped: …`. The concurrency lane (`pipelines.maxConcurrent`), the deferral cap
+An entry that writes `catchUp: once` catches up after a machine slept in one run: the
+missed slots are packed, newest first, into the run's facts (`caught up` on its ledger
+row), capped at a page with the rest counted, and the agent file decides whether to do the
+work once, slot by slot, or declare `skipped: …`. An entry without it lets the missed
+slots go. A slot that finds the concurrency lane full waits — `nextAt` stays where it was,
+and a backlog packs into one run — and a slot of a disabled pipeline is skipped and
+advances past. The concurrency lane (`pipelines.maxConcurrent`), the deferral cap
 (`pipelines.maxDeferrals`) and the unattended asks' wait (`pipelines.askWaitMs`) bound a
 run; a run's writes are `min` the agent file's own mode and `agents.maxAuto`, and a file's
 `on-ask` rules may narrow the asks that envelope leaves and answer them, but never widen it
 (see "How it answers the night's questions").
 
-A person may take the wheel of a running pipeline by typing into it: the daemon stands
-down and starts no turn of its own while you drive. The wheel turns on a message you type
-(`send`/`enqueue`); a `resume` from another client is data, not a takeover. When you leave
-— no screen is attached and you have said nothing for `pipelines.handbackMs` (five
-minutes) — the wheel goes back to the daemon and the run carries on toward its outcome;
-what you said stays in the conversation as history, never as a command to un-run. Your own
-`set_outcome` or `/park` ends the pipeline for good. **The wheel hand-back is fresh —
-takeover is experimental.**
+A run's session is titled by its pipeline beside the trigger that started it —
+`<pipeline> · you`, `<pipeline> · schedule <id>`, `<pipeline> · event <plugin>/<rule>`,
+`<pipeline> · plugin <name>` — and its session record carries that source; the session
+picker shows it as `pipeline · …` (see The session picker). A person may take the wheel of
+a running pipeline by typing into it: the daemon stands down and starts no turn of its own
+while you drive. The wheel turns on a message you type (`send`/`enqueue`); a `resume` from
+another client is data, not a takeover. When you leave — no screen is attached and you have
+said nothing for `pipelines.handbackMs` (five minutes) — the wheel goes back to the daemon
+and the run carries on toward its outcome; what you said stays in the conversation as
+history, never as a command to un-run. Your own `set_outcome` or `/park` ends the pipeline
+for good. **The wheel hand-back is fresh — takeover is experimental.**
+
+### The pipeline file
+
+A pipeline is a YAML file named after it — letters, digits and `-` — read from one of
+three places:
+
+- **The project's**: `.flow-assist/pipelines/<name>.yaml` in the project (the git
+  repository holding the shell's directory). It is read only inside `shell.roots`, by real
+  path, as the project's agent files are.
+- **Yours**: `pipelines/<name>.yaml` in the config directory (`~/.config/flow-assist`).
+- **A plugin's**: the files its manifest lists under `pipelines`, named `<plugin>/<name>`
+  (docs/plugins.md, "Pipelines").
+
+A project's and your own definition of one name: the project's is offered and yours is
+listed as shadowed. A plugin's name carries its plugin, so it competes with neither. The
+files are read at every access, never cached, so a fixed file works at the next run.
+
+```yaml
+description: File a ticket and open a draft MR for a new release
+agent: release-notes
+args:
+  version:
+    type: string
+    required: true
+    pattern: "^[0-9]+[.][0-9]+[.][0-9]+$"
+    description: Release version, e.g. 1.2.3
+  channel:
+    type: string
+    required: false
+    default: stable
+    enum: [stable, beta]
+allow:
+  - release-watcher
+seed: Read the changelog for this version first.
+```
+
+- `agent` names an agent file by name — resolved project, then yours, then a plugin's, as
+  any start resolves it. Scope and the writes envelope come from the agent file: a
+  pipeline never overrides them.
+- `args` declares the run's typed arguments: each has `type` (`string`, `number` or
+  `boolean`), `required` (true unless it says `false`), and optionally `default`,
+  `pattern` (strings only), `enum` (strings only) and `description`. A non-string value
+  renders to text when it fills the agent file's `{{name}}`. `args` and the agent file's
+  `params` are one set of names, checked when the definitions are read: an argument the
+  file never declares, or a required parameter of the file the pipeline does not declare,
+  is an error. A required argument with no value, a name the pipeline never declared, and
+  a value off its `type`, `pattern` or `enum` refuse the run before it starts
+  (`invalid-args`).
+- `allow` names which plugins may start this pipeline: `'*'`, a list of plugin names, or
+  `[]` — only a person. Absent reads as `[]`. A schedule entry and a trigger binding are
+  your own files and bypass `allow` as you do; a plugin calling `run()` is what `allow`
+  gates. The plugin door `host.services.pipelines.launch({ agentFile, … })` is a door of
+  its own, gated by trust alone; both gates apply in any case — `allow` decides who may
+  start this pipeline, and `agents.accepted.json` whether the agent file may start at all.
+- `disabled: true` is the definition's own say that the pipeline is off; see Enable and
+  pause below.
+- `seed` is free text the run gets as its own note (the launch's draft), never an
+  argument.
+- `name` is not a key of the document: the file's basename without `.yaml` is the name,
+  and a `name:` written in the file is refused as an unknown key.
+
+A definition whose `agent` names nothing, whose `args` disagree with the agent file's
+`params`, or that cannot be read is **broken**: `/pipeline list` and the desk list it with
+its reason, and no door starts it (`agent-not-found` or `invalid-args`). A file fixed is a
+working pipeline at the next read.
+
+### The schedule file
+
+A schedule is yours alone: one file, `schedules.yaml` in the config directory, holding a
+list of entries. There is no project-level schedule file. Each entry names a pipeline and
+one of three kinds:
+
+```yaml
+- id: morning-digest
+  pipeline: release-notes
+  project: /path/to/repo
+  cron: "0 9 * * *"
+  timezone: Europe/Moscow
+  args:
+    version: "$latest"
+    channel: beta
+  catchUp: once
+  enabled: true
+- id: nightly-check
+  pipeline: nightly-check
+  every: 1h
+- pipeline: release-notes
+  at: "2024-06-01T09:00:00+03:00"
+  dryRun: true
+```
+
+- `cron` is the five-field subset — `*`, `*/n`, a value, a range `a-b`, and lists of
+  those — read on the wall of `timezone` (the machine's own zone when the entry names
+  none). `at` is one moment: an ISO instant with its offset, or a wall time
+  `YYYY-MM-DD HH:MM` with a `timezone`. `every` is an interval `<n><unit>` — `m`, `h`, `d`
+  (`30m`, `1h`, `2d`) — with a floor of one minute, counted from the moment the daemon
+  first sees the entry. Exactly one of the three on an entry; two is a refusal.
+- `timezone` is the zone a cron line and a bare wall-time `at` read on.
+- `project` is where the run starts; absent, the run starts with no project (see A run
+  without a project).
+- `args` fills the pipeline's typed arguments with literal text, checked when the files
+  are read; a required argument with no value and no default makes the entry **broken**:
+  listed with its reason and firing nothing.
+- `catchUp: once` gives one catch-up run at the next start for the slots missed while
+  flow-assist was down; absent, missed slots are not replayed.
+- `dryRun: true` makes the entry's runs rehearsals.
+- `enabled: false` turns the entry off for everyone sharing the file.
+- `id` names the entry — letters, digits and `-`, unique in the file — and is what
+  `/schedule pause <id>` and `flow-assist schedule pause <id>` take. An entry written
+  without one gets a uuid written back into the file at the first read.
+
+An `at` entry fires once and stays in the file, marked `spent`; with `catchUp: once` a
+moment passed while the host was down fires once at the next start. When each entry next
+fires, and the anchor an `every` counts from, live in the daemon's state beside the claims
+(`pipelines/schedules-state.json`, keyed by the entry's id), never in the shared file. An
+unreadable file is never an empty one: a tick fires nothing from it.
+
+The CLI (`flow-assist schedule ...`):
+
+- `add '<minute> <hour> <day-of-month> <month> <day-of-week>' <pipeline> [--arg
+  <name>=<value>] [--id <id>] [-p|--project <path>] [--tz <zone>] [--dry-run]
+  [--no-catch-up]` adds a cron entry; `--at <instant> <pipeline>` or `--every <n><unit>
+  <pipeline>` names another kind instead of the line (there is no `--cron`). `--arg`
+  repeats, its value is literal text; `--id` names the entry; `-p/--project` is held to
+  `shell.roots`; `--tz` defaults to the machine's zone for a cron line and a bare wall
+  time; `--dry-run` makes its runs rehearsals; the entry is written with `catchUp: once`
+  and `enabled: true` unless `--no-catch-up` says otherwise. The answer carries the id and
+  the next planned instant. Adding a schedule is your act and records trust in the
+  pipeline's agent file, as starting it in the chat would.
+- `list` shows each entry's id, kind, pipeline, next instant (or `spent`), and which lever
+  turned it off (`file` or `you`), with a broken entry's reason.
+- `pause <id>` and `resume <id>` write your own `schedules.disabled` list, never the
+  shared file; `remove <id>` takes the entry out of the file.
+- `history <id>` prints that schedule's ledger lane newest first.
+
+### The trigger binding
+
+A plugin raises an event under a rule name; your own config binds that rule to the
+pipelines it starts:
+
+```yaml
+triggers:
+  release-watcher:
+    pipelines: [release-notes]
+    project: /path/to/repo
+    paused: false
+```
+
+The binding is `triggers.<rule>` with `pipelines` (the pipelines the rule starts), `paused`
+(absent reads as `false`) and `project` (absent — the run starts with no project). A rule
+name is a plain word with no `.` or `/` in it, because it is a config path segment:
+`flow-assist config set triggers.release-watcher.pipelines '["release-notes"]'`,
+`…project /path/to/repo` and `…paused true` all reach their keys. `triggers` is yours
+alone: the model can never write it. A plugin raises its event over
+`host.services.pushPluginEvent` — the rule rides the event's `kind` and the captures its
+`payload` as `{ captures, dryRun? }` (docs/plugins.md, "One half telling the other:
+`pluginEvent`"); a binding for a rule no plugin raises is inert and waits.
+
+The event's captures fill the pipeline's arguments of the same name (`{ version: '2.2.4' }`
+fills `args.version`); nothing else from the event is passed, and a capture no argument
+declares is dropped with a log line. A required argument the event does not capture means
+that pipeline does not start for this event. Each pipeline in `pipelines` is judged on its
+own — one that does not match does not stop the others. One event fires a pipeline once: an
+event presented again (a reconnect, a catch-up, a repeated post) starts nothing. A
+rehearsal event (`dryRun: true` beside its captures) starts a rehearsal and neither reads
+nor spends that claim. `host.services.pipelines.run(pipeline, args, opts)` is a plugin's
+own call to a named pipeline — its lane `plugin:<name>`, gated by the pipeline's `allow`
+(docs/plugins.md).
+
+### Enable and pause
+
+Three levers keep three meanings apart:
+
+- **A pipeline** is off when your `pipelines.disabled` list names it, or — with the list
+  silent about it — when its definition says `disabled: true`. `/pipeline disable <name>`
+  adds the name to the list, `/pipeline enable <name>` takes it out; the desk's `e`/`p`
+  does the same. Your list only ever turns a pipeline off: clearing it does not turn on a
+  pipeline whose definition says `disabled: true` — the desk says `off in the file`, and
+  only editing the definition turns it on. A pipeline that is off refuses every door,
+  including your own `/pipeline run <name>` (`disabled`); its schedule slots are skipped
+  and advance past, and an event binding starts nothing for it.
+- **A schedule entry** is off when its own `enabled: false` says so, or when your
+  `schedules.disabled` list names its id. `/schedule pause <id>` and the desk's `p` add the
+  id to the list; `/schedule resume <id>` and `e` take it out. Pausing never edits the
+  shared file. The desk shows which lever acted (`off in file` / `off`).
+- **A trigger binding** is off when `triggers.<rule>.paused` is true:
+  `/triggers pause <rule>` and `/triggers resume <rule>`, or the desk's `p`/`e`.
+
+An entry that is off keeps its next instant and fires nothing. Paused time is not missed
+time: while an entry is off its slots are not packed into a catch-up — turning it back on
+advances `nextAt` to the next instant after now, so a schedule paused for three days starts
+fresh. The levers are the daemon's config keys (`pipelines.disabled`, `schedules.disabled`,
+`triggers.<rule>.paused`), so set them by hand from a shell with `flow-assist config set
+<key> <value>`; inside the app the chat commands and the desk write them for you.
+
+### The chat commands
+
+The text commands are the contract; each `list` (or the bare command) opens the desk on
+its tab, and the CLI's `schedule list|history` print the same facts for the schedules to a
+terminal.
+
+- `/pipeline list` opens the desk on its Pipelines tab. `/pipeline show <name>` and
+  `/pipeline status <name>` print one pipeline's detail: its description, the agent file
+  it names (with its source, parameters, scope, skills and model), its arguments, who may
+  run it (`allow`), whether it is on, the schedule entries that start it, and its last
+  runs newest first (five shown, the rest counted; each `rehearsal` when it was one,
+  how it ended and what it declared, when it began, and the session it lived in).
+  `/pipeline run <name> [k=v …] [--dry-run]` starts it now as you — the session's project
+  when it has one, `k=v` arguments (a quoted value may hold a
+  space), `--dry-run` for a rehearsal; your run bypasses `allow` and records trust in the
+  agent file. `/pipeline enable <name>` and `/pipeline disable <name>` write your
+  `pipelines.disabled` list; enable says when the definition itself keeps it off.
+- `/schedule list` opens the desk on its Schedules tab. `/schedule add <line> <pipeline>`
+  takes the CLI's own words — the five cron fields typed apart or as one quoted line, or
+  `--at <instant>` / `--every <n><unit>`, with `--arg`, `--id`, `-p/--project`, `--tz`,
+  `--dry-run`, `--no-catch-up` — and defaults the project to the session's when the line
+  names none. `/schedule pause <id>`, `/schedule resume <id>` and `/schedule remove <id>`
+  act on one entry (`remove` takes it out of your file).
+- `/triggers list` opens the desk on its Triggers tab. `/triggers pause <rule>` and
+  `/triggers resume <rule>` write `triggers.<rule>.paused`.
+
+### The pipeline desk
+
+`P` opens the desk on its Pipelines tab wherever the chat does not have the keyboard — the
+start screen, a plugin's screen (`config set keys.pipelineDesk <key>` moves the capital);
+`/pipeline list`, `/schedule list` and `/triggers list` open it from inside the chat on
+their tab. It is drawn in the chat's own frame in the conversation's place, as the
+session picker is, with its own hint row and `?` dialog.
+
+- **Three tabs**, their counts beside them — `Pipelines (n)`, `Schedules (n)`,
+  `Triggers (n)` — the open one inverse. A Pipelines row says its name, agent, argument
+  count, next run (the earliest among the schedules that name it, an off one not
+  planning), last outcome with its trigger, `⚠ reason` when broken and its off mark. A
+  Schedules row says its line (`0 9 * * *`, `every 1h`, `at: …`), pipeline, zone, next run
+  (or `spent`), last outcome and `paused`/off. A Triggers row says its rule, the plugin
+  that raised it (from its newest matching run), its pipelines, `paused` and last fire.
+- **Grouped by project**: the current project's group first, then the other projects, and
+  rows with no project last (`no project`).
+- `Tab` walks the scopes: `on` (where the desk opens), `off`, `all`, then `on` again — a
+  filter, not a grouping. `↑`/`↓` pick a row (a click puts the cursor there); typing
+  filters the rows and their detail (every word must match), Backspace takes one back, and
+  `Esc` clears the filter, then closes the detail, then the desk.
+- `⏎` on a tab row opens its detail: a pipeline's description, agent file (with its
+  scope, skills, model), declared args, `allow`, state, the schedules that start it, the
+  bindings that name it, and its runs below (newest first: when, trigger, verdict,
+  summary, `rehearsal`, and the arguments recorded). A schedule entry or a binding shows
+  its own detail lines. `⏎` on a run opens its session when the run carries one (a row
+  whose claim was pruned without a session says `session gone`, and no `⏎ open` is
+  offered). `r` on a tab row runs the pipeline that row is — on a Pipelines row with the
+  definition's declared defaults; on a Schedules row the entry's pipeline; on a Triggers
+  row the first pipeline it names — and on a run in the detail re-runs it with the
+  arguments that run recorded (`no args recorded` when it has none). A broken or off
+  pipeline refuses `r` with the reason.
+- `e` / `p` enable and disable a pipeline, resume and pause a schedule entry or a trigger
+  binding. They write your own config (`pipelines.disabled`, `schedules.disabled`,
+  `triggers.<rule>.paused`), never a shared file, and work on any pipeline — a project's,
+  yours or a plugin's. `p` clears your own entry and nothing else: a pipeline whose
+  definition says `disabled: true`, or an entry whose file says `enabled: false`, stays
+  off and the desk says `off in the file`. A broken pipeline refuses both with its reason.
+- `^X` twice removes a row — only from your own files: a schedule entry in
+  `schedules.yaml`, a binding in your config (one written in `config.json` is refused with
+  the file to edit), a definition in your `pipelines/`. A project's or a plugin's entry is
+  refused with the file to edit. The first press arms the row (`^x again to remove
+  <label>`); any other key takes the arm away; the second acts on the armed row.
+- `^N` makes one in your own files: on Pipelines it opens a name field (`name ❯ `); `⏎`
+  writes a stub `pipelines/<name>.yaml` in the config directory and names the file to edit
+  (`agent`, `args: {}`, `allow: []`), a name that fails the grammar or one a file already
+  carries is refused (`the desk never overwrites a file`), and `Esc` cancels. On Schedules
+  it closes the desk and puts `/schedule add ` in the chat's field for you to finish the
+  line and the pipeline. On Triggers it refuses: a binding is written by hand under
+  `triggers` in your config.
+- An empty tab says what is missing and what makes one: `no pipelines yet — ^N makes one`,
+  `no schedule entries`, `no bindings — a rule is bound in your config under triggers`. A
+  scope with rows outside it says `N off — Tab shows all` or `N on — Tab shows all`, a
+  filter that matches nothing `no rows match "<text>"`, and a detail with no runs `no runs
+  yet`.
+
+### A run without a project
+
+`project` is optional on every door — a schedule entry, a trigger binding, your
+`/pipeline run`, a plugin's `run()`. A run with no project starts in the shell's default
+directory, does not read project-level agent files, scopes or pipelines (yours and the
+plugins' are read), does not read `AGENTS.md`, and its ledger row and session carry
+`project: null`. It is not a sandbox: `shell.roots` bounds it as it bounds any session.
+A definition never carries a project — the project is the door's to give, so one pipeline
+runs in any project, or in none.
 
 ## Acting on a session from outside: `resume` and `post`
 

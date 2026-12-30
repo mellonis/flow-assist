@@ -5,6 +5,33 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Named pipelines, a schedule file, trigger bindings, the pipeline desk and the chat
+  commands (#192).** A pipeline is a YAML file — project `.flow-assist/pipelines/<name>.yaml`,
+  person `pipelines/<name>.yaml` in the config directory, or a plugin's `manifest.pipelines`
+  — naming an agent file, typed `args`, `allow`, `disabled` and `seed`; `/pipeline run <name>
+  [k=v …] [--dry-run]` starts one by name, and `flow-assist pipeline run <agent-file>` stays
+  the manual door by agent file. Schedules live in your own `schedules.yaml` in the config
+  directory: a cron line, an `at` instant or an `every` interval, with `args`, `catchUp:
+  once`, `dryRun`, `timezone`, `project` and an `id` (a uuid is written back when it is
+  absent); `flow-assist schedule add <line> <pipeline>` takes `--at`, `--every`, `--arg`,
+  `--id`, `-p/--project`, `--tz`, `--dry-run` and `--no-catch-up`, and `pause`/`resume` join
+  `list`, `remove` and `history` — an existing schedules registry is migrated into
+  definitions and entries at the daemon's start. Your config's `triggers.<rule>` binds a
+  plugin's event rule to the pipelines it starts (`pipelines`, `paused`, `project`), the
+  event's captures filling the arguments of the same name. The person's levers are
+  `pipelines.disabled`, `schedules.disabled` and `triggers.<rule>.paused`: `/pipeline
+  enable|disable`, `/schedule pause|resume`, `/triggers pause|resume` and the desk's `e`/`p`
+  write them, never a shared file. `P` opens the pipeline desk (Pipelines · Schedules ·
+  Triggers, grouped by project, Tab on `on`/`off`/`all`, a filter, `⏎` a detail and a run's
+  session, `r` run or run again, `e`/`p` enable or pause, `^X` twice to remove what your own
+  files hold, `^N` a new pipeline or schedule entry); `/pipeline list`, `/schedule list` and
+  `/triggers list` open it on their tab, `/pipeline show|status <name>` prints one pipeline's
+  detail, and `/schedule add <line> <pipeline>` speaks the CLI's words. The session picker's
+  row for a pipeline run carries its source — `pipeline · schedule <id>`, `pipeline · event
+  <plugin>/<rule>`, `pipeline · plugin <name>`, `pipeline · you` — and the run's title is its
+  pipeline beside that trigger. A plugin's `manifest.pipelines` and
+  `host.services.pipelines.run`/`canRun` are additive (`HOST_API` stays 4).
+
 - **The unfolded head strip stands on the panel ground and is not dimmed.** It reads as
   the block it is (where the session is, the screens, the session's details) instead of
   quiet chrome, one blank row under it keeps it off the conversation, and the `· on screen`
