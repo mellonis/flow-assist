@@ -14,7 +14,7 @@ function pipe(name: string, opts: {
   args?: Record<string, ArgSpec>;
 } = {}): PipelineEntry {
   const agent = opts.agent ?? 'helper';
-  if (opts.broken !== undefined) return { name, agent, broken: opts.broken };
+  if (opts.broken !== undefined) return { name, agent, broken: opts.broken, ...(opts.origin ? { origin: opts.origin } : {}) };
   return {
     name,
     agent,
@@ -143,9 +143,12 @@ test('the filter narrows rows on every keystroke and Esc clears it before closin
   r = step(r.state, 'escape', data);
   expect(r.intent).toEqual({ kind: 'close' });
 
-  // Backspace edits the filter as well.
+  // Backspace edits the filter as well, as the named key or the control character.
   const back = step({ ...start, filter: 'be' }, 'backspace', data);
   expect(back.state.filter).toBe('b');
+  const ctrlBack = step({ ...start, filter: 'be' }, { char: '\b' }, data);
+  expect(ctrlBack.state.filter).toBe('b');
+  expect(ctrlBack.state.cursor).toBe(0);
 });
 
 test('an empty tab says what makes one; an empty scope says N off', () => {
@@ -197,6 +200,34 @@ test('e/p on a pipeline disabled in its file refuses and says off in the file', 
   const schE = step(schOff, 'e', schData);
   expect(schE.intent).toBeUndefined();
   expect(schE.state.notice).toContain('off in the file');
+
+  // A schedule entry the person paused resumes on e and pauses on p; a live one pauses on
+  // p and says it is already on for e.
+  const pausedData = dataOf({ schedules: [sched('daily', 'nightly', { every: '1h', off: 'you' })] });
+  const pausedStart = openDesk('schedules', pausedData);
+  expect(deskRows(pausedStart, pausedData)).toEqual([]);
+  const pausedOff = step(pausedStart, 'tab', pausedData).state;
+  expect(step(pausedOff, 'e', pausedData).intent).toEqual({ kind: 'toggle', tab: 'schedules', id: 'daily', on: true });
+  expect(step(pausedOff, 'p', pausedData).intent).toBeUndefined();
+  const liveData = dataOf({ schedules: [sched('daily', 'nightly', { every: '1h' })] });
+  const liveStart = openDesk('schedules', liveData);
+  expect(step(liveStart, 'p', liveData).intent).toEqual({ kind: 'toggle', tab: 'schedules', id: 'daily', on: false });
+  const liveE = step(liveStart, 'e', liveData);
+  expect(liveE.intent).toBeUndefined();
+  expect(liveE.state.notice).toContain('already on');
+
+  // A trigger binding resumes on e and pauses on p; a paused one refuses p with a notice
+  // naming the key that resumes it.
+  const trgData = dataOf({ triggers: [trigger('build', ['nightly'])] });
+  const trgStart = openDesk('triggers', trgData);
+  expect(step(trgStart, 'p', trgData).intent).toEqual({ kind: 'toggle', tab: 'triggers', id: 'build', on: false });
+  expect(step(trgStart, 'e', trgData).intent).toBeUndefined();
+  const pausedTrg = dataOf({ triggers: [trigger('build', ['nightly'], { paused: true })] });
+  const pausedTrgOff = step(openDesk('triggers', pausedTrg), 'tab', pausedTrg).state;
+  expect(step(pausedTrgOff, 'e', pausedTrg).intent).toEqual({ kind: 'toggle', tab: 'triggers', id: 'build', on: true });
+  const pausedP = step(pausedTrgOff, 'p', pausedTrg);
+  expect(pausedP.intent).toBeUndefined();
+  expect(pausedP.state.notice).toContain('already paused');
 });
 
 test('^X ^X on an entry outside the person files refuses with the file to edit', () => {
@@ -214,9 +245,12 @@ test('^X ^X on an entry outside the person files refuses with the file to edit',
   expect(refused.state.notice).toContain(sharedPath);
   expect(refused.state.armed).toBeUndefined();
 
-  // Another key disarms the first press.
+  // Another key disarms the first press — a move, or Esc.
   const disarmed = step(armed.state, 'down', sharedData);
   expect(disarmed.state.armed).toBeUndefined();
+  const escDisarmed = step(armed.state, 'escape', sharedData);
+  expect(escDisarmed.state.armed).toBeUndefined();
+  expect(step(escDisarmed.state, 'remove', sharedData).intent).toBeUndefined();
 
   // A person's own definition is removed; a plugin's refuses with its file.
   const mine = dataOf({ pipelines: [pipe('mine')] });
@@ -232,7 +266,8 @@ test('^X ^X on an entry outside the person files refuses with the file to edit',
   expect(pluginRefused.state.notice).toContain(pluginPath);
 
   // A schedule entry in another file refuses naming that file; the binding in the
-  // person's config is removed.
+  // person's config is removed. (A legacy fixture: `ScheduleEntryRow.origin` is typed
+  // person-only today, so a foreign origin is cast in.)
   const foreign = {
     ...sched('s1', 'mine'),
     origin: { kind: 'project', path: '/work/team/schedules.yaml' },
@@ -374,4 +409,93 @@ test('pure: deskRows and deskStep leave their inputs alone and keep the cursor o
   expect(shrunk.cursor).toBeLessThan(deskRows(shrunk, three).length);
   const clamped = step(c, 'down', dataOf({ pipelines: [pipe('one')] }));
   expect(clamped.state.cursor).toBe(0);
+});
+
+test('a broken person pipeline is removable; a broken project or plugin one names its file', () => {
+  const personPath = '/state/pipelines/bad-person.yaml';
+  const personData = dataOf({
+    pipelines: [pipe('bad-person', { broken: 'agent: is required', origin: { kind: 'person', path: personPath } })],
+  });
+  const personStart = openDesk('pipelines', personData);
+  expect(personStart.notice).toBe('');
+  const personRow = deskRows(personStart, personData)[0]!;
+  expect(personRow.broken).toBe('agent: is required');
+  const armed = step(personStart, 'remove', personData).state;
+  expect(armed.armed).toBe('bad-person');
+  expect(step(armed, 'remove', personData).intent).toEqual({ kind: 'remove', tab: 'pipelines', id: 'bad-person' });
+
+  // A broken project definition refuses, naming the file to fix or remove.
+  const projectPath = '/work/alpha/.flow-assist/pipelines/bad-project.yaml';
+  const projectData = dataOf({
+    project: null,
+    pipelines: [{ name: 'bad-project', broken: 'unknown key "name"', origin: { kind: 'project', path: projectPath } }],
+  });
+  const projectStart = openDesk('pipelines', projectData);
+  // A broken entry has no definition, so no file says `disabled: true`: it is not off.
+  expect(deskRows(projectStart, projectData).map((r) => r.id)).toEqual(['bad-project']);
+  const projectArmed = step(projectStart, 'remove', projectData).state;
+  const projectRefused = step(projectArmed, 'remove', projectData);
+  expect(projectRefused.intent).toBeUndefined();
+  expect(projectRefused.state.notice).toContain(projectPath);
+
+  // A broken plugin definition refuses the same way, naming its file.
+  const pluginPath = '/plugins/ops/pipelines/ops-pipe.yaml';
+  const pluginData = dataOf({
+    pipelines: [{ name: 'ops/bad', broken: 'bad file: the document is not a mapping', origin: { kind: 'plugin', path: pluginPath, plugin: 'ops' } }],
+  });
+  const pluginArmed = step(openDesk('pipelines', pluginData), 'remove', pluginData).state;
+  const pluginRefused = step(pluginArmed, 'remove', pluginData);
+  expect(pluginRefused.intent).toBeUndefined();
+  expect(pluginRefused.state.notice).toContain(pluginPath);
+});
+
+test('r on a broken or off pipeline refuses with the reason; a spent entry says so; event keys match whole', () => {
+  const broken = dataOf({ pipelines: [pipe('bad', { broken: 'agent: is required' })] });
+  const brokenR = step(openDesk('pipelines', broken), 'r', broken);
+  expect(brokenR.intent).toBeUndefined();
+  expect(brokenR.state.notice).toContain('broken');
+
+  const offData = dataOf({ pipelines: [pipe('off-file', { disabled: true })] });
+  const offR = step(openDesk('pipelines', offData), 'tab', offData).state;
+  const offRStep = step(offR, 'r', offData);
+  expect(offRStep.intent).toBeUndefined();
+  expect(offRStep.state.notice).toContain('off in the file');
+
+  // A spent one-shot shows no next run and says it is spent.
+  const spentData = dataOf({ schedules: [sched('once', 'nightly', { at: '2027-01-01T09:00:00.000Z', nextAt: null, spent: true })] });
+  const spentRow = deskRows(openDesk('schedules', spentData), spentData)[0]!;
+  expect(spentRow.nextAt).toBeNull();
+  expect(spentRow.detail).toContain('next run: spent');
+
+  // A rule named `build:sub` matches a run whose event key is exactly `build:sub`, never
+  // one whose key is `sub` on a plugin named `ops:build`.
+  const runs = {
+    nightly: [
+      run('nightly', '2027-01-02T09:00:00.000Z', { sourceKey: 'event:ops:build:sub' }),
+      run('nightly', '2027-01-01T09:00:00.000Z', { sourceKey: 'event:ops:build' }),
+    ],
+  };
+  const trgData = dataOf({ triggers: [trigger('sub', ['nightly']), trigger('build:sub', ['nightly'])], runs });
+  const ruleRows = deskRows(openDesk('triggers', trgData), trgData);
+  const sub = ruleRows.find((r) => r.id === 'sub')!;
+  const compound = ruleRows.find((r) => r.id === 'build:sub')!;
+  expect(sub.runs?.map((r) => r.startedAt)).toEqual(['2027-01-02T09:00:00.000Z']);
+  expect(sub.detail).toContain('plugin: ops:build');
+  expect(compound.runs).toEqual([]);
+});
+
+test('the current project is drawn first; a null or no-project group always sorts last', () => {
+  const alpha = '/work/alpha';
+  const data = dataOf({
+    project: null,
+    pipelines: [
+      pipe('global-pipe', { origin: { kind: 'plugin', path: '/plugins/ops/pipelines/g.py', plugin: 'ops' } }),
+      pipe('alpha-pipe', { origin: { kind: 'project', path: `${alpha}/.flow-assist/pipelines/alpha-pipe.yaml` } }),
+    ],
+  });
+  // Even with `project: null` explicitly beside project-level rows, the no-project group
+  // is last — never drawn first as the "current" group.
+  expect(deskGroups(openDesk('pipelines', data), data).map((g) => g.project)).toEqual([alpha, null]);
+  const other = dataOf({ ...data, project: '/work/beta' });
+  expect(deskGroups(openDesk('pipelines', other), other).map((g) => g.project)).toEqual([alpha, null]);
 });

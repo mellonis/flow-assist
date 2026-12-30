@@ -10,7 +10,7 @@
 // speak only of those.
 import path from 'node:path';
 import { keyGlyph } from '../playback/keys.js';
-import type { PipelineEntry } from './pipeline-defs.js';
+import type { PipelineEntry, PipelineOrigin } from './pipeline-defs.js';
 import type { ScheduleEntryRow } from './schedule-file.js';
 import type { RunRow, TriggerRow } from '../server/protocol.js';
 
@@ -19,8 +19,9 @@ export type DeskScope = 'on' | 'off' | 'all';
 
 // What the desk has read: the definitions (project-level ones only for a project the
 // desk knows), the person's schedule entries, the person's config bindings, and the runs
-// by pipeline name. `project` names the current project for the grouping; when absent the
-// desk uses the project the project-level definitions came from. `disabled` carries the
+// by pipeline name. `project` is the source of truth for the current project (the group
+// drawn first); a caller that leaves it undefined gets the fallback — the project the
+// project-level definitions came from, when they name one. `disabled` carries the
 // person's own lists (`pipelines.disabled`, `schedules.disabled`); a schedule entry may
 // also carry its own `off` mark.
 export interface DeskData {
@@ -116,10 +117,14 @@ function newestFirst(runs: readonly RunRow[] | undefined): RunRow[] {
 const paramsText = (params: Record<string, string>): string =>
   Object.entries(params).map(([name, value]) => `${name}=${value}`).join(' ');
 
+// Where a definition was read from: on `def.origin` for a working entry, on `origin` for
+// a broken one (a broken entry has no `def`).
+const originOf = (entry: PipelineEntry): PipelineOrigin | undefined => entry.def?.origin ?? entry.origin;
+
 // The project a project-level definition belongs to: its file sits at
 // `<project>/.flow-assist/pipelines/<name>.yaml`.
 function pipelineProject(entry: PipelineEntry): string | null {
-  const origin = entry.def?.origin;
+  const origin = originOf(entry);
   if (!origin || origin.kind !== 'project') return null;
   const pipelinesDir = path.dirname(origin.path);
   const flowDir = path.dirname(pipelinesDir);
@@ -221,7 +226,7 @@ function scheduleRows(data: DeskData): DeskRow[] {
     const detail = [
       `pipeline: ${entry.pipeline}`,
       `zone: ${entry.timezone ?? '—'}`,
-      `next run: ${nextAt ?? '—'}`,
+      `next run: ${entry.spent === true ? 'spent' : nextAt ?? '—'}`,
       `last outcome: ${last ? `${outcomeOf(last)} — ${triggerOf(last.sourceKey)}` : '—'}`,
       ...(off === 'you' ? ['paused'] : []),
       ...offDetail(off),
@@ -240,13 +245,20 @@ function scheduleRows(data: DeskData): DeskRow[] {
   });
 }
 
-// The runs an event rule raised: the event's source key ends with the rule's name.
+// The key an event's source key names: `event:<plugin>:<key>` cut at its last colon, so a
+// key that itself holds a colon compares whole.
+function eventKeyOf(sourceKey: string): string | null {
+  if (!sourceKey.startsWith('event:')) return null;
+  const rest = sourceKey.slice('event:'.length);
+  const at = rest.lastIndexOf(':');
+  return at < 0 ? null : rest.slice(at + 1);
+}
+
+// The runs an event rule raised: the event's own key equals the rule's name.
 function triggerEventRuns(trigger: TriggerRow, data: DeskData): RunRow[] {
   const all: RunRow[] = [];
   for (const name of trigger.pipelines) all.push(...(data.runs[name] ?? []));
-  const matched = all.filter(
-    (run) => run.sourceKey.startsWith('event:') && run.sourceKey.endsWith(`:${trigger.rule}`),
-  );
+  const matched = all.filter((run) => eventKeyOf(run.sourceKey) === trigger.rule);
   return newestFirst(matched);
 }
 
@@ -355,12 +367,14 @@ export function deskGroups(state: DeskState, data: DeskData): DeskGroup[] {
     if (list) list.push(row);
     else by.set(key, [row]);
   }
+  // The current project first (never the no-project group: that one always sorts last),
+  // then the other projects by name, then the person/plugin rows.
   const order: Array<string | null> = [];
-  if (by.has(current)) order.push(current);
+  if (current !== null && by.has(current)) order.push(current);
   for (const project of [...by.keys()].filter((k): k is string => k !== null && k !== current).sort()) {
     order.push(project);
   }
-  if (current !== null && by.has(null)) order.push(null);
+  if (by.has(null)) order.push(null);
   return order.map((project) => ({ project, rows: by.get(project)! }));
 }
 
@@ -410,11 +424,12 @@ function removeRefusal(row: DeskRow, data: DeskData): string | null {
   if (row.tab === 'pipelines') {
     const entry = data.pipelines.find((p) => p.name === row.id);
     if (!entry) return null;
-    if (!entry.def?.origin) {
-      return `the pipeline «${entry.name}» has no readable definition — fix it in its file to remove it`;
+    const origin = originOf(entry);
+    if (!origin) {
+      return `the pipeline «${entry.name}» is not in the person files — fix it or remove it in its own file`;
     }
-    if (entry.def.origin.kind !== 'person') {
-      return `the pipeline «${entry.name}» is not in the person files — edit ${entry.def.origin.path} to remove it`;
+    if (origin.kind !== 'person') {
+      return `the pipeline «${entry.name}» is not in the person files — fix it or remove it in ${origin.path}`;
     }
     return null;
   }
@@ -460,9 +475,9 @@ export function deskStep(state: DeskState, key: DeskKey, data: DeskData): { stat
   const row = rows[cursor];
 
   const settle = (patch: Partial<DeskState>, extra: { notice?: string; intent?: DeskIntent } = {}): { state: DeskState; intent?: DeskIntent } => {
-    const merged: DeskState = { ...cleared, ...patch, notice: extra.notice ?? '' };
-    const nextState: DeskState = { ...merged, notice: extra.notice ?? statusNote(merged, data) };
-    return extra.intent ? { state: nextState, intent: extra.intent } : { state: nextState };
+    const merged: DeskState = { ...cleared, ...patch };
+    const next: DeskState = { ...merged, notice: extra.notice ?? statusNote(merged, data) };
+    return extra.intent ? { state: next, intent: extra.intent } : { state: next };
   };
 
   if (key === 'up') return settle({ cursor: Math.max(0, cursor - 1) });

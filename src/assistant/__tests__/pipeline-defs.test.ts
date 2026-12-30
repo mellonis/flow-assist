@@ -81,7 +81,7 @@ test('a name that is not the grammar is refused when the file is read', () => {
   const w = world();
   const file = projectFile(w, 'Bad Name', doc('a'));
   const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
-  expect(found.pipelines).toEqual([{ name: 'Bad Name', broken: expect.stringContaining('is not a pipeline name') }]);
+  expect(found.pipelines).toEqual([{ name: 'Bad Name', broken: expect.stringContaining('is not a pipeline name'), origin: { kind: 'project', path: file } }]);
   expect(found.pipelines[0]!.def).toBeUndefined();
   expect(found.errors).toEqual([{ path: file, message: expect.stringContaining('is not a pipeline name') }]);
 });
@@ -90,7 +90,7 @@ test('name: inside the document is an unknown key', () => {
   const w = world();
   projectFile(w, 'x', 'name: x\nagent: a\n');
   const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
-  expect(found.pipelines).toEqual([{ name: 'x', agent: 'a', broken: 'unknown key "name"' }]);
+  expect(found.pipelines).toEqual([{ name: 'x', agent: 'a', broken: 'unknown key "name"', origin: { kind: 'project', path: path.join(w.proj, '.flow-assist', 'pipelines', 'x.yaml') } }]);
   expect(found.errors).toHaveLength(1);
 });
 

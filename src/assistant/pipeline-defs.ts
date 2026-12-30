@@ -54,12 +54,14 @@ export interface PipelineDef {
 // name and says why, so it is listed and never started. `agent` is the agent the document
 // named, on a working entry and a broken one alike, so a broken definition still says
 // which agent file it meant; absent when the document names none or is refused before its
-// text is read.
+// text is read. A working entry carries its origin on `def.origin`; a broken one carries
+// it here, so a reader still knows which file (and which source) the entry came from.
 export interface PipelineEntry {
   name: string;
   agent?: string;
   def?: PipelineDef;
   broken?: string;
+  origin?: PipelineOrigin;
 }
 // A definition document as a writer takes it: the keys the reader knows, and no others.
 // The pipeline's name is the file's basename, so it is not a field.
@@ -119,7 +121,7 @@ export function findPipelines({
     const base = path.basename(file);
     const bare = base.endsWith('.yaml') ? base.slice(0, -'.yaml'.length) : base;
     const name = origin.kind === 'plugin' ? `${origin.plugin}/${bare}` : bare;
-    const bad = (reason: string): PipelineEntry => { report(file, reason); return { name, broken: reason }; };
+    const bad = (reason: string): PipelineEntry => { report(file, reason); return { name, broken: reason, origin }; };
     if (!base.endsWith('.yaml') || !AGENT_NAME.test(bare)) return bad(`the file name «${base}» is not a pipeline name — letters, digits and - before .yaml`);
     let text: string;
     try {
@@ -134,13 +136,13 @@ export function findPipelines({
     if (!parsed.ok) return bad(`bad file: ${parsed.error}`);
     const agent = agentTextOf(parsed.value);
     const read = readDef(parsed.value, name, origin);
-    if (!read.ok) { report(file, read.reason); return { name, ...(agent !== undefined ? { agent } : {}), broken: read.reason }; }
+    if (!read.ok) { report(file, read.reason); return { name, ...(agent !== undefined ? { agent } : {}), broken: read.reason, origin }; }
     // The specs' own rules — a pattern that compiles, an enum and a default that fit the
     // type — are the argument checks' word; an argument that breaks them is broken here,
     // when the files are read, not at launch. The agreement with the agent file's `params`
     // needs the agent file, which this module does not resolve.
     const fault = checkArgSpecs(read.def.args);
-    if (fault !== null) { report(file, fault); return { name, ...(agent !== undefined ? { agent } : {}), broken: fault }; }
+    if (fault !== null) { report(file, fault); return { name, ...(agent !== undefined ? { agent } : {}), broken: fault, origin }; }
     return { name, ...(agent !== undefined ? { agent } : {}), def: read.def };
   };
   const yamlFiles = (dir: string): string[] => {
