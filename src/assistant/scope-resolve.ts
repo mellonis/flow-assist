@@ -1,0 +1,206 @@
+// Scope resolution: an include chain flattened into one ResolvedScope (issue #185). A scope
+// is composition, not a prompt: `include` names other scopes, walked depth-first in the
+// order they are written, the including file itself last. The chain merges field by field:
+//
+// - `tools` and `drop` are sets: the union of every scope in the chain plus the file's own,
+//   then a scope's `exclude` removes from the set that scope resolves — a tool a parent
+//   brought in and one the file itself lists alike. An `exclude` item is a tool name or a
+//   prompt part; an item that is both (`memory`) leaves both sets.
+// - `skills`, `model`, `auto` and `writes` are last-wins: the last scope in the chain that
+//   states one, the file itself last.
+// - `global` and `bare` are built-ins, not files: `global` allows every tool, has
+//   `skills: preload` and drops nothing; `bare` allows no tool, has `skills: none` and
+//   drops every part. A scope whose `include` is absent or empty is `bare` plus its own
+//   keys: each field no scope in the chain states takes bare's value.
+//
+// A cycle in `include` answers a readable error naming the chain it walked and the file
+// the cycle was found at — never a hang; a name no place offers answers
+// `scope "x" is not found`. Scope names resolve across the whole FoundScopes: one
+// namespace, project > person > plugin, and a shadowed scope is never resolved by its
+// plain name.
+//
+// `tools` encodes the tool set of the run: tool names as the model sees them (bare, or
+// `plugin:name`), `*` for every tool (what `global` allows), and `!<name>` for a tool
+// removed from that every-tool set by the chain's `exclude`. A list without `*` is exactly
+// its names; an empty list allows no tool.
+//
+// `preload` is the skill names to preload into the prompt. A scope names no skills, so the
+// resolver leaves the list empty; the caller fills the agent file's own `skills:` list when
+// the resolved mode is `preload`.
+import type { AgentAuto } from './agent-file.js';
+import type { TaskWrites } from './conversation-types.js';
+import { DROP_PARTS, type DropPart, type Scope, type SkillsMode } from './scope-file.js';
+import { resolveScopeName, type FoundScopes } from './scope-find.js';
+
+// The marker in `ResolvedScope.tools` standing for every tool.
+export const ALL_TOOLS = '*';
+
+export interface ResolvedScope {
+  name: string;
+  tools: string[];
+  skills: SkillsMode;
+  preload: string[];
+  drop: DropPart[];
+  model?: string;
+  auto: AgentAuto | null;
+  writes: TaskWrites | null;
+}
+
+// The two built-ins, for tests and for a caller that compares a resolution to one of them.
+export const GLOBAL_SCOPE: ResolvedScope = {
+  name: 'global',
+  tools: [ALL_TOOLS],
+  skills: 'preload',
+  preload: [],
+  drop: [],
+  auto: null,
+  writes: null,
+};
+export const BARE_SCOPE: ResolvedScope = {
+  name: 'bare',
+  tools: [],
+  skills: 'none',
+  preload: [],
+  drop: [...DROP_PARTS],
+  auto: null,
+  writes: null,
+};
+
+export type ScopeResolution = { ok: true; scope: ResolvedScope } | { ok: false; message: string };
+
+// What the chain holds so far. `null` marks a field no scope in the chain has stated, so a
+// nested scope that states nothing never overrides an earlier one with a default.
+interface State {
+  all: boolean; // a scope in the chain allows every tool
+  names: string[]; // tool names allowed, in the order they were met
+  not: string[]; // tool names removed from the every-tool set
+  drop: DropPart[] | null;
+  skills: SkillsMode | null;
+  model?: string;
+  auto: AgentAuto | null;
+  writes: TaskWrites | null;
+}
+
+const emptyState = (): State => ({ all: false, names: [], not: [], drop: null, skills: null, auto: null, writes: null });
+
+const add = <T>(list: T[], item: T): void => { if (!list.includes(item)) list.push(item); };
+const remove = <T>(list: T[], item: T): void => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1); };
+
+// Merge a resolved state into the one being built.
+function absorb(into: State, from: State): void {
+  if (from.all) into.all = true;
+  for (const n of from.names) add(into.names, n);
+  for (const n of from.not) add(into.not, n);
+  if (from.drop !== null) {
+    if (into.drop === null) into.drop = [];
+    for (const p of from.drop) add(into.drop, p);
+  }
+  if (from.skills !== null) into.skills = from.skills;
+  if (from.model !== undefined) into.model = from.model;
+  if (from.auto !== null) into.auto = from.auto;
+  if (from.writes !== null) into.writes = from.writes;
+}
+
+// One scope's own stated fields, with no inherited default.
+function ownState(s: Scope): State {
+  const st = emptyState();
+  if (s.tools !== null) for (const t of s.tools) add(st.names, t);
+  if (s.drop !== null) st.drop = s.drop === 'all' ? [...DROP_PARTS] : [...s.drop];
+  st.skills = s.skills;
+  if (s.model !== undefined) st.model = s.model;
+  st.auto = s.auto;
+  st.writes = s.writes;
+  return st;
+}
+
+// A built-in as a state: `global` and `bare` both state their drop and skills.
+function builtinState(name: 'global' | 'bare'): State {
+  const st = emptyState();
+  if (name === 'global') {
+    st.all = true;
+    st.skills = GLOBAL_SCOPE.skills;
+    st.drop = [];
+  } else {
+    st.skills = BARE_SCOPE.skills;
+    st.drop = [...DROP_PARTS];
+  }
+  return st;
+}
+
+// `exclude` removes from the resolved sets: from the tools (a name, or from the every-tool
+// set) and from the drop parts when the item is one. A drop set nothing has stated is the
+// bare one — every part — before the removal.
+function applyExclude(st: State, exclude: readonly string[]): void {
+  for (const item of exclude) {
+    remove(st.names, item);
+    if (st.all) add(st.not, item);
+    if ((DROP_PARTS as readonly string[]).includes(item)) {
+      if (st.drop === null) st.drop = [...DROP_PARTS];
+      remove(st.drop, item as DropPart);
+    }
+  }
+}
+
+// The file a scope id stands for, for an error that names it.
+function scopePath(id: string, found: FoundScopes): string | null {
+  const s = found.scopes.find((x) => x.id === id);
+  return s && s.path ? s.path : null;
+}
+
+// Resolve one scope and its includes into the accumulated state. `seen` is the chain being
+// walked above this scope.
+function walk(id: string, found: FoundScopes, seen: readonly string[]): { ok: true; state: State } | { ok: false; message: string } {
+  const at = seen.indexOf(id);
+  if (at >= 0) {
+    const chain = [...seen.slice(at), id].join(' → ');
+    const file = scopePath(seen[seen.length - 1]!, found);
+    return { ok: false, message: `include cycle: ${chain}${file ? ` — at ${file}` : ''}` };
+  }
+  if (id === 'global' || id === 'bare') return { ok: true, state: builtinState(id) };
+  const named = resolveScopeName(id, found);
+  if (!named.ok) {
+    return { ok: false, message: named.reason === 'unknown' ? `scope "${id}" is not found` : named.message };
+  }
+  const scope = named.scope;
+  if (scope.source.kind === 'builtin') return { ok: true, state: builtinState(scope.name as 'global' | 'bare') };
+
+  const st = emptyState();
+  for (const inc of scope.include) {
+    const child = walk(inc, found, [...seen, id]);
+    if (!child.ok) return child;
+    absorb(st, child.state);
+  }
+  absorb(st, ownState(scope));
+  applyExclude(st, scope.exclude);
+  return { ok: true, state: st };
+}
+
+// The state as a ResolvedScope: a field no scope in the chain states takes bare's value.
+function finalize(name: string, st: State): ResolvedScope {
+  const tools: string[] = [];
+  if (st.all) {
+    tools.push(ALL_TOOLS);
+    for (const n of st.not) if (!st.names.includes(n)) tools.push(`!${n}`);
+  } else {
+    for (const n of st.names) add(tools, n);
+  }
+  return {
+    name,
+    tools,
+    skills: st.skills ?? BARE_SCOPE.skills,
+    preload: [],
+    drop: st.drop ?? [...DROP_PARTS],
+    ...(st.model !== undefined ? { model: st.model } : {}),
+    auto: st.auto,
+    writes: st.writes,
+  };
+}
+
+// Resolve the scope `id` — a name, `<plugin>/<name>`, or a built-in — with its include
+// chain. `opts.seen` is the chain a caller is already walking (a cycle check).
+export function resolveScope(id: string, found: FoundScopes, opts: { seen?: readonly string[] } = {}): ScopeResolution {
+  const name = id.trim();
+  const r = walk(name, found, opts.seen ?? []);
+  if (!r.ok) return r;
+  return { ok: true, scope: finalize(name, r.state) };
+}
