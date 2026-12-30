@@ -21,6 +21,7 @@ const body = (skill: string): string => skill.replace(/^---\n[\s\S]*?\n---\n/, '
 
 // A heading name as the page writes it and as a skill cites it: backticks dropped,
 // whitespace collapsed to single spaces (a citation may wrap across lines), lower case.
+// Both sides lower-case: the comparison is case-insensitive on purpose.
 const normalise = (heading: string): string => heading.replace(/`/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 const sectionsOf = (doc: 'plugins.md' | 'usage.md'): string[] =>
@@ -50,13 +51,20 @@ describe('the authoring skills', () => {
   });
 
   test('a skill bound to usage.md that cites a missing heading fails, naming the page', () => {
-    const text = ['---', 'name: fabricated', '---', '', 'A route into docs/usage.md: «§ Agent files» and «§ Not a heading».', ''].join('\n');
+    const text = ['---', 'name: fabricated', '---', '', 'A route into docs/usage.md: «§ Agent files», «§ Agent file» and «§ Not a heading».', ''].join('\n');
     const missing = missingCitations(text, sectionsOf('usage.md'), 'a fabricated skill', 'usage.md');
-    expect(missing).toEqual(['a fabricated skill cites «Not a heading», missing in docs/usage.md']);
+    // «§ Agent file» is a proper substring of the real heading `### Agent files`: a
+    // substring match accepts it, the exact heading match rejects it.
+    expect(missing).toEqual([
+      'a fabricated skill cites «Agent file», missing in docs/usage.md',
+      'a fabricated skill cites «Not a heading», missing in docs/usage.md',
+    ]);
   });
 
   test('reads a citation wrapped across lines as one heading', () => {
     const text = 'See «§ Where the files\n  are» in docs/usage.md.\n';
+    // The capture itself, so a regex that stops at the newline fails here.
+    expect(citationsIn(text).map((c) => c.name)).toEqual(['where the files are']);
     expect(missingCitations(text, sectionsOf('usage.md'), 'a fabricated skill', 'usage.md')).toEqual([]);
   });
 
