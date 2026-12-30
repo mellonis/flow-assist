@@ -5,6 +5,19 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A sticky head strip above the chat (#191).** The where-line (`"title" · last 16:36 ·
+  ~/project`) is one row pinned above the transcript instead of a note row glued to the
+  first `·` line; the notes that only carried facts — `model:`, `Project instructions:`,
+  `now in`, `Conversation cleared.` — stop being transcript rows and live under it. A click
+  on the row, or the `i` key (`keys.headInfo`), unfolds the strip: an `on screen` group
+  listing what the plugins' `chatContext` reports now, the current one marked, then the
+  details (model, project, shell, instructions, memory). A click on an `on screen` row
+  focuses that screen — a canvas (`canvas:show` with its id) or a plugin's declared
+  screen — through the host's screens service. A `chatContext` item may now carry an
+  optional `focus: { screen, params }` handle (additive, `HOST_API` stays 4; the canvas
+  plugin 0.6.0, eas 0.4.0 and debt 0.7.0 ship it, and debt's ledger is now a declared
+  screen `ui_open("debt")` can open). The frame border is back to `ƒ Flow Assist (model)`.
+
 - **Scopes: a named lens on what a run sees (#185).** A scope file — project
   `.flow-assist/scopes/*.md`, person `~/.config/flow-assist/scopes/*.md`, or a plugin's
   `manifest.scopes`, named `<plugin>/<name>` — is a header and no body, with `description`,
