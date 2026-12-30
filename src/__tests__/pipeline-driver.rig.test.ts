@@ -58,7 +58,7 @@ const spec = (agent: string, project: string, dedupeKey: string): PipelineLaunch
 // The person started the file once, for these bytes: the record a schedule, an event or a
 // plugin may launch under. Those doors never write it themselves.
 function trust(rig: Rig, name: string): void {
-  const hit = resolveAgent(name, findAgents({ config: rig.config as never, cwd: rig.root, plugins: [] }));
+  const hit = resolveAgent(name, findAgents({ config: rig.config as Parameters<typeof findAgents>[0]['config'], cwd: rig.root, plugins: [] }));
   if (!hit.ok) throw new Error(hit.message);
   if (!recordAgentStart(hit.agent)) throw new Error(`could not record trust for @${name}`);
 }
@@ -359,7 +359,8 @@ test('the run row carries pipeline, sessionId and the trigger it came from', asy
   const out = driverOn(rig).launch({
     ...spec('rig-named', rig.root, 'rig-named-1'),
     source: { kind: 'schedule', id: 'morning-digest' },
-    pipeline: 'release-notes',
+    // Spaces around the name are the door's formatting, never part of the pipeline's name.
+    pipeline: '  release-notes  ',
   });
   if ('refused' in out) throw new Error(out.refused);
   await rig.until(() => readRuns('schedule:morning-digest').some((r) => r.dedupeKey === 'rig-named-1'));
@@ -429,6 +430,24 @@ test('a launch with no project starts in the shell default and reads no project 
   await rig.until(() => model.requests.length > 0);
   expect(JSON.stringify(rig.requests[0])).not.toContain('RIG-PROJECT-RULES');
   await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-no-project-1'));
+  // The session belongs to no project: its record carries `project: null`, and its file
+  // sits at the top level of the sessions directory, not under a project's mirror.
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  expect(rig.sessionFile(out.sessionId)!.project).toBeNull();
+  expect(c.currentProject()).toBeNull();
+});
+
+test('a launch with a project records that project on its session', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'with a project' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-with-project');
+
+  const out = driverOn(rig).launch(spec('rig-with-project', rig.root, 'rig-with-project-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-with-project-1'));
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  expect(rig.sessionFile(out.sessionId)!.project).toBe(rig.root);
 });
 
 test('a launch naming a project outside shell.roots still refuses by name', () => {

@@ -29,6 +29,7 @@ import { capItems, cleanItem, screenNonce, type ContextItem } from './screen-con
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
 import { appendRun, dedupePath, latestRun, readDedupe, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
+import { projectHere } from './conversation-session.js';
 import { RECOVERY_MESSAGE, recoverPipelines } from './pipeline-recovery.js';
 import { inModelShell } from '../config/load.js';
 import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
@@ -106,10 +107,10 @@ export function sourceLabel(source: PipelineSource): string {
   }
 }
 
-// The pipeline a launch names, as its claim and its row keep it: the key when the door
-// gave a name (not blank), nothing at all when it did not.
+// The pipeline a launch names, as its claim and its row keep it: the trimmed name when the
+// door gave one (not blank), nothing at all when it did not.
 const pipelineField = (spec: PipelineLaunchSpec): { pipeline?: string } =>
-  (typeof spec.pipeline === 'string' && spec.pipeline.trim() ? { pipeline: spec.pipeline } : {});
+  (typeof spec.pipeline === 'string' && spec.pipeline.trim() ? { pipeline: spec.pipeline.trim() } : {});
 
 // The project a launch starts in, resolved by its real path and held to the shell's roots:
 // a path that is not a directory the shell may start in is a bad project, named as one. A
@@ -597,8 +598,13 @@ export class PipelineRuns {
     c.caughtUp = spec.caughtUp === true;
     // The project is where the run's shell starts, so the session belongs there and its
     // own instructions (AGENTS.md) are read from it. A launch that names no project leaves
-    // the shell in its default directory and reads no project's instructions.
+    // the shell in its default directory and reads no project's instructions; its session
+    // belongs to no project at all. `inheritedProject` is the one lever `ensureSessionId`
+    // reads instead of the shell's directory, so a named project keeps the project the
+    // shell's directory is in (a repository inside it, or the directory itself) and a
+    // missing one records `null`.
     if (project) c.shell.setCwd(project);
+    c.inheritedProject = project === null ? null : projectHere(c);
     const sessionId = c.ensureSessionId();
     const role = scope?.model
       ? resolveModelRef(config.ai, parseModelRef(scope.model), c.providerOf())

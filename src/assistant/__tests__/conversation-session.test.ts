@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
 import { shellRoots } from '../shell.ts';
-import { journalRowsTo, snapshotSession } from '../conversation-session.ts';
+import { journalRowsTo, projectHere, snapshotSession } from '../conversation-session.ts';
 import { readJournal, appendJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
 import { systemPromptOf } from '../conversation-turn.ts';
@@ -250,6 +250,28 @@ test('with no sessions directory the project is still decided, and nothing is wr
   expect(c.sessionId).not.toBe('');
   expect(c.homes.size).toBe(0);
   expect(c.currentProject()).toBe(c.sessionProject);
+});
+
+test('a session takes the project the conversation was given, else the one the shell is in', () => {
+  // An ordinary conversation: its session belongs to the project `projectHere` reads off
+  // the shell's directory.
+  const ordinary = new Conversation(fakeDeps());
+  ordinary.ensureSessionId();
+  expect(ordinary.sessionProject).not.toBeNull();
+  expect(ordinary.sessionProject).toBe(projectHere(ordinary));
+
+  // A run launched without a project records none — the shell's directory is not its own.
+  const none = new Conversation(fakeDeps());
+  none.inheritedProject = null;
+  none.ensureSessionId();
+  expect(none.sessionProject).toBeNull();
+  expect(none.currentProject()).toBeNull();
+
+  // A conversation given its own project keeps that one, wherever its shell sits.
+  const named = new Conversation(fakeDeps());
+  named.inheritedProject = '/some/project';
+  named.ensureSessionId();
+  expect(named.sessionProject).toBe('/some/project');
 });
 
 test('opening a session forgets which secret variables the last one was told of', () => {

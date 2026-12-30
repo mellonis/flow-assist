@@ -59,14 +59,17 @@ export const currentProject = (c: Conversation): string | null =>
 
 // A session gets its id — and its lock — when it first has something to keep: its
 // first save, or the first thing its journal records. Its project is decided here too,
-// from where the shell is at that moment, and never again.
+// and never again: the conversation's own (`inheritedProject`) when one is set — a child
+// keeps its parent's, and a run launched without a project keeps none — else where the
+// shell is at that moment.
 export function ensureSessionId(c: Conversation): string {
   if (!c.sessionId) {
     c.sessionId = newSessionId(); c.createdAt = new Date().toISOString(); c.fingerprint = NO_FILE;
     // The project is the conversation's — its workspace and memory too — with or
     // without a sessions directory to keep it in.
     let project: string | null = null;
-    try { project = projectHere(c); } catch { /* no project — the top level */ }
+    if (c.inheritedProject !== undefined) project = c.inheritedProject;
+    else { try { project = projectHere(c); } catch { /* no project — the top level */ } }
     c.sessionProject = project;
     const dir = c.deps.sessionsDir();
     if (dir) {

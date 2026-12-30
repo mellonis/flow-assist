@@ -433,7 +433,9 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       continue;
     }
 
-    // A session with no project resumes with none, as the launch that started it ran.
+    // The project the run resumes in: the one its session recorded, which is `null` for a
+    // run launched without a project — the sweep reads `info.project` as the fallback, the
+    // same value the listing took from the session's file.
     const project = session.project ?? info.project ?? null;
     const run: RecoveryRun = {
       claim,
