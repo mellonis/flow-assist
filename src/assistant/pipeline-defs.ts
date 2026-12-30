@@ -376,13 +376,19 @@ function stringifyDoc(def: PipelineDoc): string {
 
 // One person-level definition written whole: `<host state>/pipelines/<name>.yaml`, 0600,
 // a temp beside it renamed over it, parents made. The name is held to the same grammar a
-// read holds a file's name to, and the text must parse back to the document the writer
-// was given — a document the reader would refuse is never written.
+// read holds a file's name to, and the text is run through the same reader the files are
+// read with (`readDef` and `checkArgSpecs`): a document the reader would refuse is never
+// written.
 export function writePersonPipeline(name: string, def: PipelineDoc): void {
   if (!AGENT_NAME.test(name)) throw new Error(`writePersonPipeline: «${name}» is not a pipeline name — letters, digits and - only`);
   if (typeof def.agent !== 'string' || !def.agent.trim()) throw new Error('writePersonPipeline: the definition names no agent');
+  const file = path.join(personPipelinesDir(), `${name}.yaml`);
   const text = stringifyDoc(def);
   const parsed = parseYaml(text);
-  if (!parsed.ok || !isMapping(parsed.value)) throw new Error(`writePersonPipeline: the definition did not parse back: ${parsed.ok ? 'not a mapping' : parsed.error}`);
-  writePrivate(path.join(personPipelinesDir(), `${name}.yaml`), text);
+  if (!parsed.ok) throw new Error(`writePersonPipeline: the definition did not parse back: ${parsed.error}`);
+  const read = readDef(parsed.value, name, { kind: 'person', path: file });
+  if (!read.ok) throw new Error(`writePersonPipeline: the definition would not read: ${read.reason}`);
+  const fault = checkArgSpecs(read.def.args);
+  if (fault !== null) throw new Error(`writePersonPipeline: the definition's args would not read: ${fault}`);
+  writePrivate(file, text);
 }

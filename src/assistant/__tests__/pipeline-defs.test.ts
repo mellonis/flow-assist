@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { hostStateDir } from '../../config/load.ts';
 import { AGENT_FILE_CAP } from '../agent-find.ts';
-import { findPipelines } from '../pipeline-defs.ts';
+import { findPipelines, writePersonPipeline } from '../pipeline-defs.ts';
 
 const made: string[] = [];
 const tmp = (p: string) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p))); made.push(d); return d; };
@@ -370,4 +370,54 @@ test('the files are read at each call: an edit between two calls is seen by the 
   expect(call().pipelines[0]!.def!.agent).toBe('second');
   fs.unlinkSync(file);
   expect(call().pipelines).toEqual([]);
+});
+
+test('a person definition written by writePersonPipeline reads back as written', () => {
+  const name = 'fa-written';
+  const file = path.join(hostStateDir(), 'pipelines', `${name}.yaml`);
+  try {
+    writePersonPipeline(name, {
+      agent: 'release-notes',
+      args: {
+        version: { type: 'string', required: true, pattern: '^[0-9]+[.][0-9]+$', description: 'Release version' },
+        channel: { type: 'string', required: false, default: 'stable', enum: ['stable', 'beta'] },
+        count: { type: 'number', required: false, default: 2 },
+      },
+      allow: [],
+      seed: 'start from the draft: "today"',
+    });
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    const found = findPipelines({ config: {}, cwd: null });
+    expect(found.errors).toEqual([]);
+    expect(found.pipelines.find((p) => p.name === name)!.def).toEqual({
+      name,
+      agent: 'release-notes',
+      args: {
+        version: { type: 'string', required: true, pattern: '^[0-9]+[.][0-9]+$', description: 'Release version' },
+        channel: { type: 'string', required: false, default: 'stable', enum: ['stable', 'beta'] },
+        count: { type: 'number', required: false, default: 2 },
+      },
+      allow: [],
+      disabled: false,
+      seed: 'start from the draft: "today"',
+      origin: { kind: 'person', path: file },
+    });
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+});
+
+test('writePersonPipeline refuses a name outside the pipeline grammar and a doc the reader refuses', () => {
+  for (const bad of ['../x', 'a.b', 'has space', '']) {
+    expect(() => writePersonPipeline(bad, { agent: 'a' })).toThrow('is not a pipeline name');
+  }
+  expect(() => writePersonPipeline('fa-bad', { agent: '' })).toThrow('names no agent');
+  // A pattern that does not compile is a fault checkArgSpecs names: nothing is written.
+  const file = path.join(hostStateDir(), 'pipelines', 'fa-bad.yaml');
+  try {
+    expect(() => writePersonPipeline('fa-bad', { agent: 'a', args: { n: { type: 'string', pattern: '[' } } })).toThrow('would not read');
+    expect(fs.existsSync(file)).toBe(false);
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
 });

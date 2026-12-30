@@ -3,10 +3,11 @@
 // The registry at `<host state>/pipelines/schedules.json` holds rows that name an agent
 // file, a cron line and a zone. Each distinct agent file becomes a generated person-level
 // pipeline definition (`<host state>/pipelines/<agent name>.yaml`: the agent, its
-// arguments from the rows' parameter names as optional strings, `allow: []`, and the row's
-// draftSeed as the definition's `seed`), and each row becomes a schedule entry naming that
-// pipeline, keeping its id, project, timezone, parameters and enabled flag and writing
-// `catchUp: once` explicitly. The rows' `nextAt` values seed the state file.
+// arguments matching the agent file's own `params` — `required` for every parameter the
+// file does not mark optional — `allow: []`, and the row's draftSeed as the definition's
+// `seed`), and each row becomes a schedule entry naming that pipeline, keeping its id,
+// project, timezone, parameters and enabled flag and writing `catchUp: once` explicitly.
+// The rows' `nextAt` values seed the state file.
 //
 // A successful pass writes the mark `<host state>/pipelines/schedules-migrated.json`
 // (`{ at, entries }`); a pass after the mark does nothing. A registry that cannot be read
@@ -16,7 +17,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hostStateDir } from '../config/load.js';
-import { AGENT_NAME } from './agent-file.js';
+import { AGENT_NAME, type AgentParam } from './agent-file.js';
+import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
 import { parseYaml } from './yaml-lite.js';
 import {
   entryIdFault,
@@ -47,6 +49,13 @@ export interface LegacyScheduleRow {
 export type MigrateResult =
   | { ok: true; entries: number; definitions: number }
   | { ok: false; message: string };
+
+// What resolving an agent file reads of the host: the live config (for `shell.roots`) and
+// the plugins that may offer agent files — the same pair a launch's resolution takes.
+export interface MigrationEnv {
+  config?: Record<string, unknown>;
+  plugins?: readonly PluginAgentSource[];
+}
 
 // The old registry and the once-mark, resolved through `hostStateDir()` on every call so a
 // test's temp state directory is the one a read or a write reaches.
@@ -123,7 +132,7 @@ function rowOf(raw: unknown, index: number): { ok: true; row: LegacyScheduleRow 
       ...(r.params !== undefined ? { params: r.params } : {}),
       ...(r.draftSeed !== undefined ? { draftSeed: r.draftSeed } : {}),
       enabled: r.enabled,
-      nextAt: (r.nextAt as string | null | undefined) ?? null,
+      nextAt: typeof r.nextAt === 'string' ? new Date(r.nextAt).toISOString() : null,
     },
   };
 }
@@ -201,9 +210,13 @@ function same(a: unknown, b: unknown): boolean {
   return false;
 }
 
-// What the migration writes as a definition's document: the agent, its arguments as
-// optional strings, no plugin allowed (`allow: []`) and the row's draftSeed as the seed.
-function definitionDoc(agentFile: string, args: Record<string, ArgSpec>, seed: string | undefined): PipelineDoc {
+// What the migration writes as a definition's document: the agent, its arguments matching
+// the agent file's own parameters (`required` for every parameter the file does not mark
+// optional, else `optional`), no plugin allowed (`allow: []`) and the row's draftSeed as
+// the seed.
+function definitionDoc(agentFile: string, params: readonly AgentParam[], seed: string | undefined): PipelineDoc {
+  const args: Record<string, ArgSpec> = {};
+  for (const param of params) args[param.name] = { type: 'string', required: !param.optional };
   return {
     agent: agentFile,
     ...(Object.keys(args).length > 0 ? { args } : {}),
@@ -212,29 +225,57 @@ function definitionDoc(agentFile: string, args: Record<string, ArgSpec>, seed: s
   };
 }
 
-// The definitions the rows generate, one per distinct agent file, in registry order.
-function definitionsOf(rows: readonly LegacyScheduleRow[]): Map<string, PipelineDoc> {
-  const names = new Map<string, Set<string>>();
+// The parameter list of an agent file as a comparable text: two rows naming one agentFile
+// may resolve to files with different parameters in different projects, and one definition
+// cannot match both.
+const paramsText = (params: readonly AgentParam[]): string => params.map((p) => `${p.name}${p.optional ? '?' : ''}`).join(',');
+
+// The definitions the rows generate, one per distinct agent file, in registry order. Each
+// row's agent file is resolved the way a launch resolves it — at the row's project, with
+// the person's and the plugins' files beside it — and a row whose file cannot be resolved,
+// or whose `params` names a key the file does not declare, refuses the whole pass.
+function definitionsOf(
+  rows: readonly LegacyScheduleRow[],
+  env: MigrationEnv,
+): { ok: true; definitions: Map<string, PipelineDoc> } | { ok: false; message: string } {
+  const definitions = new Map<string, PipelineDoc>();
+  const paramsSeen = new Map<string, string>();
   const seeds = new Map<string, string>();
-  for (const row of rows) {
-    if (!names.has(row.agentFile)) names.set(row.agentFile, new Set());
-    for (const key of Object.keys(row.params ?? {})) names.get(row.agentFile)!.add(key);
-    if (row.draftSeed !== undefined && !seeds.has(row.agentFile)) seeds.set(row.agentFile, row.draftSeed);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const found = findAgents({ config: env.config ?? {}, cwd: row.project ?? null, plugins: env.plugins ?? [] });
+    const hit = resolveAgent(row.agentFile, found);
+    if (!hit.ok) {
+      return { ok: false, message: `the schedules registry row ${i} (${row.id}): the agent file «${row.agentFile}» cannot be resolved — ${hit.message}` };
+    }
+    const params = hit.agent.params;
+    const declared = params.map((p) => p.name);
+    for (const key of Object.keys(row.params ?? {})) {
+      if (!declared.includes(key)) {
+        return { ok: false, message: `the schedules registry row ${i} (${row.id}): params.${key} is not a parameter the agent file «${row.agentFile}» declares${declared.length ? ` — it takes ${declared.join(', ')}` : ' — it takes none'}` };
+      }
+    }
+    const seen = paramsSeen.get(row.agentFile);
+    if (seen !== undefined && seen !== paramsText(params)) {
+      return { ok: false, message: `the schedules registry rows naming the agent file «${row.agentFile}» resolve to files with different parameters — one definition cannot match both` };
+    }
+    if (seen === undefined) {
+      paramsSeen.set(row.agentFile, paramsText(params));
+      definitions.set(row.agentFile, definitionDoc(row.agentFile, params, undefined));
+    }
+    if (row.draftSeed !== undefined && !seeds.has(row.agentFile)) {
+      seeds.set(row.agentFile, row.draftSeed);
+      definitions.set(row.agentFile, definitionDoc(row.agentFile, params, row.draftSeed));
+    }
   }
-  const out = new Map<string, PipelineDoc>();
-  for (const [agentFile, keys] of names) {
-    const args: Record<string, ArgSpec> = {};
-    for (const key of [...keys].sort()) args[key] = { type: 'string', required: false };
-    out.set(agentFile, definitionDoc(agentFile, args, seeds.get(agentFile)));
-  }
-  return out;
+  return { ok: true, definitions };
 }
 
 // The once-migration: read the old registry once, write one generated definition per
 // distinct agent file, one entry per registry row, the rows' `nextAt` into the state file,
 // and only then the mark. Any fault above the writes returns `{ ok: false }` with the
 // registry and the mark untouched.
-export function migrateSchedulesRegistry(now: number): MigrateResult {
+export function migrateSchedulesRegistry(now: number, env: MigrationEnv = {}): MigrateResult {
   if (registryMigrated()) return { ok: true, entries: 0, definitions: 0 };
   const registry = readLegacyRegistry();
   if (registry.kind === 'absent') return { ok: true, entries: 0, definitions: 0 };
@@ -242,7 +283,8 @@ export function migrateSchedulesRegistry(now: number): MigrateResult {
   const { rows } = registry;
 
   // Every row is judged before anything is written: an id the entry rule refuses, a
-  // repeated id, or an agent file that is not a pipeline name refuses the whole pass.
+  // repeated id, an agent file that is not a pipeline name, or an agent file that does not
+  // resolve with the row's parameters refuses the whole pass.
   const ids = new Set<string>();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
@@ -255,7 +297,9 @@ export function migrateSchedulesRegistry(now: number): MigrateResult {
     }
   }
 
-  const definitions = definitionsOf(rows);
+  const built = definitionsOf(rows, env);
+  if (!built.ok) return built;
+  const definitions = built.definitions;
   // A generated definition's file is written only when it is not there; a file already
   // holding something else is the person's own and refuses the pass rather than being
   // overwritten.
@@ -273,8 +317,14 @@ export function migrateSchedulesRegistry(now: number): MigrateResult {
     if (!same(value, doc)) return { ok: false, message: `the generated pipeline definition ${file} already exists and differs — the migration leaves it untouched` };
   }
 
+  // The entries file is rewritten whole, so it must read cleanly: an unreadable file or a
+  // file with error lines would lose the entries the read rejected.
   const existing = readScheduleFiles();
   if (existing.unreadable) return { ok: false, message: `the schedule file ${schedulesFilePath()} cannot be read — the migration writes nothing` };
+  if (existing.errors.length > 0) {
+    const first = existing.errors[0]!;
+    return { ok: false, message: `the schedule file ${schedulesFilePath()} has an error line (${first.message}) — the migration writes nothing` };
+  }
   const state = readScheduleState();
   if (state.unreadable) return { ok: false, message: 'the schedules state file cannot be read — the migration writes nothing' };
 

@@ -1939,7 +1939,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // the entries it writes are the ones the tick reads. It runs only while no mark exists
     // and the registry file is there; a refused pass says so and leaves the mark unwritten.
     if (registryMigrationDue()) {
-      const migrated = migrateSchedulesRegistry(Date.now());
+      // The agent files each row names are resolved with the live config (for
+      // `shell.roots`) and the plugins loaded above, as a launch resolves them.
+      const migrated = migrateSchedulesRegistry(Date.now(), {
+        config,
+        plugins: agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: new Set(), untrusted: [] }),
+      });
       if (!migrated.ok) console.error(redactSecrets(`schedules: migration: ${migrated.message}`));
       else if (migrated.entries > 0) console.error(`schedules: migrated ${migrated.entries} entry(ies) from the registry, ${migrated.definitions} definition(s)`);
     }
