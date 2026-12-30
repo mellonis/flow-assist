@@ -25,9 +25,10 @@ test('at: a wall time without an offset reads on the entry timezone', () => {
   const badZone = parseAt('2026-06-01 09:00', 'Mars/Olympus');
   if (!('refused' in badZone)) throw new Error('an unknown zone parsed');
   expect(badZone.refused).toContain('Mars/Olympus');
-  // An absent zone reads the wall on the host's default zone.
+  // An absent zone reads the wall on the host's default zone: the same moment a local
+  // Date for that wall names.
   const local = parseAt('2026-06-01 09:00');
-  expect('ok' in local).toBe(true);
+  expect(local).toEqual({ ok: true, ms: new Date(2026, 5, 1, 9, 0, 0).getTime() });
 });
 
 test('every: 30m, 1h, 2d parse; 30s is refused (floor one minute); x is refused', () => {
@@ -39,6 +40,10 @@ test('every: 30m, 1h, 2d parse; 30s is refused (floor one minute); x is refused'
     if (!('refused' in got)) throw new Error(`every "${text}" parsed`);
     expect(got.refused).toContain('every');
   }
+  // A count whose product overflows the clock's range refuses rather than throwing later.
+  const huge = parseEvery('144000000001m');
+  if (!('refused' in huge)) throw new Error('an overflowing interval parsed');
+  expect(huge.refused).toContain('range');
 });
 
 test('two kinds on an entry is a named refusal', () => {
@@ -55,6 +60,24 @@ test('two kinds on an entry is a named refusal', () => {
   const cron = parseEntryKind({ cron: '0 9 * * *', timezone: 'UTC' });
   if ('refused' in cron) throw new Error(cron.refused);
   expect(cron.kind.kind).toBe('cron');
+  // An empty kind is refused naming its own key.
+  const empty = parseEntryKind({ cron: '  ', every: '1h' });
+  if (!('refused' in empty)) throw new Error('an empty kind parsed');
+  expect(empty.refused).toContain('cron');
+  // A bad zone is refused with the key named.
+  const badZone = parseEntryKind({ every: '1h', timezone: 'Mars/Olympus' });
+  if (!('refused' in badZone)) throw new Error('an unknown zone parsed');
+  expect(badZone.refused).toContain('timezone:');
+});
+
+test('at: a wall time on a shared entry needs the entry timezone', () => {
+  const refused = parseEntryKind({ at: '2026-06-01 09:00' });
+  if (!('refused' in refused)) throw new Error('a bare wall time with no zone parsed');
+  expect(refused.refused).toContain('at:');
+  expect(refused.refused).toContain('timezone');
+  // An ISO instant with its offset needs no zone.
+  expect(parseEntryKind({ at: '2026-06-01T09:00:00+03:00' }))
+    .toEqual({ ok: true, kind: { kind: 'at', ms: Date.parse('2026-06-01T06:00:00.000Z') } });
 });
 
 test('the first slot of every is the anchor itself; then anchor + k × every', () => {
@@ -81,4 +104,12 @@ test('a cron kind plans on the entry timezone through nextInstantOf', () => {
   if ('refused' in parsed) throw new Error(parsed.refused);
   const next = nextInstantOf(parsed.kind, { timezone: 'Europe/Moscow' }, T0, { nextAt: null });
   expect(new Date(next!).toISOString()).toBe('2026-06-02T01:00:00.000Z');
+});
+
+test('a cron kind with an absent or invalid zone answers null instead of throwing', () => {
+  const parsed = parseEntryKind({ cron: '0 4 * * *' });
+  if ('refused' in parsed) throw new Error(parsed.refused);
+  expect(nextAfter(parsed.kind, { nextAt: null }, T0)).toBeNull();
+  expect(nextAfter(parsed.kind, { nextAt: null }, T0, 'Mars/Olympus')).toBeNull();
+  expect(nextAfter(parsed.kind, { nextAt: null }, T0, '')).toBeNull();
 });

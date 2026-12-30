@@ -252,8 +252,10 @@ const AT_INSTANT =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:([zZ])|([+-])(\d{2}):?(\d{2}))$/;
 const AT_WALL = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/;
 
-// One moment: an ISO instant with an offset is exactly that instant; a bare wall time is
-// read in the entry's zone (the host's own zone when none is given).
+// One moment: an ISO instant with an offset is exactly that instant (the offset wins, so
+// `timezone` is not read); a bare wall time is read in the given zone, or the host's own
+// zone when none is given (the parser itself is callable with one argument; `parseEntryKind`
+// requires the entry's own zone for a shared file).
 export function parseAt(text: string, timezone?: string): { ok: true; ms: number } | { refused: string } {
   const raw = (text ?? '').trim();
   const instant = AT_INSTANT.exec(raw);
@@ -311,6 +313,8 @@ export function parseAt(text: string, timezone?: string): { ok: true; ms: number
 const EVERY_LINE = /^(\d+)([mhd])$/;
 const EVERY_SECONDS = /^(\d+)(?:ms|s)$/i;
 const MINUTE_MS = 60_000;
+// The largest instant a JavaScript Date holds; an interval past it could never plan a slot.
+const MAX_DATE_MS = 8_640_000_000_000_000;
 const EVERY_UNIT_MS: Record<string, number> = {
   m: MINUTE_MS,
   h: 60 * MINUTE_MS,
@@ -332,6 +336,9 @@ export function parseEvery(text: string): { ok: true; ms: number } | { refused: 
     return { refused: `every: "${raw}" must be a positive count` };
   }
   const ms = count * EVERY_UNIT_MS[match[2]!]!;
+  if (!Number.isSafeInteger(ms) || ms > MAX_DATE_MS) {
+    return { refused: `every: "${raw}" is past the host clock's range` };
+  }
   if (ms < MINUTE_MS) {
     return { refused: `every: "${raw}" is under the one-minute floor — the tick is 30 s` };
   }
@@ -347,7 +354,7 @@ export function parseEntryKind(
     const value = entry[key];
     if (value === undefined) continue;
     if (typeof value !== 'string' || value.trim() === '') {
-      return { refused: `${key} is text — an entry names one of cron, at or every` };
+      return { refused: `${key} must be non-empty text — an entry names one of cron, at or every` };
     }
     kinds.push({ key, text: value });
   }
@@ -360,7 +367,7 @@ export function parseEntryKind(
   }
   if (entry.timezone !== undefined) {
     const bad = validateZone(entry.timezone);
-    if (bad) return { refused: bad };
+    if (bad) return { refused: `timezone: ${bad}` };
   }
   const one = kinds[0]!;
   if (one.key === 'cron') {
@@ -369,6 +376,11 @@ export function parseEntryKind(
     return { ok: true, kind: { kind: 'cron', cron: parsed.cron } };
   }
   if (one.key === 'at') {
+    // A shared file's bare wall time is read on the entry's own zone; the host's zone
+    // would move the moment from machine to machine.
+    if (AT_WALL.test(one.text.trim()) && entry.timezone === undefined) {
+      return { refused: 'at: a wall time needs the entry\'s timezone — write timezone: <zone id> or an ISO instant with an offset' };
+    }
     const parsed = parseAt(one.text, entry.timezone);
     if ('refused' in parsed) return { refused: parsed.refused };
     return { ok: true, kind: { kind: 'at', ms: parsed.ms } };
@@ -378,13 +390,21 @@ export function parseEntryKind(
   return { ok: true, kind: { kind: 'every', ms: parsed.ms } };
 }
 
-// The next planned slot after `nowMs`: a cron line's next wall instant, an `at` that is
-// still ahead and not spent, or the first `every` slot at or after now. A missing anchor
-// is now itself, so the first slot is the anchor.
+// The next planned slot after `nowMs`, with one boundary rule per kind:
+// - `cron` is STRICTLY after `nowMs` (`nextInstant`) and needs a valid zone; an absent or
+//   unknown zone answers null rather than throwing, so a bad file never crashes a tick.
+// - `at` is strictly after `nowMs` and null once spent.
+// - `every` is AT OR AFTER `nowMs`: the smallest `k >= 0` with `anchor + k × ms >= nowMs`,
+//   so the first slot is the anchor itself (a missing anchor is `nowMs`). After a slot has
+//   fired, a caller asking for the next one must pass a fresh `nowMs` past that slot (or
+//   the slot + 1), or it gets the same slot back.
 export function nextAfter(
   kind: EntryKind, state: EntryState, nowMs: number, timezone?: string,
 ): number | null {
-  if (kind.kind === 'cron') return nextInstant(kind.cron, timezone?.trim() || defaultZone(), nowMs);
+  if (kind.kind === 'cron') {
+    if (timezone === undefined || validateZone(timezone) !== null) return null;
+    return nextInstant(kind.cron, timezone.trim(), nowMs);
+  }
   if (kind.kind === 'at') return state.spent ? null : (kind.ms > nowMs ? kind.ms : null);
   const anchor = state.anchorAt === undefined ? nowMs : Date.parse(state.anchorAt);
   const base = Number.isFinite(anchor) ? anchor : nowMs;
@@ -393,8 +413,9 @@ export function nextAfter(
   return base + k * kind.ms;
 }
 
-// The same next slot with the entry's own timezone in hand — the shape the engine and the
-// add call use.
+// The next slot of one entry with its own timezone passed through — the shape a caller
+// holding an entry (the add check and the tick) calls instead of reading `entry.timezone`
+// itself.
 export function nextInstantOf(
   kind: EntryKind,
   entry: Pick<ScheduleEntry, 'timezone'>,
