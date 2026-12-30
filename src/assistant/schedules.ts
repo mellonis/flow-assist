@@ -546,20 +546,40 @@ function offOf(entry: Pick<ScheduleEntryRow, 'id' | 'enabled'>, config: Record<s
   return disabledEntries(config).includes(entry.id) ? 'you' : undefined;
 }
 
+// The longest an entry id may be: the grammar's letters, digits and `-`, a name a person
+// types — never a pasted paragraph parked in their config.
+const ENTRY_ID_MAX = 64;
+
+// The id a pause or resume names: trimmed and held to the entry-id grammar (`AGENT_NAME`),
+// because it lands in the person's config and is typed by the person.
+function pauseIdOf(verb: string, raw: unknown): { id: string } | { refused: string } {
+  const id = typeof raw === 'string' ? raw.trim() : '';
+  if (!id) return { refused: `${verb}: an id is required` };
+  if (id.length > ENTRY_ID_MAX || !AGENT_NAME.test(id)) {
+    const shown = id.length > 40 ? `${id.slice(0, 40)}…` : id;
+    return { refused: `${verb}: the id «${shown}» is not an id — letters, digits and - only` };
+  }
+  return { id };
+}
+
 // The person's own pause lever over a shared entry file: `schedules.disabled` in their
 // config, written through the same writer `config set` uses. Pausing names the id in the
 // list, resuming takes it out; the shared file is never edited. An id no entry carries
 // stays named — the list is the person's own — until resume.
-export function schedulePause(config: Record<string, unknown>, id: string): { ok: true } | { refused: string } {
-  if (!isText(id)) return { refused: 'schedulePause: an id is required' };
+export function schedulePause(config: Record<string, unknown>, rawId: string): { ok: true } | { refused: string } {
+  const checked = pauseIdOf('schedulePause', rawId);
+  if ('refused' in checked) return checked;
+  const id = checked.id;
   const cur = disabledEntries(config);
   if (cur.includes(id)) return { ok: true };
   const set = setConfigValue(config, 'schedules.disabled', [...cur, id], { scope: 'saved' });
   return set.ok ? { ok: true } : { refused: `schedulePause: ${set.error}` };
 }
 
-export function scheduleResume(config: Record<string, unknown>, id: string): { ok: true } | { refused: string } {
-  if (!isText(id)) return { refused: 'scheduleResume: an id is required' };
+export function scheduleResume(config: Record<string, unknown>, rawId: string): { ok: true } | { refused: string } {
+  const checked = pauseIdOf('scheduleResume', rawId);
+  if ('refused' in checked) return checked;
+  const id = checked.id;
   const cur = disabledEntries(config);
   const next = cur.filter((x) => x !== id);
   if (next.length === cur.length) return { ok: true };
@@ -603,7 +623,7 @@ export function listEntries(env?: EntryEnv): ScheduleEntryRow[] {
   return read.entries.map((entry) => {
     const state = states[entry.id];
     const broken = brokenOf(entry, env);
-    const off = entry.enabled === false ? 'file' : env !== undefined && disabledEntries(env.config).includes(entry.id) ? 'you' : undefined;
+    const off = offOf(entry, env?.config ?? {});
     return {
       ...entry,
       nextAt: state === undefined ? null : state.nextAt,
@@ -944,7 +964,16 @@ export class ScheduleEngine {
           state = { nextAt: new Date(kind.ms).toISOString() };
           advances.set(id, state);
         }
-        if (state.spent === true || state.nextAt === null) continue;
+        const off = offOf(entry, door.config) !== undefined;
+        if (state.spent === true || state.nextAt === null) {
+          // A spent one-shot is done: the pause mark, if one was laid while it was off,
+          // goes once the entry is seen on again.
+          if (!off && state.pausedAt !== undefined) {
+            const { pausedAt: _pausedAt, ...resumed } = state;
+            advances.set(id, resumed);
+          }
+          continue;
+        }
         const from = Date.parse(state.nextAt);
         if (!Number.isFinite(from)) {
           this.sayOnce(`next:${id}`, `schedule ${id}: its state carries no readable next instant — not fired`);
@@ -952,14 +981,16 @@ export class ScheduleEngine {
         }
         // An entry that is off fires nothing and its due slots are consumed: paused time
         // is not missed time, so turning it back on starts at the next instant after now.
-        // The state records the last instant the entry was seen off, so a pause that
-        // spans a restart never replays the paused span as a missed window.
-        if (offOf(entry, door.config) !== undefined) {
-          const pausedAt = new Date(now).toISOString();
-          const next = from <= now
-            ? stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state)
-            : state;
-          advances.set(id, { ...next, pausedAt });
+        // `pausedAt` carries the instant the tick first saw the entry off, so a pause that
+        // spans a restart never replays the paused span as a missed window; the file is
+        // written only when the mark is laid or the planned instant moves.
+        if (off) {
+          if (from <= now) {
+            const pausedAt = state.pausedAt ?? new Date(now).toISOString();
+            advances.set(id, { ...stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state), pausedAt });
+          } else if (state.pausedAt === undefined) {
+            advances.set(id, { ...state, pausedAt: new Date(now).toISOString() });
+          }
           continue;
         }
         // Back on after a pause: the paused span is not missed time — the next instant

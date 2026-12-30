@@ -1219,9 +1219,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'schedulePause':
           case 'scheduleResume': {
             // The person's own pause lever writes their `schedules.disabled` list, never
-            // the shared entry file; an id no entry carries stays named until resume.
-            if (!id.trim()) { refuse(peer, n, `${req.op}: an id is required`); return; }
-            const fate = req.op === 'schedulePause' ? await hub!.schedulePause(id.trim()) : await hub!.scheduleResume(id.trim());
+            // the shared entry file; the brain trims and holds the id to the entry-id
+            // grammar, and an id no entry carries stays named until resume.
+            if (!id) { refuse(peer, n, `${req.op}: an id is required`); return; }
+            const fate = req.op === 'schedulePause' ? await hub!.schedulePause(id) : await hub!.scheduleResume(id);
             if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
             else answer(peer, n);
             return;

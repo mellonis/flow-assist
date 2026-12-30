@@ -488,6 +488,101 @@ test('an entry with enabled: false is off in the file even when the list is empt
   expect(listEntries({ config: named }).find((e) => e.id === 'file-off')?.off).toBe('file');
 });
 
+test('a pause lays its mark once and an off tick that changes nothing writes no state', async () => {
+  const { project, config } = scheduleProject('fa-mark-once-');
+  agentFile('mark-once-agent');
+  personPipeline('mark-once', 'mark-once-agent');
+  let launches = 0;
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    id = addOn(config, { pipeline: 'mark-once', cron: '0 * * * *', timezone: 'UTC', project, catchUp: 'once' });
+    // A config whose own list names the entry: the engine reads it at the door.
+    const paused = { ...config, schedules: { disabled: [id] } };
+    const on = engineOn(paused, () => { launches++; return { ok: true, sessionId: 'ses_mark_once' }; });
+    await on.tick();
+    expect(stateOf(id)?.pausedAt).toBe(new Date(UTC_T0).toISOString());
+    expect(stateOf(id)?.nextAt).toBe('2026-12-04T21:00:00.000Z');
+
+    // A later off tick with the planned instant still ahead changes nothing: the state
+    // file keeps its bytes and its timestamp.
+    const stateFile = scheduleStatePath();
+    fs.utimesSync(stateFile, new Date(1000), new Date(1000));
+    const before = fs.readFileSync(stateFile, 'utf8');
+    pipelineClock.now = () => UTC_T0 + 30_000;
+    await on.tick();
+    expect(fs.statSync(stateFile).mtimeMs).toBe(1000);
+    expect(fs.readFileSync(stateFile, 'utf8')).toBe(before);
+    expect(stateOf(id)?.pausedAt).toBe(new Date(UTC_T0).toISOString());
+  } finally {
+    restore();
+  }
+  expect(launches).toBe(0);
+});
+
+test('a paused at whose moment passes while off is spent on resume, and one resumed before the moment fires', async () => {
+  const { project, config } = scheduleProject('fa-paused-at-');
+  agentFile('paused-at-agent');
+  personPipeline('paused-at', 'paused-at-agent');
+  let launches = 0;
+  const launch = () => { launches++; return { ok: true as const, sessionId: 'ses_paused_at' }; };
+  const restore = freeze(UTC_T0);
+  let spentId = '';
+  try {
+    // Paused across its one moment: on resume it is spent and fires nothing, catchUp or not.
+    spentId = addOn(config, { pipeline: 'paused-at', at: '2026-12-04T21:00:00Z', project, catchUp: 'once' });
+    await engineOn(config, launch).tick();
+    const offConfig = { ...config, schedules: { disabled: [spentId] } };
+    await engineOn(offConfig, launch).tick();
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 30_000;
+    await engineOn(offConfig, launch).tick();
+    expect(stateOf(spentId)).toMatchObject({ nextAt: null, spent: true });
+    await engineOn(config, launch).tick();
+    expect(stateOf(spentId)).toMatchObject({ nextAt: null, spent: true });
+    expect(stateOf(spentId)?.pausedAt).toBeUndefined();
+    expect(launches).toBe(0);
+
+    // Paused and resumed before its moment: it still fires at that moment.
+    const liveId = addOn(config, { pipeline: 'paused-at', at: '2026-12-05T21:00:00Z', project });
+    await engineOn(config, launch).tick();
+    const offLive = { ...config, schedules: { disabled: [liveId] } };
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 600_000;
+    await engineOn(offLive, launch).tick();
+    expect(stateOf(liveId)?.pausedAt).toBeDefined();
+    await engineOn(config, launch).tick();
+    expect(stateOf(liveId)?.pausedAt).toBeUndefined();
+    expect(stateOf(liveId)?.nextAt).toBe('2026-12-05T21:00:00.000Z');
+    pipelineClock.now = () => Date.parse('2026-12-05T21:00:00.000Z');
+    await engineOn(config, launch).tick();
+    expect(launches).toBe(1);
+  } finally {
+    restore();
+  }
+  expect(stateOf(spentId)?.pausedAt).toBeUndefined();
+  expect(readRuns(`schedule:${spentId}`)).toHaveLength(0);
+});
+
+test('pause and resume hold the id to the entry-id grammar on the local path', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  for (const [bad, why] of [['', 'an id is required'], ['   ', 'an id is required'], ['morning digest', 'not an id'], ['a/b', 'not an id'], ['x\ny', 'not an id'], ['x'.repeat(5000), 'not an id']] as const) {
+    const paused = await client.schedulePause(bad);
+    if (!('refused' in paused)) throw new Error(`pause accepted the id «${bad.slice(0, 20)}»`);
+    expect(paused.refused).toContain(why);
+    const resumed = await client.scheduleResume(bad);
+    if (!('refused' in resumed)) throw new Error(`resume accepted the id «${bad.slice(0, 20)}»`);
+    expect(resumed.refused).toContain(why);
+  }
+  expect(rig.config.schedules).toBeUndefined();
+  expect(fs.existsSync(path.join(hostStateDir(), 'config.local.json'))).toBe(false);
+  // A padded valid id is trimmed, and the list carries the id alone.
+  expect(await client.schedulePause(' morning-digest ')).toEqual({ ok: true });
+  expect(rig.config.schedules).toEqual({ disabled: ['morning-digest'] });
+  expect(await client.scheduleResume(' morning-digest ')).toEqual({ ok: true });
+  expect(rig.config.schedules).toEqual({ disabled: [] });
+});
+
 test('a slot that finds the lane full leaves nextAt unmoved and the backlog packs into one run', async () => {
   const { project, config } = scheduleProject('fa-lane-');
   agentFile('lane-agent');

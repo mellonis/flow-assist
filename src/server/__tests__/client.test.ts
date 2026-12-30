@@ -929,6 +929,27 @@ test('a closed client settles send, askUser and askConfirm instead of parking th
 
 // The pipeline door's verbs on the wire: the daemon's reply shapes for the list, the
 // detail, the person's run and canRun, and the pipeline filter's frame beside them.
+test('schedule pause and resume cross the wire, and a daemon refusal keeps its words', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const paused = client.schedulePause('morning-digest');
+  const refused = client.scheduleResume('bad id');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'scheduleResume'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string; id?: string })
+    .filter((f) => String(f.op).startsWith('schedule'));
+  expect(sent.map((f) => f.op)).toEqual(['schedulePause', 'scheduleResume']);
+  expect(sent.map((f) => f.id)).toEqual(['morning-digest', 'bad id']);
+  conns[0]!.say({ n: sent[0]!.n, ok: true });
+  conns[0]!.say({ n: sent[1]!.n, ok: false, error: 'scheduleResume: the id «bad id» is not an id — letters, digits and - only' });
+  expect(await paused).toEqual({ ok: true });
+  expect(await refused).toEqual({ refused: 'scheduleResume: the id «bad id» is not an id — letters, digits and - only' });
+});
+
 test('the pipeline door verbs cross the wire: list, detail, run, canRun and the pipeline filter', async () => {
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);
