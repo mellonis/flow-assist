@@ -17,9 +17,9 @@ exactly as its heading. Read the section the task needs; nothing here overrides 
   `pipelines/<name>.yaml` in the host state directory (the config directory,
   `~/.config/flow-assist`); or a plugin's files listed under `pipelines` in its
   `manifest.json` and named `<plugin>/<name>`. The basename before `.yaml` is the
-  name; `name` is not a key of the document and is refused there. A project's
-  definition shadows yours of the same name; a plugin's name carries its plugin, so
-  it competes with neither.
+  name — letters, digits and `-`; `name` is not a key of the document and is
+  refused there. A project's definition shadows yours of the same name; a plugin's
+  name carries its plugin, so it competes with neither.
 - **A schedule entry** lives in your one `schedules.yaml` in the config directory —
   there is no project-level schedule file («§ The schedule file»).
 - **A trigger binding** lives in your config under `triggers.<rule>`
@@ -44,11 +44,13 @@ Keys: `description`, `agent`, `args`, `allow`, `disabled`, `seed` — nothing el
   A run with an undeclared name, a missing required argument, or a value off its
   `type`, `pattern` or `enum` refuses `invalid-args` before it starts.
 - `allow` says which plugins may start it: `'*'`, a list of plugin names, or `[]` —
-  absent reads as `[]`. It gates a plugin's `run(name)` (and its `canRun`) only: your own start, a
-  schedule entry, a trigger binding and a plugin's `launch` never meet it, though
-  every automatic start still needs the agent file's trust record.
+  absent reads as `[]`. It gates a plugin's `run(name)` (and its `canRun`) only: your
+  own start, a schedule entry, a trigger binding and a plugin's `launch` never meet
+  it, though every automatic start still needs the agent file's trust record.
 - `disabled: true` is the definition's own off switch: only editing the file turns it
-  on, and clearing `pipelines.disabled` does not («§ Enable and pause»).
+  on, and clearing `pipelines.disabled` does not. The automatic doors — a schedule
+  slot, an event binding, a plugin's `run` — refuse it, while you may still run it
+  explicitly («§ Enable and pause»).
 - `seed` is free text the run gets as its own note (the launch's draft), never an
   argument.
 - A document with an unknown key or a bad value is **broken**: the desk and
@@ -67,15 +69,17 @@ One list in `schedules.yaml`, each entry naming one pipeline and exactly one kin
 - `every` — `<n>m|h|d`, with a floor of one minute, counted from the moment the daemon
   first sees the entry.
 
-Also on an entry: `args` fills the pipeline's arguments with literal text (checked
-when the files are read; a required argument left empty makes the entry broken);
-`catchUp: once` gives one catch-up run at the next start for slots missed while the
-host was down (absent replays nothing); `dryRun: true` makes its runs rehearsals;
-`enabled: false` turns the entry off for everyone sharing the file; `project` is where
-the run starts (absent — no project); `id` names the entry (letters, digits and `-`,
-unique in the file) and an entry written without one gets a uuid written back into the
-file on the first read. `schedule add` writes an entry with `catchUp: once` and
-`enabled: true` unless told otherwise.
+Also on an entry: `args` fills the pipeline's arguments with literal text, checked
+when the files are read — an `args` value that does not bind (a missing required
+argument, a blank one, a value off its `type`, `pattern` or `enum`, or an undeclared
+name) makes the entry broken; `catchUp: once` gives one catch-up run at the next
+start for slots missed while the host was down (absent replays nothing); `dryRun: true`
+makes its runs rehearsals; `enabled: false` turns the entry off for everyone sharing
+the file; `project` is where the run starts (absent — no project); `id` names the
+entry (letters, digits and `-`, unique in the file) and an entry written without one
+gets a uuid written back into the file on the first read. `schedule add` writes an
+entry with `catchUp: once` and `enabled: true` — `--no-catch-up` leaves the catch-up
+out.
 
 ## The trigger binding
 
@@ -110,7 +114,8 @@ A run holds a claim under its dedupe key; the same key presented again starts no
   `plugin:<plugin>:<pipeline>:<hash>` over the bound arguments, so the same work runs
   once.
 - **A rehearsal** (`dryRun: true` on a schedule entry, an event or a plugin's run, or
-  `/pipeline run --dry-run`) reads and writes no claim at all.
+  `/pipeline run --dry-run`) reads no claim and writes none: it is never blocked by a
+  real claim — an event's, a schedule slot's, a plugin's — and never spends one.
 
 ## Where the rest is
 

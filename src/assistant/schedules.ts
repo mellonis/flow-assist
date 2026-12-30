@@ -4,9 +4,11 @@
 // the runs ledger and the dedupe registry use; a missed window packs into ONE catch-up run
 // whose facts name every planned instant, and it packs only for an entry that wrote
 // `catchUp: once`. The occurrence marks its instants consumed before the run's first turn
-// (the dedupe registry's record-first law). A sleep costs one dedupe read and at most
-// `MISSED_WINDOW_MAX` kept instants whatever its length: the walk starts at now and counts
-// the older slots it drops.
+// (the dedupe registry's record-first law). An entry with `dryRun: true` is a rehearsal:
+// it reads no claim and writes none, so its slot is never suppressed by a real run's
+// claim and it reserves no instant for the one run a catch-up window fires. A sleep costs
+// one dedupe read and at most `MISSED_WINDOW_MAX` kept instants whatever its length: the
+// walk starts at now and counts the older slots it drops.
 //
 // The entries are `<host state>/schedules.yaml` and the state is
 // `<host state>/pipelines/schedules-state.json` (`schedule-file.ts`); both are read at each
@@ -1181,41 +1183,48 @@ export class ScheduleEngine {
         const keyPrefix = `schedule:${id}@`;
         const keyOf = (iso: string): string => `${keyPrefix}${iso}`;
         const dueIsos = due.instants.map((at) => new Date(at).toISOString());
-        // Every due instant's claim, answered from the tick's one snapshot: the same
-        // window decides which slots a run already covered and which reservations never
-        // found their run (a crash between a catch-up's claim and its launch).
-        const seenBy = new Map<string, string | null>();
-        for (const iso of dueIsos) seenBy.set(iso, seenIn(claims, sourceKey, keyOf(iso))?.sessionId ?? null);
-
+        // A rehearsal reads no claim and writes none: its slot is never suppressed by a
+        // real run's claim, and it lays no reservation, stamp or release of its own. The
+        // tick's one snapshot answers the other entries only.
+        const rehearsal = entry.dryRun === true;
         const pending: string[] = [];
-        const release: string[] = [];
-        const stamp: string[] = [];
-        let stampedSession: string | null = null;
-        for (const iso of dueIsos) {
-          const sessionId = seenBy.get(iso) ?? null;
-          // No claim is fresh work; a real session id is a run that already covers it.
-          if (sessionId === null) { pending.push(iso); continue; }
-          if (!sessionId.startsWith(keyPrefix)) continue;
-          // A reservation names the run that will cover this instant. That run's own claim
-          // holding a real session means this instant IS its coverage; without one the run
-          // never started, and the reservation is released so this tick may retry it.
-          const cover = seenIn(claims, sourceKey, sessionId);
-          const real = cover && !cover.sessionId.startsWith(keyPrefix) ? cover.sessionId : null;
-          if (real) { stamp.push(keyOf(iso)); stampedSession = real; }
-          else { release.push(keyOf(iso)); pending.push(iso); }
-        }
-        if (release.length) {
-          try { forgetDedupe(sourceKey, release); }
-          catch (e) { this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); break; }
-        }
-        if (stamp.length && stampedSession) {
-          try { stampDedupeSession(sourceKey, stamp, stampedSession); }
-          catch (e) { this.say(`schedule ${id}: the run's claims could not be stamped: ${messageOf(e)}`); }
-        }
-        if (!pending.length) {
-          // Every instant was already covered by a run: advance without firing.
-          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
-          continue;
+        if (rehearsal) {
+          pending.push(...dueIsos);
+        } else {
+          // Every due instant's claim, answered from the tick's one snapshot: the same
+          // window decides which slots a run already covered and which reservations never
+          // found their run (a crash between a catch-up's claim and its launch).
+          const seenBy = new Map<string, string | null>();
+          for (const iso of dueIsos) seenBy.set(iso, seenIn(claims, sourceKey, keyOf(iso))?.sessionId ?? null);
+          const release: string[] = [];
+          const stamp: string[] = [];
+          let stampedSession: string | null = null;
+          for (const iso of dueIsos) {
+            const sessionId = seenBy.get(iso) ?? null;
+            // No claim is fresh work; a real session id is a run that already covers it.
+            if (sessionId === null) { pending.push(iso); continue; }
+            if (!sessionId.startsWith(keyPrefix)) continue;
+            // A reservation names the run that will cover this instant. That run's own claim
+            // holding a real session means this instant IS its coverage; without one the run
+            // never started, and the reservation is released so this tick may retry it.
+            const cover = seenIn(claims, sourceKey, sessionId);
+            const real = cover && !cover.sessionId.startsWith(keyPrefix) ? cover.sessionId : null;
+            if (real) { stamp.push(keyOf(iso)); stampedSession = real; }
+            else { release.push(keyOf(iso)); pending.push(iso); }
+          }
+          if (release.length) {
+            try { forgetDedupe(sourceKey, release); }
+            catch (e) { this.say(`schedule ${id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); break; }
+          }
+          if (stamp.length && stampedSession) {
+            try { stampDedupeSession(sourceKey, stamp, stampedSession); }
+            catch (e) { this.say(`schedule ${id}: the run's claims could not be stamped: ${messageOf(e)}`); }
+          }
+          if (!pending.length) {
+            // Every instant was already covered by a run: advance without firing.
+            advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
+            continue;
+          }
         }
 
         const anchorIso = pending[pending.length - 1]!;
@@ -1231,7 +1240,8 @@ export class ScheduleEngine {
         // The instants this ONE run covers are consumed before its first turn, so a crash
         // between the fire and the ledger's write cannot fire them a second time. Each
         // reservation names the run's own dedupe key; the launch claims that key itself.
-        if (older.length) {
+        // A rehearsal covers nothing: it claims no instant and reserves none.
+        if (older.length && !rehearsal) {
           try {
             recordDedupeMany(older.map((iso) => ({
               dedupeKey: keyOf(iso), sourceKey, sessionId: dedupeKey, runKey: dedupeKey,
@@ -1254,7 +1264,7 @@ export class ScheduleEngine {
               dedupeKey,
               facts,
               ...(caughtUp ? { caughtUp: true } : {}),
-              ...(entry.dryRun === true ? { dryRun: true } : {}),
+              ...(rehearsal ? { dryRun: true } : {}),
             },
           );
         } catch (e) {
@@ -1263,8 +1273,8 @@ export class ScheduleEngine {
 
         if (!run.ok) {
           // The claims on the older instants belong to no run now: let the next tick retry
-          // them.
-          if (older.length) {
+          // them. A rehearsal wrote none, so it releases none.
+          if (older.length && !rehearsal) {
             try { forgetDedupe(sourceKey, older.map(keyOf)); } catch { /* the claims are re-read next tick */ }
           }
           // The lane is full: the slot waits, `nextAt` stays where it is, and the next tick
@@ -1292,7 +1302,7 @@ export class ScheduleEngine {
 
         // The launch answered its session: the reserved claims now name the run that
         // covers them. A stamp that fails is not fatal — the claims still stop a twin.
-        if (older.length) {
+        if (older.length && !rehearsal) {
           try { stampDedupeSession(sourceKey, older.map(keyOf), run.sessionId); }
           catch (e) { this.say(`schedule ${id}: the run's claims could not be stamped: ${messageOf(e)}`); }
         }

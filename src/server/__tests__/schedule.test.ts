@@ -1378,6 +1378,63 @@ test('a covered slot is marked before its run drives and never re-fires', async 
   }
 });
 
+test('a rehearsal slot covered by a real claim still fires and leaves the claim as it was', async () => {
+  const { project, config } = scheduleProject('fa-rehearse-claim-');
+  agentFile('rehearse-claim-agent');
+  personPipeline('rehearse-claim', 'rehearse-claim-agent');
+  const launched: PipelineLaunchSpec[] = [];
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_rehearse_claim' }; });
+
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    id = addOn(config, { pipeline: 'rehearse-claim', cron: '0 * * * *', timezone: 'UTC', project, dryRun: true });
+    await engine.tick();
+    const sourceKey = `schedule:${id}`;
+    const slotKey = `${sourceKey}@2026-12-04T21:00:00.000Z`;
+    // A real run already holds the 21:00 slot: a rehearsal reads no claim, so it is not
+    // blocked by it, and it spends none.
+    recordDedupe({ dedupeKey: slotKey, sourceKey, sessionId: 'ses_real', at: new Date(UTC_T0 + 3_600_000).toISOString() });
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 30_000;
+    await engine.tick();
+    // The real claim is untouched: the same session, and no claim of the rehearsal's own.
+    const claims = readDedupe().filter((r) => r.sourceKey === sourceKey);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]!.dedupeKey).toBe(slotKey);
+    expect(claims[0]!.sessionId).toBe('ses_real');
+    expect(stateOf(id)?.nextAt).toBe('2026-12-04T22:00:00.000Z');
+  } finally {
+    restore();
+  }
+  expect(launched).toHaveLength(1);
+  expect(launched[0]).toMatchObject({ pipeline: 'rehearse-claim', dryRun: true, dedupeKey: `schedule:${id}@2026-12-04T21:00:00.000Z` });
+});
+
+test('a rehearsal catch-up fires its one run and writes no reservation for the packed instants', async () => {
+  const { project, config } = scheduleProject('fa-rehearse-catchup-');
+  agentFile('rehearse-catchup-agent');
+  personPipeline('rehearse-catchup', 'rehearse-catchup-agent');
+  const launched: PipelineLaunchSpec[] = [];
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_rehearse_catchup' }; });
+
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    id = addOn(config, { pipeline: 'rehearse-catchup', cron: '0 * * * *', timezone: 'UTC', project, catchUp: 'once', dryRun: true });
+    await engine.tick();
+    // Three hours later: the 21:00, 22:00 and 23:00 slots pack into one catch-up run.
+    pipelineClock.now = () => UTC_T0 + 3 * 3_600_000 + 30_000;
+    await engine.tick();
+    expect(readDedupe().filter((r) => r.sourceKey === `schedule:${id}`)).toHaveLength(0);
+    expect(stateOf(id)?.nextAt).toBe('2026-12-05T00:00:00.000Z');
+  } finally {
+    restore();
+  }
+  expect(launched).toHaveLength(1);
+  expect(launched[0]).toMatchObject({ pipeline: 'rehearse-catchup', dryRun: true, caughtUp: true });
+  expect(launched[0]!.facts?.filter((f) => f.label === 'planned')).toHaveLength(3);
+});
+
 test('a hundred missed slots cost one dedupe read', async () => {
   const { project, config } = scheduleProject('fa-reads-');
   agentFile('reads-many');
