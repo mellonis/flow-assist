@@ -467,8 +467,9 @@ test('r on a broken or off pipeline refuses with the reason; a spent entry says 
   expect(spentRow.nextAt).toBeNull();
   expect(spentRow.detail).toContain('next run: spent');
 
-  // A rule named `build:sub` matches a run whose event key is exactly `build:sub`, never
-  // one whose key is `sub` on a plugin named `ops:build`.
+  // The event key is everything after the plugin (`event:<plugin>:<key>`): a rule named
+  // `build:sub` on plugin `ops` matches `event:ops:build:sub`, while a binding named `sub`
+  // does not — a rule name may hold a colon, a plugin name may not.
   const runs = {
     nightly: [
       run('nightly', '2027-01-02T09:00:00.000Z', { sourceKey: 'event:ops:build:sub' }),
@@ -479,9 +480,10 @@ test('r on a broken or off pipeline refuses with the reason; a spent entry says 
   const ruleRows = deskRows(openDesk('triggers', trgData), trgData);
   const sub = ruleRows.find((r) => r.id === 'sub')!;
   const compound = ruleRows.find((r) => r.id === 'build:sub')!;
-  expect(sub.runs?.map((r) => r.startedAt)).toEqual(['2027-01-02T09:00:00.000Z']);
-  expect(sub.detail).toContain('plugin: ops:build');
-  expect(compound.runs).toEqual([]);
+  expect(compound.runs?.map((r) => r.startedAt)).toEqual(['2027-01-02T09:00:00.000Z']);
+  expect(compound.detail).toContain('plugin: ops');
+  expect(sub.runs).toEqual([]);
+  expect(sub.detail).toContain('last fire: never');
 });
 
 test('the current project is drawn first; a null or no-project group always sorts last', () => {

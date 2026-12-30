@@ -245,20 +245,21 @@ function scheduleRows(data: DeskData): DeskRow[] {
   });
 }
 
-// The key an event's source key names: `event:<plugin>:<key>` cut at its last colon, so a
-// key that itself holds a colon compares whole.
-function eventKeyOf(sourceKey: string): string | null {
+// An event source key cut the way the claim makes it: `event:<plugin>:<key>`, where the
+// plugin is everything before the first colon and the key is everything after — a rule
+// name may itself hold a colon, a plugin name may not.
+function eventSourceOf(sourceKey: string): { plugin: string; key: string } | null {
   if (!sourceKey.startsWith('event:')) return null;
   const rest = sourceKey.slice('event:'.length);
-  const at = rest.lastIndexOf(':');
-  return at < 0 ? null : rest.slice(at + 1);
+  const at = rest.indexOf(':');
+  return { plugin: at < 0 ? rest : rest.slice(0, at), key: at < 0 ? '' : rest.slice(at + 1) };
 }
 
 // The runs an event rule raised: the event's own key equals the rule's name.
 function triggerEventRuns(trigger: TriggerRow, data: DeskData): RunRow[] {
   const all: RunRow[] = [];
   for (const name of trigger.pipelines) all.push(...(data.runs[name] ?? []));
-  const matched = all.filter((run) => eventKeyOf(run.sourceKey) === trigger.rule);
+  const matched = all.filter((run) => eventSourceOf(run.sourceKey)?.key === trigger.rule);
   return newestFirst(matched);
 }
 
@@ -266,10 +267,8 @@ function triggerEventRuns(trigger: TriggerRow, data: DeskData): RunRow[] {
 // leaves it unknown.
 function triggerPlugin(runs: readonly RunRow[]): string | null {
   for (const run of runs) {
-    if (!run.sourceKey.startsWith('event:')) continue;
-    const rest = run.sourceKey.slice('event:'.length);
-    const at = rest.lastIndexOf(':');
-    if (at > 0) return rest.slice(0, at);
+    const source = eventSourceOf(run.sourceKey);
+    if (source !== null && source.plugin !== '') return source.plugin;
   }
   return null;
 }
