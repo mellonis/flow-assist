@@ -39,6 +39,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   empty, otherwise it types. The `/diff` viewer's help key (bound to `?` by default,
   `config set keys.diffHelp`) opens the same dialog instead of the big help modal and
   its hint row draws the binding's cap.
+- **Plugins may ship scopes: `manifest.scopes`.** A plugin lists scope files inside its
+  directory (`"scopes": ["scopes/base.md"]`), named `<plugin>/<name>`, and its scopes
+  follow the plugin's trust like its agents. A plugin never controls composition: a
+  person's scope includes one explicitly by name (`include: [plugin-name/base-scope]`).
+  The field is additive — `HOST_API` stays 4, an older host ignores it.
 ## 0.2.5 — 2026-12-28
 
 - **A repeated tool call ends the turn instead of running to `ai.maxRounds`.**
