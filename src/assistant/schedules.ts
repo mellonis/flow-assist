@@ -15,7 +15,7 @@
 // so a state another writer laid mid-tick survives.
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { inModelShell } from '../config/load.js';
+import { inModelShell, setConfigValue } from '../config/load.js';
 import { AGENT_NAME } from './agent-file.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
 import { findScopes } from './scope-find.js';
@@ -532,6 +532,41 @@ function disabledPipelines(config: Record<string, unknown>): readonly string[] {
   return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
 }
 
+// The entry ids the person's own settings turn off: `schedules.disabled`.
+function disabledEntries(config: Record<string, unknown>): readonly string[] {
+  const raw = (config as { schedules?: { disabled?: unknown } }).schedules?.disabled;
+  return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
+}
+
+// Which lever turns an entry off: `off: 'file'` when the entry itself says `enabled:
+// false` (whatever the list says), `off: 'you'` when the person's `schedules.disabled`
+// names its id, and undefined when the entry is on.
+function offOf(entry: Pick<ScheduleEntryRow, 'id' | 'enabled'>, config: Record<string, unknown>): 'file' | 'you' | undefined {
+  if (entry.enabled === false) return 'file';
+  return disabledEntries(config).includes(entry.id) ? 'you' : undefined;
+}
+
+// The person's own pause lever over a shared entry file: `schedules.disabled` in their
+// config, written through the same writer `config set` uses. Pausing names the id in the
+// list, resuming takes it out; the shared file is never edited. An id no entry carries
+// stays named — the list is the person's own — until resume.
+export function schedulePause(config: Record<string, unknown>, id: string): { ok: true } | { refused: string } {
+  if (!isText(id)) return { refused: 'schedulePause: an id is required' };
+  const cur = disabledEntries(config);
+  if (cur.includes(id)) return { ok: true };
+  const set = setConfigValue(config, 'schedules.disabled', [...cur, id], { scope: 'saved' });
+  return set.ok ? { ok: true } : { refused: `schedulePause: ${set.error}` };
+}
+
+export function scheduleResume(config: Record<string, unknown>, id: string): { ok: true } | { refused: string } {
+  if (!isText(id)) return { refused: 'scheduleResume: an id is required' };
+  const cur = disabledEntries(config);
+  const next = cur.filter((x) => x !== id);
+  if (next.length === cur.length) return { ok: true };
+  const set = setConfigValue(config, 'schedules.disabled', next, { scope: 'saved' });
+  return set.ok ? { ok: true } : { refused: `scheduleResume: ${set.error}` };
+}
+
 // Why an entry cannot fire, or undefined when nothing about it is broken: its kind reads,
 // its next instant exists, and — when the host's settings are at hand — the pipeline it
 // names resolves and its `args` bind to that pipeline's own arguments.
@@ -568,10 +603,12 @@ export function listEntries(env?: EntryEnv): ScheduleEntryRow[] {
   return read.entries.map((entry) => {
     const state = states[entry.id];
     const broken = brokenOf(entry, env);
+    const off = entry.enabled === false ? 'file' : env !== undefined && disabledEntries(env.config).includes(entry.id) ? 'you' : undefined;
     return {
       ...entry,
       nextAt: state === undefined ? null : state.nextAt,
       ...(broken !== undefined ? { broken } : {}),
+      ...(off !== undefined ? { off } : {}),
     };
   });
 }
@@ -913,14 +950,28 @@ export class ScheduleEngine {
           this.sayOnce(`next:${id}`, `schedule ${id}: its state carries no readable next instant — not fired`);
           continue;
         }
-        if (from > now) continue;
-
         // An entry that is off fires nothing and its due slots are consumed: paused time
         // is not missed time, so turning it back on starts at the next instant after now.
-        if (entry.off !== undefined || entry.enabled === false) {
-          advances.set(id, stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state));
+        // The state records the last instant the entry was seen off, so a pause that
+        // spans a restart never replays the paused span as a missed window.
+        if (offOf(entry, door.config) !== undefined) {
+          const pausedAt = new Date(now).toISOString();
+          const next = from <= now
+            ? stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), state)
+            : state;
+          advances.set(id, { ...next, pausedAt });
           continue;
         }
+        // Back on after a pause: the paused span is not missed time — the next instant
+        // stands past now, and no catch-up covers the pause.
+        if (state.pausedAt !== undefined) {
+          const { pausedAt: _pausedAt, ...resumed } = state;
+          advances.set(id, from <= now
+            ? stateAfter(kind, nextAfter(kind, state, now + 1, entry.timezone), resumed)
+            : resumed);
+          continue;
+        }
+        if (from > now) continue;
 
         const due = dueWindow(kind, entry, state, from, now);
         if (!due.instants.length) {

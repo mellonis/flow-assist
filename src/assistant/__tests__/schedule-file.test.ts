@@ -190,12 +190,12 @@ test('an unreadable file is not an empty one', () => {
   }
 });
 
-test('state round-trips nextAt, anchorAt and spent', () => {
+test('state round-trips nextAt, anchorAt, spent and pausedAt', () => {
   expect(readScheduleState()).toEqual({ states: {}, unreadable: false });
   const next = {
     'morning-digest': { nextAt: '2024-06-01T06:00:00.000Z', anchorAt: '2024-05-01T00:00:00.000Z', spent: true },
     'once-only': { nextAt: null },
-    'every-hour': { nextAt: '2024-06-01T07:00:00.000Z', anchorAt: '2024-06-01T05:30:00.000Z' },
+    'every-hour': { nextAt: '2024-06-01T07:00:00.000Z', anchorAt: '2024-06-01T05:30:00.000Z', pausedAt: '2024-06-01T06:30:00.000Z' },
   };
   writeScheduleState(next);
   expect(readScheduleState()).toEqual({ states: next, unreadable: false });
@@ -204,6 +204,8 @@ test('state round-trips nextAt, anchorAt and spent', () => {
   fs.writeFileSync(stateFile(), 'not json');
   expect(readScheduleState()).toEqual({ states: {}, unreadable: true });
   fs.writeFileSync(stateFile(), JSON.stringify({ a: { nextAt: 12 } }));
+  expect(readScheduleState()).toEqual({ states: {}, unreadable: true });
+  fs.writeFileSync(stateFile(), JSON.stringify({ a: { nextAt: null, pausedAt: 12 } }));
   expect(readScheduleState()).toEqual({ states: {}, unreadable: true });
 });
 

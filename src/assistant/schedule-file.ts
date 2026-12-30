@@ -82,6 +82,9 @@ export interface EntryState {
   nextAt: string | null;
   anchorAt?: string;
   spent?: boolean;
+  // The last instant the tick saw the entry off (either lever). A pause that spans a
+  // restart is never replayed as a missed window: the resumed entry advances past now.
+  pausedAt?: string;
 }
 
 // An entry as the file holds it: the `id:` may be absent, and there is no origin to carry.
@@ -743,9 +746,11 @@ function stateOf(v: unknown): EntryState | null {
   if (r.nextAt !== undefined && r.nextAt !== null && typeof r.nextAt !== 'string') return null;
   if (r.anchorAt !== undefined && typeof r.anchorAt !== 'string') return null;
   if (r.spent !== undefined && typeof r.spent !== 'boolean') return null;
+  if (r.pausedAt !== undefined && typeof r.pausedAt !== 'string') return null;
   const state: EntryState = { nextAt: typeof r.nextAt === 'string' ? r.nextAt : null };
   if (r.anchorAt !== undefined) state.anchorAt = r.anchorAt;
   if (r.spent !== undefined) state.spent = r.spent;
+  if (r.pausedAt !== undefined) state.pausedAt = r.pausedAt;
   return state;
 }
 

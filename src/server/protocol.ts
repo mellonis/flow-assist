@@ -1217,6 +1217,12 @@ export interface BrainClient {
   scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }>;
   scheduleRemove(id: string): Promise<WriteOutcome>;
   scheduleList(): Promise<ScheduleEntryRow[]>;
+  // The person's own pause lever: `schedules.disabled` in their config, written through
+  // the same writer `config set` uses. Pausing names the id in the list, resuming takes
+  // it out; the shared entry file is never edited, and an id no entry carries stays
+  // named until resume.
+  schedulePause(id: string): Promise<WriteOutcome>;
+  scheduleResume(id: string): Promise<WriteOutcome>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.

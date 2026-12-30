@@ -338,5 +338,10 @@ export const hostConfigSchema = z.object({
     keepRuns: z.number().int().positive(),
     restWaitMs: z.number().int().positive(),
   }).partial().optional(),
+  // Schedules on the daemon (src/assistant/schedules.ts): `disabled` — the entry ids the
+  // person turned off, the person's own pause lever over a shared schedule file. On the
+  // leash and a daemon root: the model never writes it, and `config set schedules.disabled
+  // …` reaches the running daemon.
+  schedules: z.object({ disabled: z.array(z.string()) }).partial().optional(),
   plugins: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();

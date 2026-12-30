@@ -65,7 +65,7 @@ import { reloadConfig } from '../config/reload.js';
 import { completePath as completeWord, lastWord, listDirectory } from '../config/fieldcomplete.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
-import { ScheduleEngine, listEntries, scheduleAdd as addEntry, scheduleRemove as removeEntry } from '../assistant/schedules.js';
+import { ScheduleEngine, listEntries, scheduleAdd as addEntry, schedulePause as pauseEntry, scheduleRemove as removeEntry, scheduleResume as resumeEntry } from '../assistant/schedules.js';
 import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -1005,8 +1005,19 @@ export class LocalBrainClient implements BrainClient {
     return removeEntry(id);
   }
 
+  // The person's own pause lever: the entry's id goes into (or comes out of) their
+  // `schedules.disabled` list through the writer `config set` uses. The shared entry
+  // file is never edited.
+  async schedulePause(id: string): Promise<WriteOutcome> {
+    return pauseEntry(this.brain.config(), id);
+  }
+
+  async scheduleResume(id: string): Promise<WriteOutcome> {
+    return resumeEntry(this.brain.config(), id);
+  }
+
   // The entries as the person's file holds them, with the next instant the daemon's state
-  // planned and the reason a broken one cannot fire.
+  // planned, the reason a broken one cannot fire, and which lever turned it off.
   async scheduleList(): Promise<ScheduleEntryRow[]> {
     return listEntries({ config: this.brain.config(), plugins: this.agentPlugins() });
   }

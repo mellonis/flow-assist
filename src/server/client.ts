@@ -1113,6 +1113,14 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('scheduleRemove', { op: 'scheduleRemove', id });
   }
 
+  schedulePause(id: string): Promise<WriteOutcome> {
+    return this.writeOp('schedulePause', { op: 'schedulePause', id });
+  }
+
+  scheduleResume(id: string): Promise<WriteOutcome> {
+    return this.writeOp('scheduleResume', { op: 'scheduleResume', id });
+  }
+
   // The entries are a READ: a drop asks the daemon again, and the answer is what the file
   // and the state hold then. A reply without whole rows is refused, never shown as "no
   // schedules".

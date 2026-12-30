@@ -42,6 +42,8 @@ beforeEach(() => {
   fs.rmSync(schedulesFilePath(), { force: true });
   fs.rmSync(scheduleStatePath(), { force: true });
   fs.rmSync(agentTrustPath(), { force: true });
+  // The person's own settings file, where a pause is written: no test starts with one.
+  fs.rmSync(path.join(hostStateDir(), 'config.local.json'), { force: true });
   // The person's pipeline definitions a test writes live in the host's state directory:
   // each test lays its own, and none of the previous ones is left to be found.
   const pipelines = path.join(hostStateDir(), 'pipelines');
@@ -365,6 +367,125 @@ test('an entry that is off fires nothing and resumes at the next instant after n
   expect(launches).toBe(0);
   expect(readRuns(`schedule:${id}`)).toHaveLength(0);
   expect(stateOf(id)?.nextAt).toBe(new Date(UTC_T0 + 3 * 86_400_000 + 3_600_000).toISOString());
+});
+
+test('pause writes the id into schedules.disabled and the entry shows off by you', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('pause-agent');
+  personPipeline('pause-lever', 'pause-agent');
+  const added = await client.scheduleAdd({ pipeline: 'pause-lever', cron: '0 * * * *', timezone: 'UTC', project: rig.root, catchUp: 'once' });
+  if ('refused' in added) throw new Error(added.refused);
+
+  expect(await client.schedulePause(added.id)).toEqual({ ok: true });
+  // The person's own config carries the id, on disk and on the live object.
+  expect((rig.config.schedules as { disabled?: string[] } | undefined)?.disabled).toEqual([added.id]);
+  const saved = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as { schedules?: { disabled?: string[] } };
+  expect(saved.schedules?.disabled).toEqual([added.id]);
+  // The shared entry file is never edited: the entry carries no `enabled: false`.
+  const entry = readScheduleFiles().entries.find((e) => e.id === added.id);
+  expect(entry?.enabled).toBeUndefined();
+  const row = (await client.scheduleList()).find((s) => s.id === added.id);
+  expect(row?.off).toBe('you');
+
+  // An id no entry carries is still named: the list is the person's own, and the pause
+  // stays until resume.
+  expect(await client.schedulePause('no-such-entry')).toEqual({ ok: true });
+  expect((rig.config.schedules as { disabled?: string[] } | undefined)?.disabled).toEqual([added.id, 'no-such-entry']);
+  expect(readScheduleFiles().entries.map((e) => e.id)).toEqual([added.id]);
+  expect(await client.scheduleResume('no-such-entry')).toEqual({ ok: true });
+  expect((rig.config.schedules as { disabled?: string[] } | undefined)?.disabled).toEqual([added.id]);
+});
+
+test('resume clears the pause and advances nextAt past now', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('resume-agent');
+  personPipeline('resume-lever', 'resume-agent');
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    const added = await client.scheduleAdd({ pipeline: 'resume-lever', cron: '0 * * * *', timezone: 'UTC', project: rig.root, catchUp: 'once' });
+    if ('refused' in added) throw new Error(added.refused);
+    id = added.id;
+    await client.tickSchedules();
+    expect(stateOf(id)?.nextAt).toBe('2026-12-04T21:00:00.000Z');
+
+    expect(await client.schedulePause(id)).toEqual({ ok: true });
+    await client.tickSchedules();
+
+    // Three days later the person resumes: the next instant is the one after now.
+    pipelineClock.now = () => UTC_T0 + 3 * 86_400_000 + 1_800_000;
+    expect(await client.scheduleResume(id)).toEqual({ ok: true });
+    expect((rig.config.schedules as { disabled?: string[] } | undefined)?.disabled ?? []).not.toContain(id);
+    await client.tickSchedules();
+    expect(stateOf(id)?.nextAt).toBe(new Date(UTC_T0 + 3 * 86_400_000 + 3_600_000).toISOString());
+  } finally {
+    restore();
+  }
+  expect(readRuns(`schedule:${id}`)).toHaveLength(0);
+});
+
+test('a pause that spans an outage does not replay the paused span under catchUp once', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('outage-agent');
+  personPipeline('outage-lever', 'outage-agent');
+  let launches = 0;
+  const launch = () => { launches++; return { ok: true as const, sessionId: 'ses_outage' }; };
+  const before = engineOn(rig.config, launch);
+  const restore = freeze(UTC_T0);
+  let id = '';
+  try {
+    const added = await client.scheduleAdd({ pipeline: 'outage-lever', cron: '0 * * * *', timezone: 'UTC', project: rig.root, catchUp: 'once' });
+    if ('refused' in added) throw new Error(added.refused);
+    id = added.id;
+    await before.tick();
+    await client.schedulePause(id);
+    // One tick while paused records the pause in the state; then the daemon is down for
+    // three days and the person resumes before it comes back, as a fresh process.
+    await before.tick();
+    const after = engineOn(rig.config, launch);
+    pipelineClock.now = () => UTC_T0 + 3 * 86_400_000 + 1_800_000;
+    await client.scheduleResume(id);
+    await after.tick();
+    expect(launches).toBe(0);
+    expect(stateOf(id)?.nextAt).toBe(new Date(UTC_T0 + 3 * 86_400_000 + 3_600_000).toISOString());
+    expect(stateOf(id)?.pausedAt).toBeUndefined();
+    // The first slot after now fires normally.
+    pipelineClock.now = () => UTC_T0 + 3 * 86_400_000 + 3_600_000;
+    await after.tick();
+  } finally {
+    restore();
+  }
+  expect(launches).toBe(1);
+  expect(readRuns(`schedule:${id}`)).toHaveLength(0);
+});
+
+test('an entry with enabled: false is off in the file even when the list is empty', async () => {
+  const { project, config } = scheduleProject('fa-file-off-');
+  agentFile('file-off-agent');
+  personPipeline('file-off', 'file-off-agent');
+  const origin = { kind: 'person' as const, path: schedulesFilePath() };
+  appendPersonEntry({ id: 'file-off', pipeline: 'file-off', cron: '0 * * * *', timezone: 'UTC', enabled: false, project, origin });
+  let launches = 0;
+  const engine = engineOn(config, () => { launches++; return { ok: true, sessionId: 'ses_file_off' }; });
+  const restore = freeze(UTC_T0);
+  try {
+    await engine.tick();
+    pipelineClock.now = () => UTC_T0 + 3_600_000;
+    await engine.tick();
+  } finally {
+    restore();
+  }
+  expect(launches).toBe(0);
+  expect(listEntries({ config }).find((e) => e.id === 'file-off')?.off).toBe('file');
+  // Naming the id in the person's list does not change which lever turned it off.
+  const named = { ...config, schedules: { disabled: ['file-off'] } };
+  expect(listEntries({ config: named }).find((e) => e.id === 'file-off')?.off).toBe('file');
 });
 
 test('a slot that finds the lane full leaves nextAt unmoved and the backlog packs into one run', async () => {

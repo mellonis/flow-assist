@@ -83,6 +83,17 @@ test('the background shell keys are in the schema as positive whole numbers, and
   }
 });
 
+test('schedules.disabled is a list of entry ids, unmarked and a daemon root', () => {
+  expect(hostConfigSchema.safeParse({ schedules: { disabled: ['morning-digest'] } }).success).toBe(true);
+  expect(hostConfigSchema.safeParse({ schedules: { disabled: 'morning-digest' } }).success).toBe(false);
+  const walked = nodes(hostConfigSchema);
+  const hits = walked.filter((n) => n.path === 'schedules.disabled');
+  expect(hits.length).toBeGreaterThan(0);
+  for (const { node } of hits) { expect(modelMaySet.has(node)).toBe(false); expect(modelMaySave.has(node)).toBe(false); }
+  expect(isLeashKey('schedules.disabled')).toBe(true);
+  expect(isDaemonKey('schedules.disabled')).toBe(true);
+});
+
 test('the host\'s own marks: what the model may set, save, and what waits for a restart', async () => {
   const plugins = await builtinSchemas();
   const marks = (key: string) => {
