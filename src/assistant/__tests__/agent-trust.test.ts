@@ -163,3 +163,18 @@ test('a start refuses a scoped agent whose scope changed since the person record
     ok: false, message: 'subagent: @job is not trusted here — ask the person to start @job once',
   });
 });
+
+test('a plugin scope is not a file of the trust record — a plugin\'s scope follows the plugin\'s trust', () => {
+  // Ruling 13: a plugin's scope has no record, like a plugin's agent file. The chain holds
+  // the project and person files the scope resolves through, and names no plugin scope.
+  const w = world();
+  const plug = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-trust-plug-')));
+  made.push(plug);
+  write(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'tk', scopes: ['scopes/base.md'] }));
+  write(path.join(plug, 'scopes', 'base.md'), '---\ninclude: global\n---\n');
+  w.scope('local', '---\ninclude: tk/base\n---\n');
+  const agent = w.agent('job', doc('scope: local\n'));
+  const found = findScopes({ config: { shell: { roots: [w.root] } }, cwd: w.root, plugins: [{ name: 'tk', dir: plug }], personDir: path.join(w.root, 'person') });
+  const chain = scopeChainOf(agent, found);
+  expect(chain.map((c) => c.id)).toEqual(['local']);
+});
