@@ -3,7 +3,7 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.3.0 — 2026-12-30
 
 - **A sticky head strip above the chat (#191).** The where-line (`"title" · last 16:36 ·
   ~/project`) is one row pinned above the transcript instead of a note row glued to the
