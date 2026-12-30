@@ -305,7 +305,8 @@ function checkFile(p: string): ConfigChange | null {
   if (declined?.hash === hash) { DECLINED.set(p, { ...st, hash }); return null; }
   const content = parseObject(raw);
   const keys = changedKeys(seen.content ?? {}, content ?? {});
-  // The keys on the model's leash (`isLeashKey`: `ai`, `shell`, `web`, a plugin's roots)
+  // The keys on the model's leash (`isLeashKey`: `ai`, `shell`, `web`, `pipelines`,
+  // `triggers`, `schedules`, a plugin's roots)
   // first, and all of them — a key that widens what the model may do is never cut from
   // the question; the rest up to `OTHER_LINES`, then how many more.
   const line = (k: string) => `${k}: ${shownValue(k, getDeep(seen.content ?? {}, k))} → ${shownValue(k, getDeep(content ?? {}, k))}`;

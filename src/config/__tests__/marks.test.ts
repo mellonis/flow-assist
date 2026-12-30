@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { appliesOnRestart, hostConfigSchema, isLeashKey, modelMaySave, modelMaySet } from '../schema';
+import { appliesOnRestart, hostConfigSchema, isDaemonKey, isLeashKey, modelMaySave, modelMaySet } from '../schema';
 import { configMarks } from '../load';
 
 // Every node of a schema with its dot path, each wrapper layer included — the way a
@@ -48,12 +48,24 @@ test('the host schema carries no mark under the model\'s leash, and may-save is 
   for (const p of savedPaths) expect({ p, set: setPaths.has(p) }).toEqual({ p, set: true });
 });
 
-test('the leash: ai, shell, web, the legacy fs roots, a plugin\'s roots — and every key holding one', () => {
-  for (const key of ['ai', 'ai.disabledTools', 'ai.baseUrl', 'ai.tokenEnv', 'shell.roots', 'shell.autoRun', 'shell.maxBackground', 'shell.jobChars', 'shell', 'agents.maxAuto', 'web.allowlist', 'fs.roots', 'plugins.repo.roots', 'plugins.repo.roots.0', 'plugins.repo', 'plugins']) {
+test('the leash: ai, shell, web, the legacy fs roots, pipelines, triggers, schedules, a plugin\'s roots — and every key holding one', () => {
+  for (const key of ['ai', 'ai.disabledTools', 'ai.baseUrl', 'ai.tokenEnv', 'shell.roots', 'shell.autoRun', 'shell.maxBackground', 'shell.jobChars', 'shell', 'agents.maxAuto', 'web.allowlist', 'fs.roots', 'pipelines', 'pipelines.disabled', 'pipelines.maxConcurrent', 'triggers', 'triggers.commits', 'schedules', 'schedules.disabled', 'plugins.repo.roots', 'plugins.repo.roots.0', 'plugins.repo', 'plugins']) {
     expect({ key, leash: isLeashKey(key) }).toEqual({ key, leash: true });
   }
   for (const key of ['ui.verbs', 'ui.mouse', 'sessions.keep', 'plugins.assistant.mode', 'plugins.repo.rootsNote']) {
     expect({ key, leash: isLeashKey(key) }).toEqual({ key, leash: false });
+  }
+});
+
+// The keys the running daemon reads: a client's `:config set` writes its own file, which
+// the daemon never sees, so a key the daemon reads is refused on screen and named for the
+// CLI. `triggers` and `schedules` hold the person's levers over what the daemon fires.
+test('the daemon\'s keys: ai, shell, web, sessions, pipelines, triggers, schedules — and a plugin\'s roots', () => {
+  for (const key of ['ai.model', 'shell.roots', 'web.allowlist', 'sessions.keep', 'memory.file', 'project.instructionsCap', 'workspace.dir', 'user.name', 'cache.enabled', 'debug.logTools', 'pipelines', 'pipelines.disabled', 'pipelines.keepRuns', 'triggers', 'triggers.commits', 'schedules', 'schedules.disabled', 'plugins.repo.roots', 'plugins.repo', 'plugins']) {
+    expect({ key, daemon: isDaemonKey(key) }).toEqual({ key, daemon: true });
+  }
+  for (const key of ['ui.verbs', 'ui.mouse', 'keys.chat', 'theme.dark', 'plugins.assistant.mode', 'plugins.repo.rootsNote']) {
+    expect({ key, daemon: isDaemonKey(key) }).toEqual({ key, daemon: false });
   }
 });
 

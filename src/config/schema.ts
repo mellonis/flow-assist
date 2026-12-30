@@ -23,10 +23,11 @@ export const modelMaySave = z.registry<{ reason: string }>();
 export const appliesOnRestart = z.registry<{ reason?: string }>();
 
 // The model's leash: the keys that decide what the model can reach — its endpoint and
-// token, its tools, the shell's and the web's reach, the roots of a plugin. A mark on
-// such a key, on a key under it, or on a key holding one (`plugins.repo` holds
-// `plugins.repo.roots`) is never honoured.
-const LEASH_ROOTS = ['ai', 'shell', 'web', 'fs', 'agents'];
+// token, its tools, the shell's and the web's reach, the pipelines, triggers and
+// schedules the daemon fires, the roots of a plugin. A mark on such a key, on a key
+// under it, or on a key holding one (`plugins.repo` holds `plugins.repo.roots`) is
+// never honoured.
+const LEASH_ROOTS = ['ai', 'shell', 'web', 'fs', 'agents', 'pipelines', 'triggers', 'schedules'];
 const PLUGIN_ROOTS = /^plugins\.[^.]+\.roots(\.|$)/;
 export function isLeashKey(key: string): boolean {
   const parts = key.split('.');
@@ -38,15 +39,16 @@ export function isLeashKey(key: string): boolean {
 
 // The keys the DAEMON reads: the model loop (`ai`), the shell, the web, the legacy `fs`
 // roots, the agent files, the sessions, the memory, the project's instructions, the
-// agent workspace, the person's identity, the cache and the debug log. A key that holds
-// a daemon key is one too: `plugins` and `plugins.<name>` hold `plugins.<name>.roots`,
-// as on the model's leash. A client's `:config set` writes its own config object and
-// file, which the running daemon does not see; the screen refuses these and names the
-// CLI and `serve --reload`. Everything else — `ui`, `theme`, `keys`, `keycaps`, the
-// chat's own plugin settings — is the client's and stays live.
+// agent workspace, the person's identity, the cache, the debug log, the pipelines, the
+// triggers and the schedules. A key that holds a daemon key is one too: `plugins` and
+// `plugins.<name>` hold `plugins.<name>.roots`, as on the model's leash. A client's
+// `:config set` writes its own config object and file, which the running daemon does
+// not see; the screen refuses these and names the CLI and `serve --reload`. Everything
+// else — `ui`, `theme`, `keys`, `keycaps`, the chat's own plugin settings — is the
+// client's and stays live.
 const DAEMON_ROOTS = [
   'ai', 'shell', 'web', 'fs', 'agents', 'sessions', 'memory', 'project',
-  'workspace', 'user', 'cache', 'debug', 'pipelines',
+  'workspace', 'user', 'cache', 'debug', 'pipelines', 'triggers', 'schedules',
 ];
 export function isDaemonKey(key: string): boolean {
   const parts = key.split('.');
@@ -323,10 +325,12 @@ export const hostConfigSchema = z.object({
   agents: z.object({ maxAuto: z.enum(['ask', 'reads', 'all']) }).partial().optional(),
   // Pipelines on the daemon (src/assistant/pipeline-runs.ts): how many runs work at once,
   // how many deferrals a trigger's chain may record, how long an unattended ask waits for
-  // a person, how long a hand-back waits, how many run rows one source keeps, and how long
-  // a deferred chain rests without a trigger before it wraps up. The daemon reads them per
+  // a person, how long a hand-back waits, how many run rows one source keeps, how long
+  // a deferred chain rests without a trigger before it wraps up, and `disabled` — the
+  // pipeline names that never fire, the person's own lever. The daemon reads them per
   // launch; the person's keys, never the model's.
   pipelines: z.object({
+    disabled: z.array(z.string()),
     maxConcurrent: z.number().int().min(1),
     maxDeferrals: z.number().int().min(0),
     askWaitMs: z.number().int().positive(),
