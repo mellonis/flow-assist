@@ -184,11 +184,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     const ui = await boot(new ScriptedModel());
     await ui.press('F');
     await ui.type('/');
-    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/33', '❯ /compact'] });
+    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/36', '❯ /compact'] });
     await ui.type('co');
-    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/33'] });
+    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/36'] });
     await ui.press('tab');
-    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/33'] });
+    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/36'] });
     await ui.press('escape');
     await ui.type('move the caret back');
     await ui.press('left', 'left', 'left', 'left');

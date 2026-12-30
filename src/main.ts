@@ -53,13 +53,13 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { AT_WALL, listEntries, scheduleAdd, scheduleHistoryLines, schedulePause as schedulePauseLocal, scheduleRemove, scheduleResume as scheduleResumeLocal, type ScheduleEnv } from './assistant/schedules.js';
+import { listEntries, scheduleAdd, scheduleFlags, scheduleHistoryLines, schedulePause as schedulePauseLocal, scheduleRemove, scheduleResume as scheduleResumeLocal, scheduleSpecFromArgs, type ScheduleEnv } from './assistant/schedules.js';
 import { attachDaemon, daemonAnswers, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
-import type { PipelineLaunchSpec, ReloadOutcome, ScheduleEntryRow, ScheduleSpec, WriteOutcome } from './server/protocol.js';
+import type { PipelineLaunchSpec, ReloadOutcome, ScheduleEntryRow, WriteOutcome } from './server/protocol.js';
 import { randomUUID } from 'node:crypto';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
@@ -891,154 +891,22 @@ export type ScheduleCliDeps = {
   attach?: (socket: string) => Promise<AttachOutcome>;
 };
 
-// The value a flag took, or the refusal naming the flag and the word it met: a value that
-// starts with `-` is another flag, never a path or a value.
-function flagValue(flag: string, value: string | undefined): string | { refused: string } {
-  if (value === undefined) return { refused: `${flag}: a value is required` };
-  if (value.startsWith('-')) return { refused: `${flag}: a value is required, not another flag (met "${value}")` };
-  return value;
-}
-
-// The flags after the positional words: `add` takes `-p/--project`, `--tz`, `--arg`,
-// `--id`, `--dry-run`, `--no-catch-up` and the two kind flags `--at` / `--every`;
-// `pipeline run` takes `-p/--project` and `--param`. Any other flag is a usage refusal,
-// never a quietly ignored word. The names a file declares are checked by the launch and
-// the schedule's own add — the command line only carries what it was told.
-type ScheduleFlagResult = {
-  positional: string[];
-  project?: string;
-  tz?: string;
-  args?: Record<string, string>;
-  params?: Record<string, string>;
-  at?: string;
-  every?: string;
-  id?: string;
-  dryRun?: true;
-  noCatchUp?: true;
-} | { refused: string };
-
-function scheduleFlags(args: readonly string[], opts: { mode?: 'schedule' | 'pipeline' } = {}): ScheduleFlagResult {
-  const pipelineMode = opts.mode === 'pipeline';
-  const positional: string[] = [];
-  let project: string | undefined;
-  let tz: string | undefined;
-  let at: string | undefined;
-  let every: string | undefined;
-  let id: string | undefined;
-  let argsValues: Record<string, string> | undefined;
-  let params: Record<string, string> | undefined;
-  let dryRun = false;
-  let noCatchUp = false;
-  const pair = (flag: string, value: string): { name: string; text: string } | { refused: string } => {
-    const what = flag === '--arg' ? 'an argument' : 'a parameter';
-    const eq = value.indexOf('=');
-    if (eq <= 0) return { refused: `${flag}: write ${what} as <name>=<value> (met "${value}")` };
-    const name = value.slice(0, eq).trim();
-    if (!name) return { refused: `${flag}: ${what} needs a name (met "${value}")` };
-    return { name, text: value.slice(eq + 1) };
-  };
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '-p' || arg === '--project') {
-      const value = flagValue('-p/--project', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      project = value;
-    } else if (arg === '--tz' && !pipelineMode) {
-      const value = flagValue('--tz', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      tz = value;
-    } else if (arg === '--arg' && !pipelineMode) {
-      const value = flagValue('--arg', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      const parsed = pair('--arg', value);
-      if ('refused' in parsed) return parsed;
-      argsValues = { ...(argsValues ?? {}), [parsed.name]: parsed.text };
-    } else if (arg === '--param' && pipelineMode) {
-      const value = flagValue('--param', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      const parsed = pair('--param', value);
-      if ('refused' in parsed) return parsed;
-      params = { ...(params ?? {}), [parsed.name]: parsed.text };
-    } else if (arg === '--at' && !pipelineMode) {
-      const value = flagValue('--at', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      at = value;
-    } else if (arg === '--every' && !pipelineMode) {
-      const value = flagValue('--every', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      every = value;
-    } else if (arg === '--id' && !pipelineMode) {
-      const value = flagValue('--id', args[i + 1]);
-      if (typeof value !== 'string') return value;
-      i += 1;
-      id = value;
-    } else if (arg === '--dry-run' && !pipelineMode) {
-      dryRun = true;
-    } else if (arg === '--no-catch-up' && !pipelineMode) {
-      noCatchUp = true;
-    } else if (arg.startsWith('-')) {
-      return { refused: `unknown flag "${arg}"` };
-    } else {
-      positional.push(arg);
-    }
-  }
-  return {
-    positional,
-    ...(project !== undefined ? { project } : {}),
-    ...(tz !== undefined ? { tz } : {}),
-    ...(argsValues !== undefined ? { args: argsValues } : {}),
-    ...(params !== undefined ? { params } : {}),
-    ...(at !== undefined ? { at } : {}),
-    ...(every !== undefined ? { every } : {}),
-    ...(id !== undefined ? { id } : {}),
-    ...(dryRun ? { dryRun: true as const } : {}),
-    ...(noCatchUp ? { noCatchUp: true as const } : {}),
-  };
-}
-
 export async function runSchedule(args: string[], config: Record<string, unknown>, io: ConfigIo = consoleIo, deps: ScheduleCliDeps = {}): Promise<void> {
   const sub = (args[0] ?? '').toLowerCase();
   const rest = args.slice(1);
   const host = deps.host ?? { config: () => config };
 
   if (sub === 'add') {
-    const parsed = scheduleFlags(rest);
-    if (!parsed || 'refused' in parsed) {
-      if (parsed && 'refused' in parsed) io.err(redactSecrets(parsed.refused));
+    // The words after `add` are read into the entry where the chat's `/schedule add` reads
+    // them too (`scheduleSpecFromArgs`): one shape, never a second form.
+    const parsed = scheduleSpecFromArgs(rest);
+    if (!parsed.ok) {
+      io.err(redactSecrets(parsed.refused));
       printUsage(io.err);
       process.exitCode = 2;
       return;
     }
-    const byKind = parsed.at !== undefined || parsed.every !== undefined;
-    if (parsed.positional.length !== (byKind ? 1 : 2)) { printUsage(io.err); process.exitCode = 2; return; }
-    const pipeline = byKind ? parsed.positional[0]! : parsed.positional[1]!;
-    const cron = byKind ? undefined : parsed.positional[0]!;
-    // The machine's own zone unless the person names one: a cron line or a bare wall time
-    // reads the wall the person lives on, not UTC.
-    let timezone = parsed.tz;
-    if (timezone === undefined && (cron !== undefined || (parsed.at !== undefined && AT_WALL.test(parsed.at.trim())))) {
-      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    }
-    const spec: ScheduleSpec = {
-      ...(parsed.id !== undefined ? { id: parsed.id } : {}),
-      pipeline,
-      ...(cron !== undefined ? { cron } : {}),
-      ...(parsed.at !== undefined ? { at: parsed.at } : {}),
-      ...(parsed.every !== undefined ? { every: parsed.every } : {}),
-      ...(timezone !== undefined ? { timezone } : {}),
-      ...(parsed.project !== undefined ? { project: parsed.project } : {}),
-      ...(parsed.args !== undefined ? { args: parsed.args } : {}),
-      ...(parsed.noCatchUp ? {} : { catchUp: 'once' as const }),
-      ...(parsed.dryRun ? { dryRun: true as const } : {}),
-      enabled: true,
-    };
-    const added = scheduleAdd(host, spec);
+    const added = scheduleAdd(host, parsed.spec);
     if ('refused' in added) {
       io.err(redactSecrets(added.refused));
       process.exitCode = 1;

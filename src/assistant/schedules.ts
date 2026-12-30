@@ -639,6 +639,158 @@ export interface ScheduleEnv {
   agentPlugins?: () => PluginAgentSource[];
 }
 
+// ─── the words of an `add` line ──────────────────────────────────────────────
+// The flags `schedule add` and `pipeline run` take: `-p/--project`, `--tz`, `--arg`,
+// `--id`, `--dry-run`, `--no-catch-up`, the two kind flags `--at` / `--every`, and, on
+// `pipeline run`, `--param`. Any other flag is a refusal, never a quietly ignored word.
+// The names a file declares are checked by the launch and the schedule's own add — the
+// command line only carries what it was told.
+export type ScheduleFlagResult = {
+  positional: string[];
+  project?: string;
+  tz?: string;
+  args?: Record<string, string>;
+  params?: Record<string, string>;
+  at?: string;
+  every?: string;
+  id?: string;
+  dryRun?: true;
+  noCatchUp?: true;
+} | { refused: string };
+
+// The value a flag took, or the refusal naming the flag and the word it met: a value that
+// starts with `-` is another flag, never a path or a value.
+function flagValue(flag: string, value: string | undefined): string | { refused: string } {
+  if (value === undefined) return { refused: `${flag}: a value is required` };
+  if (value.startsWith('-')) return { refused: `${flag}: a value is required, not another flag (met "${value}")` };
+  return value;
+}
+
+// The flags after the positional words, read in the order they were typed.
+export function scheduleFlags(args: readonly string[], opts: { mode?: 'schedule' | 'pipeline' } = {}): ScheduleFlagResult {
+  const pipelineMode = opts.mode === 'pipeline';
+  const positional: string[] = [];
+  let project: string | undefined;
+  let tz: string | undefined;
+  let at: string | undefined;
+  let every: string | undefined;
+  let id: string | undefined;
+  let argsValues: Record<string, string> | undefined;
+  let params: Record<string, string> | undefined;
+  let dryRun = false;
+  let noCatchUp = false;
+  const pair = (flag: string, value: string): { name: string; text: string } | { refused: string } => {
+    const what = flag === '--arg' ? 'an argument' : 'a parameter';
+    const eq = value.indexOf('=');
+    if (eq <= 0) return { refused: `${flag}: write ${what} as <name>=<value> (met "${value}")` };
+    const name = value.slice(0, eq).trim();
+    if (!name) return { refused: `${flag}: ${what} needs a name (met "${value}")` };
+    return { name, text: value.slice(eq + 1) };
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '-p' || arg === '--project') {
+      const value = flagValue('-p/--project', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      project = value;
+    } else if (arg === '--tz' && !pipelineMode) {
+      const value = flagValue('--tz', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      tz = value;
+    } else if (arg === '--arg' && !pipelineMode) {
+      const value = flagValue('--arg', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      const parsed = pair('--arg', value);
+      if ('refused' in parsed) return parsed;
+      argsValues = { ...(argsValues ?? {}), [parsed.name]: parsed.text };
+    } else if (arg === '--param' && pipelineMode) {
+      const value = flagValue('--param', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      const parsed = pair('--param', value);
+      if ('refused' in parsed) return parsed;
+      params = { ...(params ?? {}), [parsed.name]: parsed.text };
+    } else if (arg === '--at' && !pipelineMode) {
+      const value = flagValue('--at', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      at = value;
+    } else if (arg === '--every' && !pipelineMode) {
+      const value = flagValue('--every', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      every = value;
+    } else if (arg === '--id' && !pipelineMode) {
+      const value = flagValue('--id', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      id = value;
+    } else if (arg === '--dry-run' && !pipelineMode) {
+      dryRun = true;
+    } else if (arg === '--no-catch-up' && !pipelineMode) {
+      noCatchUp = true;
+    } else if (arg.startsWith('-')) {
+      return { refused: `unknown flag "${arg}"` };
+    } else {
+      positional.push(arg);
+    }
+  }
+  return {
+    positional,
+    ...(project !== undefined ? { project } : {}),
+    ...(tz !== undefined ? { tz } : {}),
+    ...(argsValues !== undefined ? { args: argsValues } : {}),
+    ...(params !== undefined ? { params } : {}),
+    ...(at !== undefined ? { at } : {}),
+    ...(every !== undefined ? { every } : {}),
+    ...(id !== undefined ? { id } : {}),
+    ...(dryRun ? { dryRun: true as const } : {}),
+    ...(noCatchUp ? { noCatchUp: true as const } : {}),
+  };
+}
+
+// One `schedule add` line — the words after `add`: a cron line and a pipeline, or
+// `--at` / `--every` and a pipeline, with the flags above — read into the entry the
+// person's file takes. The CLI's `add` and the chat's `/schedule add` both read their
+// words here, so the two never build two shapes. The machine's own zone is the default
+// for a cron line and for a bare wall time: the wall the person lives on, not UTC.
+export function scheduleSpecFromArgs(args: readonly string[]): { ok: true; spec: ScheduleSpec } | { ok: false; refused: string } {
+  const parsed = scheduleFlags(args);
+  if ('refused' in parsed) return { ok: false, refused: parsed.refused };
+  const byKind = parsed.at !== undefined || parsed.every !== undefined;
+  if (parsed.positional.length !== (byKind ? 1 : 2)) {
+    return {
+      ok: false,
+      refused: byKind
+        ? 'schedule add takes a pipeline after --at/--every — schedule add --at <instant> <pipeline>'
+        : 'schedule add takes a cron line and a pipeline — schedule add <line> <pipeline>',
+    };
+  }
+  const pipeline = byKind ? parsed.positional[0]! : parsed.positional[1]!;
+  const cron = byKind ? undefined : parsed.positional[0]!;
+  let timezone = parsed.tz;
+  if (timezone === undefined && (cron !== undefined || (parsed.at !== undefined && AT_WALL.test(parsed.at.trim())))) {
+    timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  }
+  const spec: ScheduleSpec = {
+    ...(parsed.id !== undefined ? { id: parsed.id } : {}),
+    pipeline,
+    ...(cron !== undefined ? { cron } : {}),
+    ...(parsed.at !== undefined ? { at: parsed.at } : {}),
+    ...(parsed.every !== undefined ? { every: parsed.every } : {}),
+    ...(timezone !== undefined ? { timezone } : {}),
+    ...(parsed.project !== undefined ? { project: parsed.project } : {}),
+    ...(parsed.args !== undefined ? { args: parsed.args } : {}),
+    ...(parsed.noCatchUp ? {} : { catchUp: 'once' as const }),
+    ...(parsed.dryRun ? { dryRun: true as const } : {}),
+    enabled: true,
+  };
+  return { ok: true, spec };
+}
+
 // The project a schedule starts in, held to the shell's roots by real path — the same rule
 // a launch takes, asked before the person's act is recorded so a typo is refused at once.
 function projectOf(config: Record<string, unknown>, raw: string): { path: string } | { refused: string } {

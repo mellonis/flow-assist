@@ -109,6 +109,7 @@ import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, fa
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
 import { scopeClearNote, scopeCompletions, scopeListing, scopeSetNote } from '../assistant/scope-command.js';
+import { pipelineCommand, scheduleCommand, triggersCommand } from '../assistant/pipeline-command.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -3750,6 +3751,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setField('');
                 openWork();
                 return;
+              case 'pipeline':
+              case 'schedule':
+              case 'triggers': {
+                // The person's own words for the pipelines, the schedules that start them
+                // and the trigger bindings: nothing is sent, and each answer is a note (a
+                // refusal the chat's error line), read through the brain's client verbs.
+                // A `list` answers with the rows the pipeline desk's tab draws.
+                setField('');
+                const answer = name === 'pipeline'
+                  ? pipelineCommand(client, arg, { ...(snap.project ? { project: snap.project } : {}), config: host.config })
+                  : name === 'schedule'
+                    ? scheduleCommand(client, arg)
+                    : triggersCommand(client, arg);
+                void answer.then((a) => {
+                  if ('refused' in a) setError(redactSecrets(a.refused));
+                  else void target().note(a.note);
+                  host.notify();
+                }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+                return;
+              }
               case 'clear': {
                 // The session is written and left for /resume — closed, so a restart does
                 // not bring back what was just cleared; what follows is a new one. Both
