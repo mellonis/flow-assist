@@ -1629,6 +1629,8 @@ export class Conversation {
     // starter's: a starter that is itself a child carries a silent `pushLog`, and the
     // line must land somewhere the person can read it.
     const policy = childPolicy(writes, mayVouch, (line) => host.deps.pushLog(`[bg] ${line}`));
+    // The scope this child runs under: its own, else the one its parent carries.
+    const scope = spec.scope ?? this.scope ?? null;
     const deps: ConversationDeps = {
       ...this.deps,
       sessionsDir: () => null, screens: () => undefined, screen: () => [], canAsk: policy.kind === 'ask',
@@ -1640,12 +1642,14 @@ export class Conversation {
       // The tool groups a child may use bind its own turns and the runs its tools start.
       // A scoped child's exact allow-list replaces the groups, and its run sends every
       // allowed tool in full: under on-demand an allow-listed tool would only be indexed
-      // and reached through `tools_load`, which the scope need not allow.
+      // and reached through `tools_load`, which the scope need not allow. The scope is the
+      // lens for everything the child starts too: a child that names no scope of its own
+      // inherits its parent's (tools, skills mode and dropped prompt parts alike).
       chatLLM: (m, o) => this.deps.chatLLM(m, {
         ...o,
-        ...(spec.scope ? { allowTools: allowToolsOf(spec.scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
-        withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(spec.scope?.skills === 'none' ? [SKILL_TOOL] : []), ...(o?.withholdTools ?? [])])],
-        ...(!spec.scope && child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}),
+        ...(scope ? { allowTools: allowToolsOf(scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
+        withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(scope?.skills === 'none' ? [SKILL_TOOL] : []), ...(o?.withholdTools ?? [])])],
+        ...(!scope && child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}),
       }),
     };
     const child = new Conversation(deps, { kind: spec.kind, policy });
@@ -1666,7 +1670,7 @@ export class Conversation {
     // The allow-list is inherited: a child of a conversation that has one gets it, and the
     // intersection when it names its own.
     child.toolGroups = this.toolGroups && spec.toolGroups ? spec.toolGroups.filter((g) => this.toolGroups!.includes(g)) : (spec.toolGroups ?? this.toolGroups);
-    child.scope = spec.scope ?? null;
+    child.scope = scope;
     // The summary handed over is the start of the subagent's own: it rides every round's
     // system prompt, and a compaction of a long run folds it into the next one.
     if (spec.kind === 'subagent' && spec.summary) child.summary = spec.summary;

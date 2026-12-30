@@ -44,7 +44,7 @@ export const AGENTS_LISTED_MAX = 20;
 
 export type AgentStartPlan =
   | { ok: false; message: string }
-  | { ok: true; id: string; label: string; prompt: string; mode: AutoMode; agent: AgentRef; toolGroups: string[] | null; absent: string[]; skills: PreloadedSkill[]; head: string; note: string; writes: TaskWrites; onAsk: OnAsk[]; model?: string; roleNote: string; scope?: ResolvedScope; scopeNote: string };
+  | { ok: true; id: string; label: string; prompt: string; mode: AutoMode; agent: AgentRef; toolGroups: string[] | null; absent: string[]; skills: PreloadedSkill[]; head: string; note: string; writes: TaskWrites; onAsk: OnAsk[]; model?: string; roleNote: string; scope?: ResolvedScope };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -106,7 +106,7 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   if (!loaded.ok) return { ok: false, message: `subagent: ${loaded.message}` };
   const filled = fillPrompt(agent, values);
   const body = withPreload(filled, loaded.text);
-  // A scope's tool names replace the file's groups (ruling 7): the plan carries the scope
+  // A scope's tool names replace the file's groups (#185): the plan carries the scope
   // and names no group — the groups belong to a file with no `scope:`.
   const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
   return {
@@ -129,9 +129,6 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     ...(started.model ? { model: started.model } : {}),
     roleNote: started.note ?? '',
     ...(scope ? { scope } : {}),
-    // The notes a resolved scope produces (a shadowed name) collect here; a scope that
-    // raises none leaves this empty.
-    scopeNote: '',
   };
 }
 

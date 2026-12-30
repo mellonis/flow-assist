@@ -260,7 +260,7 @@ export function scopeChainOf(agent: { scope?: string }, found: Pick<FoundScopes,
 
 // The scope files the scope `id` resolves through, itself first, then its includes in
 // order: each found scope's id and the sha-256 of its bytes — what the trust record covers
-// beside the agent file's own hash (ruling 13). A built-in, the `global`/`bare` markers a
+// beside the agent file's own hash (#185). A built-in, the `global`/`bare` markers a
 // chain names and a plugin's scope stand on no record (a plugin's scope follows the
 // plugin's trust, like its agent file) and are skipped; so is a name no place offers and a
 // scope the chain already holds (a cycle terminates here). [] when the id names no file at

@@ -1,7 +1,7 @@
 // The trust seam's own words: the agent kind's twin of the skill family's moved-content
 // note, and the record-refusal sentence both kinds speak. One home each
 // (`src/assistant/agent-trust.ts`), each cited against the twin it follows. Beside them the
-// record over a scope chain (ruling 13): the agent file's hash and every scope file its
+// record over a scope chain (#185): the agent file's hash and every scope file its
 // `scope:` resolves through.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
@@ -59,7 +59,7 @@ test('the record refusal names the file in its own kind\'s spelling', () => {
   expect(recordRefusedNote('skill «deploy»')).toBe('skill «deploy» was not recorded: the trust record cannot be written here.');
 });
 
-// ── the record covers the scope chain (ruling 13)
+// ── the record covers the scope chain (#185)
 test('an agent with a scope records its chain: editing the scope file makes it changed until recorded again', () => {
   const w = world();
   w.scope('local', doc('include: global\ntools: todo\n'));

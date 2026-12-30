@@ -162,10 +162,9 @@ test('the scope the file names is resolved into the plan and replaces the file\'
   const plan = planFor({ ...agent('a', 'd', 'plugin'), tools: ['notes'], scope: 'local' }, { scopes });
   if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
   expect(plan.scope).toMatchObject({ name: 'local', tools: ['read_file', 'todo'] });
-  // A scope's tool names replace the file's groups (ruling 7): no group is named.
+  // A scope's tool names replace the file's groups (#185): no group is named.
   expect(plan.toolGroups).toBeNull();
   expect(plan.absent).toEqual([]);
-  expect(plan.scopeNote).toBe('');
 });
 
 test('an agent file with no scope keeps its tool groups, its absent list and no scope', () => {
@@ -175,7 +174,6 @@ test('an agent file with no scope keeps its tool groups, its absent list and no 
   expect(plan.absent).toEqual(['gitlab']);
   expect(plan.scope).toBeUndefined();
   expect('scope' in plan).toBe(false);
-  expect(plan.scopeNote).toBe('');
 });
 
 test('a scope no place offers refuses the start with the readable line, and so does no finder at all', () => {

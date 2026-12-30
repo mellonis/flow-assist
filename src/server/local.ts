@@ -649,7 +649,7 @@ export class LocalBrainClient implements BrainClient {
     if (asked !== undefined && asked !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
     if (asked === undefined && started !== undefined && started !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
     // The scope files the file's `scope:` resolves through now: the record covers them
-    // beside the agent file's own bytes (ruling 13).
+    // beside the agent file's own bytes (#185).
     const chain = scopeChainOf(agent, agentStarterOf(c).scopes?.());
     return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash }, chain)
       ? { ok: true }

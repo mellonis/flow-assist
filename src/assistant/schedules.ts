@@ -422,7 +422,7 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   if (!hit.ok) return { refused: `scheduleAdd: unknown agent file ${spec.agentFile} — ${hit.message}` };
   const agent = hit.agent;
   // The scope files the file's `scope:` resolves through now: the record the person's
-  // schedule writes covers them beside the agent file (ruling 13).
+  // schedule writes covers them beside the agent file (#185).
   const chain = scopeChainOf(agent, findScopes({
     config: config as Parameters<typeof findAgents>[0]['config'],
     cwd: project.path,

@@ -4,7 +4,7 @@
 // person last started it: the key is the source and the file's real path, the value the
 // hash of its bytes (`Agent.hash`) beside the hashes of the scopes its `scope:` resolves
 // through — the model can write a scope file as it can write the agent file, and a scope
-// moves the tools, the leash and the model of the run (ruling 13). A file with no record,
+// moves the tools, the leash and the model of the run (#185). A file with no record,
 // with another hash, or with a scope of its chain missing from the record, changed or
 // newly included, is new or changed. A plugin's file and a plugin's scope follow the
 // plugin (found only while the plugin is installed, trusted and enabled), so neither has a
@@ -24,7 +24,7 @@ import type { AutoMode } from './auto.js';
 export const agentTrustPath = (): string => path.join(hostStateDir(), 'agents.accepted.json');
 
 // `<source>:<real path>` -> the accepted content: the agent file's own hash, and the
-// hashes of the scope files its `scope:` resolves through (ruling 13). A skill's entry is
+// hashes of the scope files its `scope:` resolves through (#185). A skill's entry is
 // its directory's hash alone, written as a bare string; a bare string under an agent's key
 // is read as a record over no scope.
 export type ScopeHash = { id: string; hash: string };

@@ -738,3 +738,22 @@ test('a scoped child runs with its exact allow-list and toolLoading all, and pas
   expect(plain.allowTools).toBeUndefined();
   expect(plain.toolLoading).toBeUndefined();
 });
+
+test('a child that names no scope inherits its parent\'s — the same allow-list, toolLoading and dropped parts', async () => {
+  const w = scopeWorld();
+  const started = w.parent.startChild({
+    kind: 'subagent', label: 'scoped', prompt: 'SCOPE-TASK-TEXT', by: 'model',
+    summary: 'SCOPE-SUMMARY-TEXT', scope: BARE_SCOPE,
+  }, 'j-scope');
+  if ('refused' in started) throw new Error(`refused: ${started.refused}`);
+  const g = started.child.startChild({ kind: 'task', label: 'nested', prompt: 'NESTED-TASK-TEXT', by: 'model' }, 'j-grand');
+  if ('refused' in g) throw new Error(`refused: ${g.refused}`);
+  w.seen.length = 0;
+  await g.run();
+  const got = w.seen.at(-1)!;
+  for (const marker of Object.values(MARKERS)) expect(got.system).not.toContain(marker);
+  expect(got.allowTools).toEqual([]);
+  expect(got.toolLoading).toBe('all');
+  started.child.close('exit');
+  g.child.close('exit');
+});

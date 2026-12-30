@@ -4090,7 +4090,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       scope = resolved.scope;
                     }
                     const recorded = { ...agent, scopes: chain };
-                    // A scope's tool names replace the file's groups (ruling 7): no group is
+                    // A scope's tool names replace the file's groups (#185): no group is
                     // named when a scope is resolved.
                     const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, new Set(chatToolGroupOf().values()));
                     const mode = leashOf(agent.auto, scope?.auto ?? null, maxAutoOf(host.config));

@@ -18,7 +18,7 @@ import { journalCallRaw } from './tool-results.js';
 import { historyTurnStarts } from './heavy-window.js';
 import { answerCeiling, llmOpts, thinkingCapFor, unknownProviderNote, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
-import { baseModel, modelWindow, roleStart } from './model-roles.js';
+import { baseModel, modelWindow, parseModelRef, resolveModelRef, roleStart } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
 import { pushHistory } from './prompt-history.js';
 import { decideBatch, recallLimits, type RecallSource } from './recall.js';
@@ -28,19 +28,19 @@ import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun
 import { capReasoning } from './reasoning-cap.js';
 import { STOPPED_TURN, budgetNudge, budgetTurn, childrenBlock, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts, thinkLoopTurn } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
-import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
+import { chatToolDefs, chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { agentsBlock, AGENT_FOLLOW_UP, standingOf, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
 import { findScopes } from './scope-find.js';
-import { scopeChainOf } from './scope-resolve.js';
+import { allowToolsOf, resolveAgentScope, scopeChainOf } from './scope-resolve.js';
 import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
 import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
+import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, leashOf, maxAutoOf } from './agent-start.js';
 import { listedChildren, restingLine } from './subagent-command.js';
 import { dismissConfigChange, RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
@@ -319,25 +319,35 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   const hit = resolveAgent('reviewer', starter.found());
   if (!hit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const agent = hit.agent;
+  // The file's scope is the seat's lens too: an unknown or broken scope is no seat, the
+  // same as an untrusted file.
+  const foundScopes = starter.scopes?.();
+  const scopeHit = agent.scope ? resolveAgentScope(agent.scope, foundScopes) : null;
+  if (scopeHit && !scopeHit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const scope = scopeHit?.ok ? scopeHit.scope : null;
   // The seat takes no arguments: a required parameter is one nobody fills here.
-  if (!agentTrusted({ ...agent, scopes: scopeChainOf(agent, starter.scopes?.()) }) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
-  const loaded: Preload = agent.skills.length
+  if (!agentTrusted({ ...agent, scopes: scopeChainOf(agent, foundScopes) }) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const wantsPreload = !scope || scope.skills === 'preload';
+  const loaded: Preload = agent.skills.length && wantsPreload
     ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
     : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const filled = fillPrompt(agent, {});
-  const groups = agentToolGroups(agent, starter.loaded());
-  const role = roleStart(starter.ai?.() ?? {}, agent.model, starter.provider?.());
+  const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
+  const role = scope?.model
+    ? resolveModelRef(starter.ai?.() ?? {}, parseModelRef(scope.model), starter.provider?.())
+    : roleStart(starter.ai?.() ?? {}, agent.model, starter.provider?.());
   // `kind: 'subagent'`, not the `subagent` tool's 'task': a review is a subagent seat.
   const spec: ChildSpec = {
     kind: 'subagent', label: 'reviewer', by: 'model',
     prompt: `${withPreload(filled, loaded.text)}\n\n${AGENT_FOLLOW_UP}\n${input}`,
     head: `${filled}\n\n${AGENT_FOLLOW_UP}\n${input}`,
     agent: agentRef(agent, agent.id),
-    writes: agent.writes ?? 'ask',
+    writes: scope?.writes ?? agent.writes ?? 'ask',
     ...(groups.groups ? { toolGroups: groups.groups } : {}),
     ...(loaded.skills.length ? { skills: loaded.skills } : {}),
     ...(role.model ? { model: role.model } : {}),
+    ...(scope ? { scope } : {}),
   };
   const started = c.startChild(spec, journalId);
   // A refused start means no review ran — the bounce says the why of no seat, never of
@@ -345,7 +355,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   if ('refused' in started) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   // The file's capped auto mode is SET on the child, over the mode it inherits — the
   // `subagent` tool's named path does the same (`tools-core.ts`).
-  started.child.setAutoMode(agentAutoMode(agent.auto, starter.cap()), false);
+  started.child.setAutoMode(leashOf(agent.auto, scope?.auto ?? null, starter.cap()), false);
   started.child.reaction = new ReactionPolicy(agent.onAsk);
   await started.run();
   const v = latestVerdict(c);
@@ -917,9 +927,13 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         return { messages: wireMessages([...(sysNow ? [{ role: 'system', content: sysNow } as ChatMessage] : []), resumed], (ref) => c.resolveImage(ref, [])), ...append };
       },
       // What this conversation has loaded; `tools_load` adds to it mid-turn.
-      // The mode (`ai.toolLoading`) is applied by the `chatLLM` service.
+      // The mode (`ai.toolLoading`) is applied by the `chatLLM` service — a scope overrides
+      // it: its allow-list is sent in full every round (under on-demand an allow-listed
+      // tool would only be indexed and reached through `tools_load`), and `skills: none`
+      // withholds the skill tool through the same set a child's wrapper uses.
       toolSet: c.toolSet,
-      withholdTools: shape.withholdTools,
+      ...(c.scope ? { allowTools: allowToolsOf(c.scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
+      withholdTools: c.scope?.skills === 'none' ? [...new Set([...shape.withholdTools, SKILL_TOOL])] : shape.withholdTools,
       toolCtx: {
         plan: c.plan,
         // How the model's work ended, recorded on THIS session: the conversation stamps

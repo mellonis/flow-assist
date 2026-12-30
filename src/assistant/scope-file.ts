@@ -13,8 +13,8 @@
 //   auto:        ask | reads | all
 //   writes:      allow | ask | deny
 //
-// `drop: screens` is accepted and does nothing for a run of this arc: a scope applies to
-// an agent start, and only the chat has a screens block.
+// `drop: screens` is accepted and does nothing for a child: only the chat has a screens
+// block, and a scope applies to an agent start.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { TaskWrites } from './conversation-types.js';
@@ -51,7 +51,7 @@ const WRITES: Record<TaskWrites, true> = { allow: true, ask: true, deny: true };
 const NAME = /^[A-Za-z0-9-]+$/;
 // A scope reference: a plain name, or `<plugin>/<name>` (the plugin's own scope). The
 // agent file's `scope:` key reads the same grammar from here.
-export const SCOPE_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
+export const SCOPE_REF = /^[A-Za-z0-9-]{1,64}(?:\/[A-Za-z0-9-]{1,64})?$/;
 // A tool's name as the model sees it: bare (`read_file`), or clash-qualified with a
 // colon (`notes:card`) — never a slash; the group is not part of the name.
 const TOOL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
