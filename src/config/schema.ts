@@ -346,12 +346,13 @@ export const hostConfigSchema = z.object({
   // leash and a daemon root: the model never writes it, and `config set triggers.…`
   // reaches the running daemon.
   triggers: z.record(
-    z.string().regex(/^[^./]+$/, 'a rule name is a plain word — no "." or "/" in it'),
+    z.string().regex(/^[^./]+$/),
     z.object({
       pipelines: z.array(z.string()).default([]),
       paused: z.boolean().optional(),
       project: z.string().optional(),
     }),
+    { error: 'a rule name is a plain word — no "." or "/" in it' },
   ).optional(),
   // Schedules on the daemon (src/assistant/schedules.ts): `disabled` — the entry ids the
   // person turned off, the person's own pause lever over a shared schedule file. On the

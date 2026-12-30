@@ -950,6 +950,44 @@ test('schedule pause and resume cross the wire, and a daemon refusal keeps its w
   expect(await refused).toEqual({ refused: 'scheduleResume: the id «bad id» is not an id — letters, digits and - only' });
 });
 
+// The trigger bindings on the wire: pause and resume carry the rule name and keep the
+// brain's refusal in its own words, and the list is a read whose answer must carry whole
+// rows (a malformed or missing list is refused, never shown as "no bindings").
+test('triggers list, pause and resume cross the wire, and a malformed list is refused', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const listed = client.triggersList();
+  const paused = client.triggersPause('release-watcher');
+  const refused = client.triggersResume('bad.rule');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'triggersResume'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string; rule?: string })
+    .filter((f) => String(f.op).startsWith('triggers'));
+  expect(sent.map((f) => f.op)).toEqual(['triggersList', 'triggersPause', 'triggersResume']);
+  expect(sent.slice(1).map((f) => f.rule)).toEqual(['release-watcher', 'bad.rule']);
+  conns[0]!.say({ n: sent[0]!.n, ok: true, triggers: [{ rule: 'release-watcher', pipelines: ['release-notes'], paused: false }] });
+  conns[0]!.say({ n: sent[1]!.n, ok: true });
+  conns[0]!.say({ n: sent[2]!.n, ok: false, error: 'triggersResume: the rule «bad.rule» is not a rule name — a plain word, no "." or "/" in it' });
+  expect(await listed).toEqual([{ rule: 'release-watcher', pipelines: ['release-notes'], paused: false }]);
+  expect(await paused).toEqual({ ok: true });
+  expect(await refused).toEqual({ refused: 'triggersResume: the rule «bad.rule» is not a rule name — a plain word, no "." or "/" in it' });
+
+  // A reply with no well-formed rows is refused: the door never invents an empty list.
+  const { conns: conns2, connect: connect2 } = wire();
+  const second = new SocketBrainClient('sock', connect2);
+  clients.push(second);
+  await waitUntil(() => conns2[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const bad = second.triggersList();
+  await waitUntil(() => conns2[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'triggersList'), 2_000, 'the list');
+  const frame = conns2[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'triggersList')!;
+  conns2[0]!.say({ n: frame.n, ok: true, triggers: [{ rule: 'x', pipelines: 'nope', paused: false }] });
+  await expect(bad).rejects.toThrow('triggersList: the daemon answered without the triggers');
+});
+
 test('the pipeline door verbs cross the wire: list, detail, run, canRun and the pipeline filter', async () => {
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);

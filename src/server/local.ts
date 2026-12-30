@@ -47,7 +47,7 @@ import { purgePluginMemories } from '../runtime/services/memory.js';
 import { pluginListing, pluginRemoveNote, pluginTrustNote, pluginsDirUnknown } from '../loader/plugin-words.js';
 import type { PluginRepo } from '../loader/repo.js';
 import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
-import { inModelShell, setConfigValue } from '../config/load.js';
+import { inModelShell, setConfigValue, unsetConfigValue } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget, createShellState, realOf, shellRoots } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
@@ -68,6 +68,17 @@ import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, listEntries, scheduleAdd as addEntry, schedulePause as pauseEntry, scheduleRemove as removeEntry, scheduleResume as resumeEntry } from '../assistant/schedules.js';
 import { listTriggers, RULE_NAME } from '../assistant/triggers.js';
 import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec, TriggerRow } from './protocol.js';
+
+// The longest a rule name the verbs take may be: a plain word a person types, never a
+// pasted paragraph parked in their config.
+const TRIGGER_RULE_MAX = 64;
+
+// A rule name shown in a refusal: control characters flattened, and clipped so a long
+// name is never echoed whole.
+const shownRule = (rule: string): string => {
+  const flat = rule.replace(/[\u0000-\u001f\u007f]/g, ' ');
+  return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat;
+};
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -1041,12 +1052,28 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // The rule name is trimmed and held to the plain-word grammar a config path segment
-  // needs before anything is written: the person types it and it lands as a key.
+  // needs before anything is written: the person types it and it lands as a key. The
+  // grammar admits a newline or a control character, which no rule name is; and a name
+  // longer than `TRIGGER_RULE_MAX` is a pasted paragraph, not a rule.
   private setTriggerPaused(verb: string, raw: string, paused: boolean): WriteOutcome {
     const rule = typeof raw === 'string' ? raw.trim() : '';
     if (!rule) return { refused: `${verb}: a rule name is required` };
-    if (!RULE_NAME.test(rule)) return { refused: `${verb}: «${rule}» is not a rule name — a plain word, no "." or "/" in it` };
-    const set = setConfigValue(this.brain.config(), `triggers.${rule}.paused`, paused, { scope: 'saved' });
+    if (rule.length > TRIGGER_RULE_MAX) {
+      return { refused: `${verb}: the rule «${shownRule(rule)}» is too long — ${rule.length} characters, at most ${TRIGGER_RULE_MAX}` };
+    }
+    if (/[\u0000-\u001f\u007f]/.test(rule) || !RULE_NAME.test(rule)) {
+      return { refused: `${verb}: the rule «${shownRule(rule)}» is not a rule name — a plain word, no "." or "/" in it` };
+    }
+    const config = this.brain.config();
+    // A resume of a binding that holds nothing but the pause flag (a rule no pipeline is
+    // bound to) takes the entry out of the saved layer instead of writing `paused: false`
+    // onto it: a pause of an unbound rule leaves no phantom row behind.
+    const binding = listTriggers(config).find((r) => r.rule === rule);
+    if (!paused && binding && binding.pipelines.length === 0 && binding.project === undefined) {
+      const unset = unsetConfigValue(config, `triggers.${rule}`, { scope: 'saved' });
+      return unset.ok ? { ok: true } : { refused: `${verb}: ${unset.error}` };
+    }
+    const set = setConfigValue(config, `triggers.${rule}.paused`, paused, { scope: 'saved' });
     return set.ok ? { ok: true } : { refused: `${verb}: ${set.error}` };
   }
 

@@ -10,7 +10,7 @@ import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation
 import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { listTriggers } from '../../assistant/triggers.ts';
-import { configMarks, getSchemaAtPath, hostStateDir, validateConfigWriteValue } from '../../config/load.ts';
+import { configMarks, configWarnings, getSchemaAtPath, hostStateDir, validateConfigWriteValue } from '../../config/load.ts';
 import { hostConfigSchema, isDaemonKey, isLeashKey } from '../../config/schema.ts';
 import { LocalBrainClient } from '../local.ts';
 
@@ -101,6 +101,17 @@ test('a rule with a dot is refused by the schema', () => {
   expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: ['p'] } } }).success).toBe(true);
 });
 
+test('a dotted rule is refused at the start gate in the record\'s own words', () => {
+  const parsed = hostConfigSchema.safeParse({ triggers: { 'a.b': { pipelines: ['p'] } } });
+  if (parsed.success) throw new Error('a dotted rule parsed');
+  // The outer issue is the one `configWarnings` prints: the message is the record's, not
+  // zod's "Invalid key in record".
+  const outer = parsed.error.issues[0]!;
+  expect(outer.code).toBe('invalid_key');
+  expect(outer.message).toBe('a rule name is a plain word — no "." or "/" in it');
+  expect(configWarnings({ triggers: { 'a.b': { pipelines: ['p'] } } })).toContain('config: triggers.a.b — a rule name is a plain word — no "." or "/" in it');
+});
+
 test('listTriggers reads the triggers subtree sorted by rule, tolerating a missing or malformed one', () => {
   expect(listTriggers({})).toEqual([]);
   expect(listTriggers({ triggers: 'not a record' })).toEqual([]);
@@ -161,10 +172,39 @@ test('a bad rule name is refused on pause and resume, and nothing is written', a
   const empty = await client.triggersPause('  ');
   expect('refused' in empty).toBe(true);
   if ('refused' in empty) expect(empty.refused).toContain('a rule name is required');
+  // The grammar admits a newline or a control character, and a rule name is neither: the
+  // refusal shows the name flattened and clipped, never the raw text.
+  const newline = await client.triggersPause('a\nb');
+  expect('refused' in newline).toBe(true);
+  if ('refused' in newline) expect(newline.refused).toBe('triggersPause: the rule «a b» is not a rule name — a plain word, no "." or "/" in it');
+  const long = 'r'.repeat(2000);
+  const tooLong = await client.triggersPause(long);
+  expect('refused' in tooLong).toBe(true);
+  if ('refused' in tooLong) expect(tooLong.refused).toBe(`triggersPause: the rule «${'r'.repeat(40)}…» is too long — 2000 characters, at most 64`);
   // None of them reached the disk.
   expect(fs.existsSync(path.join(hostStateDir(), 'config.local.json'))).toBe(false);
 
   // The rule's own name is trimmed, as a schedule's id is.
   expect(await client.triggersPause(' release-watcher ')).toEqual({ ok: true });
   expect((await client.triggersList()).find((r) => r.rule === 'release-watcher')?.paused).toBe(true);
+});
+
+test('pausing an unbound rule leaves no phantom row once resumed', async () => {
+  const { rig, client } = brainOn({ triggers: { 'release-watcher': { pipelines: ['release-notes'] } } });
+
+  expect(await client.triggersPause('ghost-rule')).toEqual({ ok: true });
+  expect((await client.triggersList()).find((r) => r.rule === 'ghost-rule')).toEqual({ rule: 'ghost-rule', pipelines: [], paused: true });
+
+  // Resuming a binding that holds nothing but the pause flag takes the entry out of the
+  // saved layer: no `{ rule, pipelines: [], paused: false }` row is left behind.
+  expect(await client.triggersResume('ghost-rule')).toEqual({ ok: true });
+  expect((await client.triggersList()).map((r) => r.rule)).toEqual(['release-watcher']);
+  expect(bindings(rig.config)['ghost-rule']).toBeUndefined();
+  const local = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as Record<string, unknown>;
+  expect(bindings(local)['ghost-rule']).toBeUndefined();
+
+  // A bound rule keeps its entry: resume clears only the pause flag.
+  expect(await client.triggersPause('release-watcher')).toEqual({ ok: true });
+  expect(await client.triggersResume('release-watcher')).toEqual({ ok: true });
+  expect(bindings(rig.config)['release-watcher']).toEqual({ pipelines: ['release-notes'], paused: false });
 });
