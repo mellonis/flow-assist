@@ -21,7 +21,7 @@ import {
   appendPersonEntry, readScheduleFiles, readScheduleState, scheduleStatePath, schedulesFilePath,
   writePersonEntries, writeScheduleState,
 } from '../../assistant/schedule-file.ts';
-import { appendRun, dedupePath, readDedupe, readRuns, recordDedupeMany } from '../../assistant/runs-ledger.ts';
+import { appendRun, dedupePath, readDedupe, readRuns, recordDedupe, recordDedupeMany } from '../../assistant/runs-ledger.ts';
 import { pipelineClock } from '../../assistant/pipeline-runs.ts';
 import { MODEL_SHELL_ENV, hostStateDir } from '../../config/load.ts';
 import { LocalBrainClient } from '../local.ts';
@@ -438,6 +438,66 @@ test('the pipeline lever writes pipelines.disabled through the daemon, idempoten
   expect(await client.pipelineDisable('no-such-pipeline')).toEqual({ refused: 'pipelineDisable: no pipeline named «no-such-pipeline»' });
   expect(await client.pipelineEnable('no-such-pipeline')).toEqual({ refused: 'pipelineEnable: no pipeline named «no-such-pipeline»' });
   expect(rig.config.pipelines).toEqual({ disabled: [] });
+});
+
+// A new definition from the desk: a stub the person edits, written into the person's own
+// files; a name a file already carries (the person's, a project's) and a name outside the
+// pipeline grammar are refused, and an existing file is never overwritten.
+test('the pipeline new verb writes a stub in the person files and refuses an existing file or a bad name', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  expect(await client.pipelineNew('fresh-pipe')).toEqual({ ok: true });
+  const file = path.join(hostStateDir(), 'pipelines', 'fresh-pipe.yaml');
+  const text = fs.readFileSync(file, 'utf8');
+  expect(text).toContain('agent: fresh-pipe');
+  if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  const detail = await client.pipelineDetail('fresh-pipe');
+  if ('refused' in detail) throw new Error(detail.refused);
+  expect(detail.entry.def?.agent).toBe('fresh-pipe');
+  expect(detail.entry.def?.args).toEqual({});
+  expect(detail.entry.def?.allow).toEqual([]);
+  expect((await client.pipelineList()).rows.some((p) => p.name === 'fresh-pipe')).toBe(true);
+
+  // A second new of the same name is refused with the file, and the file is untouched.
+  expect(await client.pipelineNew('fresh-pipe')).toEqual({ refused: `pipelineNew: ${file} already exists — the desk never overwrites a file` });
+  expect(fs.readFileSync(file, 'utf8')).toBe(text);
+  // A bad name is refused before any path is made.
+  expect(await client.pipelineNew('../escape')).toEqual({ refused: 'pipelineNew: «../escape» is not a pipeline name — letters, digits and - only' });
+  expect(await client.pipelineNew('  ')).toEqual({ refused: 'pipelineNew: a name is required' });
+  expect(fs.existsSync(path.join(hostStateDir(), 'escape.yaml'))).toBe(false);
+  // A name a project's own definition carries is refused naming that file.
+  const projectDir = path.join(rig.root, '.flow-assist', 'pipelines');
+  fs.mkdirSync(projectDir, { recursive: true });
+  const projectFile = path.join(projectDir, 'taken.yaml');
+  fs.writeFileSync(projectFile, 'description: taken\nagent: fresh-pipe\n');
+  expect(await client.pipelineNew('taken', rig.root)).toEqual({ refused: `pipelineNew: a pipeline named «taken» already exists — ${projectFile}` });
+  expect(fs.existsSync(path.join(hostStateDir(), 'pipelines', 'taken.yaml'))).toBe(false);
+});
+
+// A run row written before `sessionId` joined the ledger resolves its session through the
+// claim the run made, while that claim is still held; once the claim is pruned the row
+// names none, and the desk's screen says the session is gone.
+test('a ledger row without sessionId resolves its session through the claim, and keeps none once the claim is gone', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { client } = brainOn(model);
+  agentFile('legacy-agent');
+  personPipeline('legacy-pipe', 'legacy-agent');
+  appendRun({
+    sourceKey: 'person', dedupeKey: 'legacy-run-1', startedAt: '2026-01-01T00:00:00.000Z', endedAt: '2026-01-01T00:01:00.000Z',
+    verdict: 'outcome', outcomeStatus: 'done', deferrals: [], pipeline: 'legacy-pipe',
+  }, 200);
+  recordDedupe({ dedupeKey: 'legacy-run-1', sourceKey: 'person', sessionId: 'ses_legacy', at: '2026-01-01T00:00:00.000Z' });
+  const row = (await client.pipelineRuns(undefined, 'legacy-pipe')).rows.find((r) => r.dedupeKey === 'legacy-run-1');
+  expect(row?.sessionId).toBe('ses_legacy');
+  // The detail read crosses the same path: its runs carry the resolved session.
+  const detail = await client.pipelineDetail('legacy-pipe');
+  if ('refused' in detail) throw new Error(detail.refused);
+  expect(detail.runs.find((r) => r.dedupeKey === 'legacy-run-1')?.sessionId).toBe('ses_legacy');
+
+  fs.rmSync(dedupePath(), { force: true });
+  expect((await client.pipelineRuns(undefined, 'legacy-pipe')).rows.find((r) => r.dedupeKey === 'legacy-run-1')?.sessionId).toBeUndefined();
 });
 
 // The remove verb: a person's own definition file goes, a project's is refused with the

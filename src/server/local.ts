@@ -8,6 +8,7 @@
 // (`Conversation.afterTurn`). Its work is to name conversations by a stable id, to tell
 // the read side when one of them changes, and to turn what a conversation reports into
 // data events.
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
@@ -15,9 +16,9 @@ import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSk
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
 import { findScopes } from '../assistant/scope-find.js';
 import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv } from '../assistant/pipeline-door.js';
-import { findPipelines, removePersonPipeline } from '../assistant/pipeline-defs.js';
+import { findPipelines, personPipelinesDir, removePersonPipeline, writePersonPipeline } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
-import type { AgentSource } from '../assistant/agent-file.js';
+import { AGENT_NAME, type AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
 import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
@@ -48,7 +49,7 @@ import { purgePluginMemories } from '../runtime/services/memory.js';
 import { pluginListing, pluginRemoveNote, pluginTrustNote, pluginsDirUnknown } from '../loader/plugin-words.js';
 import type { PluginRepo } from '../loader/repo.js';
 import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
-import { hostStateDir, inModelShell, setConfigValue, unsetConfigValue } from '../config/load.js';
+import { hostStateDir, inConfigJson, inModelShell, setConfigValue, unsetConfigValue } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget, createShellState, realOf, shellRoots } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
@@ -982,6 +983,34 @@ export class LocalBrainClient implements BrainClient {
     return this.removePipeline('pipelineRemove', name, project);
   }
 
+  // A new definition in the person's own files: a stub `<host state>/pipelines/<name>.yaml`
+  // the person edits (its agent, args, allow). A name outside the pipeline grammar is
+  // refused before any path is made, a name a file of the person's, a project's or a
+  // plugin's already carries is refused with that file, and the desk never overwrites one.
+  async pipelineNew(name: string, project?: string): Promise<WriteOutcome> {
+    return this.createPipeline('pipelineNew', name, project);
+  }
+
+  private createPipeline(verb: string, raw: string, project: string | undefined): WriteOutcome {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name) return { refused: `${verb}: a name is required` };
+    if (!AGENT_NAME.test(name)) return { refused: `${verb}: «${shownRule(name)}» is not a pipeline name — letters, digits and - only` };
+    const file = path.join(personPipelinesDir(), `${name}.yaml`);
+    if (fs.existsSync(file)) return { refused: `${verb}: ${file} already exists — the desk never overwrites a file` };
+    const found = findPipelines({ config: this.brain.config(), cwd: project ?? null, plugins: this.agentPlugins() });
+    const taken = found.pipelines.find((p) => p.name === name);
+    if (taken) {
+      const origin = taken.def?.origin ?? taken.origin;
+      return { refused: `${verb}: a pipeline named «${name}» already exists${origin ? ` — ${origin.path}` : ''}` };
+    }
+    try {
+      writePersonPipeline(name, { agent: name, args: {}, allow: [] });
+    } catch (e) {
+      return { refused: `${verb}: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    return { ok: true };
+  }
+
   private removePipeline(verb: string, raw: string, project: string | undefined): WriteOutcome {
     const name = typeof raw === 'string' ? raw.trim() : '';
     if (!name) return { refused: `${verb}: a name is required` };
@@ -1133,10 +1162,15 @@ export class LocalBrainClient implements BrainClient {
     if (!listTriggers(config).some((r) => r.rule === clean)) {
       return { refused: `triggersRemove: no binding named «${shownRule(clean)}»` };
     }
+    // A binding the person wrote in `config.json` is named before anything is written,
+    // never touched: the daemon writes `config.local.json` alone (docs/config.md). A
+    // config that has no files behind it (a test's own) is checked by the read after
+    // the unset: the binding still reads there, and the refusal names the file.
+    if (inConfigJson(config, `triggers.${clean}`)) {
+      return { refused: `triggersRemove: the binding «${shownRule(clean)}» is in ${path.join(hostStateDir(), 'config.json')} — remove it there` };
+    }
     const unset = unsetConfigValue(config, `triggers.${clean}`, { scope: 'saved' });
     if (!unset.ok) return { refused: `triggersRemove: ${unset.error}` };
-    // A binding the person wrote in `config.json` is named, never touched: the daemon
-    // writes `config.local.json` alone (docs/config.md), and the binding still reads.
     if (listTriggers(this.brain.config()).some((r) => r.rule === clean)) {
       return { refused: `triggersRemove: the binding «${shownRule(clean)}» is in ${path.join(hostStateDir(), 'config.json')} — remove it there` };
     }

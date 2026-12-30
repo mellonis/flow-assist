@@ -1095,6 +1095,12 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('pipelineRemove', { op: 'pipelineRemove', name, ...(project === undefined ? {} : { project }) });
   }
 
+  // A new person-level definition: an action, answered with the write family's fate (a
+  // name a file already carries refused with that file).
+  pipelineNew(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineNew', { op: 'pipelineNew', name, ...(project === undefined ? {} : { project }) });
+  }
+
   // The pickup sweep: an action — the daemon resumes the open runs and names the sessions.
   // A frame that dies with the connection is never repeated: a second sweep after a
   // reconnect finds the resumed runs live and leaves them alone.

@@ -287,9 +287,48 @@ test('^X ^X on an entry outside the person files refuses with the file to edit',
   const newTrg = step(openDesk('triggers', trgData), 'new', trgData);
   expect(newTrg.intent).toBeUndefined();
   expect(newTrg.state.notice).toContain('triggers');
-  expect(step(openDesk('pipelines', mine), 'new', mine).intent).toEqual({ kind: 'new', tab: 'pipelines' });
   const emptyData = dataOf();
   expect(step(openDesk('schedules', emptyData), 'new', emptyData).intent).toEqual({ kind: 'new', tab: 'schedules' });
+});
+
+test('^N on Pipelines asks a name in the desk and Enter makes it; Esc cancels', () => {
+  const data = dataOf({ pipelines: [pipe('alpha')] });
+  const started = step(openDesk('pipelines', data), 'new', data);
+  expect(started.intent).toBeUndefined();
+  expect(started.state.prompt).toEqual({ kind: 'new-pipeline', text: '' });
+  // Typed characters go into the name; none of them is a row key while the prompt is open,
+  // the list's own letter keys (`r`, `e`, `p`) included.
+  let s = typeText(started.state, 'beta-2', data);
+  s = step(s, 'r', data).state;
+  s = step(s, 'e', data).state;
+  s = step(s, 'p', data).state;
+  expect(s.prompt?.text).toBe('beta-2rep');
+  // Backspace takes one away; a name is made from the field alone.
+  s = step(s, 'backspace', data).state;
+  s = step(s, { char: '\b' }, data).state;
+  s = step(s, { char: '\u007f' }, data).state;
+  expect(s.prompt?.text).toBe('beta-2');
+  // Enter hands the name to the view, which writes the stub; the prompt closes.
+  const made = step(s, 'enter', data);
+  expect(made.intent).toEqual({ kind: 'new', tab: 'pipelines', name: 'beta-2' });
+  expect(made.state.prompt).toBeUndefined();
+  // An empty or bad name is refused in place, and the prompt stays open.
+  const blank = step(started.state, 'enter', data);
+  expect(blank.intent).toBeUndefined();
+  expect(blank.state.notice).toContain('needs a name');
+  expect(blank.state.prompt).toBeDefined();
+  const refused = step(typeText(started.state, 'a.b', data), 'enter', data);
+  expect(refused.intent).toBeUndefined();
+  expect(refused.state.notice).toContain('is not a pipeline name');
+  expect(refused.state.prompt?.text).toBe('a.b');
+  // Esc cancels the prompt and keeps the desk where it was.
+  const cancelled = step(s, 'escape', data);
+  expect(cancelled.intent).toBeUndefined();
+  expect(cancelled.state.prompt).toBeUndefined();
+  expect(cancelled.state.tab).toBe('pipelines');
+  // A key that is none of the prompt's does nothing to the name.
+  expect(step(started.state, 'tab', data).state.prompt?.text).toBe('');
+  expect(step(started.state, { char: '\u0001' }, data).state.prompt?.text).toBe('');
 });
 
 test('r on a ledger row re-runs with the same args; on a schedule row runs its pipeline', () => {

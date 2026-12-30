@@ -29,8 +29,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil } from '../src/__tests__/helpers/scripted.ts';
 import { checkCount, checkFrameExpect, heldLine, missedLines, noChecks, totalsLine, type FrameExpect } from '../src/__tests__/helpers/ui-expect.ts';
-import { hostStateDir } from '../src/config/load.ts';
-import { writePersonPipeline, personPipelinesDir } from '../src/assistant/pipeline-defs.ts';
 import type { Make } from '../src/loader/plugin.ts';
 
 const argv = process.argv.slice(2);
@@ -531,17 +529,19 @@ async function diffViewer() {
 }
 Object.assign(scenarios, { diff: diffViewer });
 
-// The pipeline desk: `P` over the chat draws the three tab labels and the person's
-// pipelines, Enter opens the detail panel over the row, and Tab steps the scope ring.
+// The pipeline desk: `P` over the chat draws the three tab labels and the project's
+// pipelines, Enter opens the detail panel over the row, Tab steps the scope ring and
+// `^N` asks a new pipeline's name in a field of the desk's own. The definitions live in
+// a scratch project under the frames run's temp root, never in the person's files.
 async function deskScenario() {
-  const agents = path.join(hostStateDir(), 'agents');
-  fs.mkdirSync(agents, { recursive: true });
-  const agent = path.join(agents, 'ui-frame-agent.md');
-  const def = path.join(personPipelinesDir(), 'ui-frame-demo.yaml');
-  fs.writeFileSync(agent, '---\ndescription: ui-frame agent\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
-  writePersonPipeline('ui-frame-demo', { agent: 'ui-frame-agent', description: 'the desk frame' });
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-frames-desk-')));
+  const dir = path.join(root, '.flow-assist');
+  fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'pipelines'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'agents', 'ui-frame-agent.md'), '---\ndescription: ui-frame agent\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
+  fs.writeFileSync(path.join(dir, 'pipelines', 'ui-frame-demo.yaml'), 'description: the desk frame\nagent: ui-frame-agent\n');
   try {
-    const ui = await boot(new ScriptedModel());
+    const ui = await boot(new ScriptedModel(), undefined, { shell: { roots: [root] } }, { startDir: root });
     await ui.press('P');
     await settleUntil(() => ui.backend.lastFrame.includes('ui-frame-demo'), 400, 'the desk rows');
     ui.frame('P: the desk on its Pipelines tab', { has: ['Flow Assist · Desk · on · 1', 'Pipelines (1)', 'Schedules (0)', 'Triggers (0)', '› ui-frame-demo', 'agent: ui-frame-agent'] });
@@ -552,10 +552,20 @@ async function deskScenario() {
     await ui.press('tab');
     await settle(4);
     ui.frame('Tab: the off scope, empty', { has: ['Flow Assist · Desk · off · 0 of 1', '1 on — Tab shows all'] });
+    // Back to the on scope and `^N`: the desk asks the new pipeline's name in its field.
+    await ui.press('tab');
+    await ui.press('tab');
+    ui.backend.press({ name: 'n', ctrl: true });
+    await settle(4);
+    await ui.type('ui-frame-new');
+    await settle(4);
+    ui.frame('^N: the name field, before Enter writes anything', { has: ['Flow Assist · Desk · Pipelines · new pipeline', 'name ❯ ui-frame-new', '⏎ make · Esc cancel'] });
+    await ui.press('escape');
+    await settle(4);
+    ui.frame('Esc: the prompt cancelled, the desk kept', { has: ['Flow Assist · Desk · on · 1', 'filter ❯'] });
     ui.app.unmount();
   } finally {
-    fs.rmSync(agent, { force: true });
-    fs.rmSync(def, { force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 Object.assign(scenarios, { desk: deskScenario });

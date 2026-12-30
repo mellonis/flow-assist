@@ -369,7 +369,7 @@ export const overlay = (width: number, height: number, zIndex = 10) => ({
 // The chat's own frames (the chat box, the session picker, a command panel): the side
 // with the keys wears the accent, and a docked panel without them the idle border. A
 // panel that is not the chat's own keeps the plain border.
-const chatFrameBorder = (m: Record<string, string | undefined>, focused: boolean, plain = false) =>
+export const chatFrameBorder = (m: Record<string, string | undefined>, focused: boolean, plain = false) =>
   plain ? m.border : focused ? m.accent : m.idleBorder;
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];

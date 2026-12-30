@@ -845,6 +845,9 @@ export type ScheduleEntryRow = ScheduleSpec & {
   spent?: boolean;
   broken?: string;
   off?: 'file' | 'you';
+  // Where the entry was read from: the daemon sends the file it read beside the row, and
+  // a caller that builds a row without one carries none.
+  origin?: { kind: string; path: string; plugin?: string };
 };
 
 // A trigger binding as the person's config holds it: the rule a plugin's event names, the
@@ -1219,6 +1222,12 @@ export interface BrainClient {
   // file to edit — the desk never deletes a shared file — and the definition is looked up
   // in `project` when one is named, as the levers above look it up.
   pipelineRemove(name: string, project?: string): Promise<WriteOutcome>;
+  // A definition created in the person's own files: a stub at
+  // `<host state>/pipelines/<name>.yaml` (its agent named by the pipeline itself, no args,
+  // no plugin allowed) for the person to edit. A name outside the pipeline grammar, or
+  // one a file already carries — the person's, a project's in `project`, a plugin's — is
+  // refused with that file; an existing file is never overwritten.
+  pipelineNew(name: string, project?: string): Promise<WriteOutcome>;
   // A trigger for a live chain: the source fired again while its run works. The message
   // lands in that run (mid-turn or at its next boundary, as a message framed as data) and
   // never starts a twin. A key with no live run refuses in the trigger's own words — the

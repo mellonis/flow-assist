@@ -107,6 +107,39 @@ test('^X ^X on a person pipeline removes its file through the daemon and says so
   ui.app.unmount();
 }, 20_000);
 
+test('^N asks a name in the desk and Enter writes the stub definition the person edits', async () => {
+  const ui = await bootApp(new ScriptedModel(), 120, 32);
+  const chord = async (name: string) => { ui.backend.press({ name, ctrl: true }); await settle(); };
+  const file = path.join(personPipelinesDir(), 'desk-fresh.yaml');
+  written.push(file);
+  await ui.press('P');
+  await settleUntil(() => frameOf(ui).includes('Flow Assist · Desk'), 600, 'the desk open');
+  // `^N` opens the name field; the typed name is the pipeline's.
+  await chord('n');
+  await settleUntil(() => frameOf(ui).includes('name ❯'), 100, 'the name prompt');
+  expect(frameOf(ui)).toContain('Flow Assist · Desk · Pipelines · new pipeline');
+  expect(frameOf(ui)).toContain('⏎ make · Esc cancel');
+  await ui.type('desk-fresh');
+  await settleUntil(() => frameOf(ui).includes('name ❯ desk-fresh'), 100, 'the name typed');
+  await ui.press('return');
+  await settleUntil(() => frameOf(ui).includes('added pipeline desk-fresh'), 600, 'the new pipeline');
+  // The file is on disk with the stub the person edits, and the desk's row names it.
+  const text = fs.readFileSync(file, 'utf8');
+  expect(text).toContain('agent: desk-fresh');
+  expect(text).toContain('allow: []');
+  expect(flat(frameOf(ui))).toContain(flat(`added pipeline desk-fresh — edit`));
+  expect(frameOf(ui)).toContain('› desk-fresh');
+  // A second `^N` of the same name is refused with the file, and the file is untouched.
+  await chord('n');
+  await settleUntil(() => frameOf(ui).includes('name ❯'), 100, 'the name prompt again');
+  await ui.type('desk-fresh');
+  await ui.press('return');
+  await settleUntil(() => frameOf(ui).includes('already exists'), 600, 'the refusal');
+  expect(flat(frameOf(ui))).toContain(flat(`${file} already exists`));
+  expect(fs.readFileSync(file, 'utf8')).toBe(text);
+  ui.app.unmount();
+}, 20_000);
+
 test('Enter on a pipeline opens its detail; Enter on a ledger row opens the run\'s session', async () => {
   agentFile('desk-agent');
   pipeline('desk-demo', 'desk-agent', 'the desk e2e pipeline');
@@ -134,6 +167,10 @@ test('Enter on a pipeline opens its detail; Enter on a ledger row opens the run\
   expect(detail).toContain('schedules: none');
   expect(detail).toContain('bindings: none');
   expect(detail).toContain('done — you');
+  // The ledger row carries a session, so ⏎ open is offered; the run had no args, so
+  // `r run again` — which would refuse `no args recorded` — is not.
+  expect(detail).toContain('⏎ open');
+  expect(detail).not.toContain('r run again');
   // Enter on the ledger row: the run's own session is opened in the chat.
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('Desk done.'), 1200, 'the run\'s session');

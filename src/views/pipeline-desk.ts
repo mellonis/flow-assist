@@ -14,7 +14,7 @@ import { agentLine, allowLine, argsLine, scheduleRow } from '../assistant/pipeli
 import type { PipelineDetailReply } from '../server/protocol.js';
 import { tildePath } from '../assistant/shell.js';
 import { fitHints, type Hint } from './hints.js';
-import { overlay, renderKeyHelp } from './modals.js';
+import { ASSISTANT_MARK, chatFrameBorder, overlay, renderKeyHelp } from './modals.js';
 
 // What `/pipeline show` and the desk's detail panel draw: the definition, the agent file
 // it names, the schedules that start it and the runs that carry its name.
@@ -45,7 +45,6 @@ const CAP = {
   remove: keyGlyph({ name: 'x', ctrl: true }),
 } as const;
 
-const MARK = 'ƒ';
 const TABS: readonly DeskTab[] = ['pipelines', 'schedules', 'triggers'];
 const TAB_LABELS: Record<DeskTab, string> = { pipelines: 'Pipelines', schedules: 'Schedules', triggers: 'Triggers' };
 
@@ -82,15 +81,26 @@ export function deskKey(key: { name?: string; ctrl?: boolean; meta?: boolean; sh
 }
 
 // The keys the desk's hint row and `?` dialog name, as the row under the cursor decides
-// them: in the detail only `r` and the way back act; a tab with rows names its levers.
-export function deskHintTable(state: DeskState, hasRow: boolean): Hint[] {
-  if (state.open) {
+// them. In the detail the cursor is a ledger row: `⏎ open` is named only when the row
+// carries a session, `r run again` only when it carries the arguments the run had —
+// a key the state machine would refuse is not offered. A tab with rows names its levers.
+export function deskHintTable(state: DeskState, cursor: DeskRow | undefined): Hint[] {
+  if (state.prompt) {
     return [
-      { cap: CAP.upDown, label: 'pick' },
-      ...(hasRow ? [{ cap: CAP.enter, label: 'open' }, { cap: CAP.run, label: 'run again' }] : []),
+      { cap: CAP.enter, label: 'make' },
+      { cap: CAP.esc, label: 'cancel' },
+    ];
+  }
+  if (state.open) {
+    const run = cursor?.runs?.length === 1 ? cursor.runs[0] : undefined;
+    return [
+      ...(cursor ? [{ cap: CAP.upDown, label: 'pick' }] : []),
+      ...(run?.sessionId ? [{ cap: CAP.enter, label: 'open' }] : []),
+      ...(run?.params !== undefined ? [{ cap: CAP.run, label: 'run again' }] : []),
       { cap: CAP.esc, label: state.filter ? 'clear' : 'back' },
     ];
   }
+  const hasRow = cursor !== undefined;
   return [
     { cap: CAP.upDown, label: 'pick' },
     ...(hasRow ? [{ cap: CAP.enter, label: 'detail' }] : []),
@@ -188,9 +198,11 @@ export function renderPipelineDesk({ width, height, theme, desk, error = null, d
   // the hint, the gaps between them, and the notice when there is one.
   const listRows = Math.max(1, boxH - 4 - 6 - (message ? 1 + textRows(message, inner) : 0));
   const tabTotal = deskRows({ ...state, scope: 'all', filter: '', open: undefined }, data).length;
-  const heading = state.open
-    ? `${MARK} Flow Assist · Desk · ${TAB_LABELS[state.tab]} · detail`
-    : `${MARK} Flow Assist · Desk · ${state.scope} · ${shown.length === tabTotal ? tabTotal : `${shown.length} of ${tabTotal}`}`;
+  const heading = state.prompt
+    ? `${ASSISTANT_MARK} Flow Assist · Desk · ${TAB_LABELS[state.tab]} · new pipeline`
+    : state.open
+      ? `${ASSISTANT_MARK} Flow Assist · Desk · ${TAB_LABELS[state.tab]} · detail`
+      : `${ASSISTANT_MARK} Flow Assist · Desk · ${state.scope} · ${shown.length === tabTotal ? tabTotal : `${shown.length} of ${tabTotal}`}`;
   const pick = onPickRow;
   const rowLine = (r: DeskRow, at: number) => {
     const active = at === state.cursor;
@@ -233,15 +245,21 @@ export function renderPipelineDesk({ width, height, theme, desk, error = null, d
     }
   }
   const offset = windowAround(lines, cursorLine, listRows).start;
-  const hintTable = deskHintTable(state, shown.length > 0);
+  const cursorRow = shown[state.cursor];
+  const hintTable = deskHintTable(state, cursorRow);
   const hint = fitHints(hintTable, inner).row;
+  // The field row: the filter, or — while `^N` asks a pipeline's name — the name field
+  // that replaced it.
+  const field = state.prompt
+    ? filterField('name ❯ ', state.prompt.text, m)
+    : filterField('filter ❯ ', state.filter, m);
   const box = h(Box, docked ? { width, height, flexDirection: 'column' } : overlay(width, height),
     h(Box, {
       border: 'round',
       backgroundColor: m.bg,
       color: m.text,
       borderBackgroundColor: m.bg,
-      borderColor: focused ? m.accent : m.idleBorder,
+      borderColor: chatFrameBorder(m, focused),
       borderTitle: cutStep(heading, Math.max(0, boxW - 4)),
       width: boxW,
       height: boxH,
@@ -255,7 +273,7 @@ export function renderPipelineDesk({ width, height, theme, desk, error = null, d
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, isActive: false, offset },
         lines.length ? lines : h(Text, { dim: true }, '')),
       message ? h(Text, { color: error ? m.danger : m.warn, wrap: 'wrap' }, message) : null,
-      h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, backgroundColor: m.fieldBg }, filterField('filter ❯ ', state.filter, m)),
+      h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, backgroundColor: m.fieldBg }, field),
       hint ? h(Text, { dim: true, wrap: 'truncate', selectable: false }, hint) : null));
   return keyHelp
     ? h(Fragment, null, box, renderKeyHelp({ width, height, theme, hints: hintTable, docked }))

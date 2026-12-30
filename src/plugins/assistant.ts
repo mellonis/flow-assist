@@ -2676,7 +2676,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // every notice it gives.
             setError(null);
             // The picker takes the conversation's place, where a pager left open while
-            // the plugin had the keys stands: the pager goes, and so does a panel.
+            // the plugin had the keys stands: the pager goes, and so does a panel. The
+            // pipeline desk that stood there before it goes too.
+            setDesk(null);
             setPager(null);
             dropPanel();
             closeDiff();
@@ -2802,10 +2804,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
             return {
               pipelines: list.rows,
-              // The wire's schedule row carries the same facts without `origin`: the entry
-              // file is the person's own (no project-level one exists), so the desk reads
-              // the row the desk's own type names.
-              schedules: schedules as unknown as DeskData['schedules'],
+              schedules,
               triggers,
               runs: byPipeline,
               project,
@@ -2827,12 +2826,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }, () => { /* a read: the row's own detail still draws */ });
           };
           // Opens the desk on a tab: the chat takes the keyboard (as the picker's opening
-          // does), the pager and a plugin's panel go, and the data is read once — a desk
-          // closed (or opened again) before the answer comes back stays as it is.
+          // does), the picker, the pager and a plugin's panel go, and the data is read
+          // once — a desk closed (or opened again) before the answer comes back stays as
+          // it is. A brain that is gone runs nothing here: the chat's own error line says
+          // so, as the `/pipeline` commands do.
           const openDeskOn = (tab: DeskTab) => {
             if (!focusedRef.current) openChat();
             if (snap.pendingConfirm || snap.pendingQuestion) return;
+            if (client.connection !== 'up') { setError(brainLostLine(client.connection) ?? 'the brain is gone'); host.notify(); return; }
             setError(null);
+            setPicker(null);
             setPager(null);
             dropPanel();
             closeDiff();
@@ -2869,6 +2872,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             switch (intent.kind) {
               case 'close': setDesk(null); return;
               case 'openSession': {
+                // The ledger row names the session; the chat's own switch takes it (true —
+                // the switch is under way) and the desk closes at once, as the picker's
+                // Enter does, while the brain opens the session behind it.
                 const row = badgeRowsRef.current.find((r) => r.id === intent.sessionId);
                 if (openSession(intent.sessionId, row?.title ?? '', row?.dir ?? '')) setDesk(null);
                 return;
@@ -2930,11 +2936,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setField('/schedule add ');
                   return;
                 }
-                // A pipeline is a file: the desk asks no name (its one field is the
-                // filter), so the notice says what makes one and where it goes.
-                const cur = deskRef.current;
-                if (!cur) return;
-                setDesk({ ...cur, notice: `a pipeline is a file — write ${tildePath(path.join(hostStateDir(), 'pipelines'))}/<name>.yaml (agent, args, allow)` });
+                // A pipeline is a file the desk writes: the name came from the desk's own
+                // field (`^N`), and the daemon writes the stub at
+                // `<host state>/pipelines/<name>.yaml`. The notice names the file to edit;
+                // a refusal (a file already there, a name the grammar refuses) is the
+                // verb's own words.
+                const name = intent.name ?? '';
+                if (!name) { reloadDesk('a pipeline needs a name'); return; }
+                const project = deskProject();
+                void client.pipelineNew(name, project ?? undefined).then((fate) => {
+                  reloadDesk('refused' in fate ? fate.refused : `added pipeline ${name} — edit ${tildePath(path.join(hostStateDir(), 'pipelines', `${name}.yaml`))}`);
+                }, fail);
                 return;
               }
             }
@@ -3340,6 +3352,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return { rows: workRows(subs, jobs, Date.now(), { activeOnly }), waiting: subs.filter((s) => s.asking).length };
           };
           const openWork = () => {
+            // The work strip is a panel of the chat's own: a pipeline desk that held the
+            // conversation's place goes, as it does when the picker opens.
+            setDesk(null);
             const asked = target();
             // The tab the strip shows: Subagents, or Shells for a session with no
             // subagent and shells to show. `←`/`→` switch between the two, and the cursor
@@ -5147,9 +5162,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               // A watched child is a reader too (ask-children-spec.md (watching a child)): its rows scroll
               // with PgUp/PgDn and the wheel, which the list hears first. The sessions key
-              // opens the picker, Esc steps back, the details key and End act on the watched
-              // rows, `x` asks to stop the node and `y` stops it with what it started; every
-              // other key stops here, so nothing is typed, sent, queued or continued.
+              // opens the picker and the pipelineDesk key the pipeline desk, Esc steps
+              // back, the details key and End act on the watched rows, `x` asks to stop
+              // the node and `y` stops it with what it started; every other key stops
+              // here, so nothing is typed, sent, queued or continued.
               if (focused && watchRef.current) {
                 let w = watchRef.current;
                 if (isKey(host.keys.sessions ?? [], key)) { endWatch(); openPicker(); return true; }
@@ -5876,9 +5892,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // command line / an open modal and when the chat is
           // already open; closed is not handled by the base consumer (priority 0).
           addTrigger({ host, action: 'chat', isOpen: () => focused, open: () => openChat() });
-          // The `sessions` and `work` keys wherever the chat does not have the keyboard
-          // (the start screen, a plugin's screen). A chord: `addTrigger` compares the bare
-          // name, so the whole key is compared here.
+          // The `sessions`, `work` and `pipelineDesk` keys wherever the chat does not
+          // have the keyboard (the start screen, a plugin's screen). A chord:
+          // `addTrigger` compares the bare name, so the whole key is compared here.
           host.useInputHandler({
             mode: 'consume',
             priority: (u) => (u.cmdOpen || u.modalActive || focused ? 0 : 10),

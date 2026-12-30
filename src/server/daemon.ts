@@ -1232,6 +1232,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'pipelineNew': {
+            // A stub definition in the person's own files: the brain holds the name to the
+            // pipeline grammar, refuses a name a file already carries with that file, and
+            // writes `<host state>/pipelines/<name>.yaml`. Its words leave redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineNew: a name is required'); return; }
+            if (req.project !== undefined && (typeof req.project !== 'string' || !req.project.trim())) { refuse(peer, n, 'pipelineNew: a project must be a directory path'); return; }
+            const project = typeof req.project === 'string' ? req.project : undefined;
+            const made = await hub!.pipelineNew(req.name, project);
+            if ('refused' in made) refuse(peer, n, redactSecrets(made.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'pipelineRemove': {
             // A definition removed from the person's own files only: the brain looks the
             // definition up in the project the caller names (or among the person's and the

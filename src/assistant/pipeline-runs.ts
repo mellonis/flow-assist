@@ -282,10 +282,20 @@ export class PipelineRuns {
   constructor(private readonly host: PipelineHost) {}
 
   // The runs ledger, newest first: one source's, or every source's. `pipeline` narrows
-  // the rows to those that carry its name, read across the lanes its doors use.
+  // the rows to those that carry its name, read across the lanes its doors use. A row
+  // written before `sessionId` joined the ledger resolves its session through the claim
+  // the run made, when that claim is still held; once the claim is pruned the row names
+  // none, and its screen says the session is gone.
   runs(sourceKey?: string, pipeline?: string): RunRow[] {
-    const rows = readRuns(sourceKey);
-    return pipeline === undefined ? rows : rows.filter((r) => r.pipeline === pipeline);
+    const picked = readRuns(sourceKey).filter((r) => pipeline === undefined || r.pipeline === pipeline);
+    if (!picked.some((r) => r.sessionId === undefined)) return picked;
+    const claims = readDedupe();
+    return picked.map((r) => {
+      if (r.sessionId !== undefined) return r;
+      const claim = claims.find((c) => c.sourceKey === r.sourceKey && c.dedupeKey === r.dedupeKey)
+        ?? claims.find((c) => c.dedupeKey === r.dedupeKey);
+      return claim ? { ...r, sessionId: claim.sessionId } : r;
+    });
   }
 
   // How many runs the lane holds now: the count `pipelines.maxConcurrent` bounds and the

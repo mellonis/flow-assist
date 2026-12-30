@@ -10,9 +10,9 @@
 // speak only of those.
 import path from 'node:path';
 import { keyGlyph } from '../playback/keys.js';
+import { AGENT_NAME } from './agent-file.js';
 import type { PipelineEntry, PipelineOrigin } from './pipeline-defs.js';
-import type { ScheduleEntryRow } from './schedule-file.js';
-import type { RunRow, TriggerRow } from '../server/protocol.js';
+import type { RunRow, ScheduleEntryRow, TriggerRow } from '../server/protocol.js';
 
 export type DeskTab = 'pipelines' | 'schedules' | 'triggers';
 export type DeskScope = 'on' | 'off' | 'all';
@@ -56,6 +56,9 @@ export interface DeskState {
   notice: string;
   open?: DeskRow;   // the tab row whose detail is on screen
   armed?: string;   // the row id a first `^X` arms; the second removes it
+  // The name the person is typing for a new pipeline (`^N` on the Pipelines tab): the
+  // desk's one field of its own, shown in the filter's place while it is open.
+  prompt?: { kind: 'new-pipeline'; text: string };
 }
 
 export interface DeskGroup { project: string | null; rows: DeskRow[] }
@@ -70,7 +73,7 @@ export type DeskIntent =
   | { kind: 'runAgain'; row: RunRow }
   | { kind: 'toggle'; tab: DeskTab; id: string; on: boolean }
   | { kind: 'remove'; tab: DeskTab; id: string }
-  | { kind: 'new'; tab: 'pipelines' | 'schedules' }
+  | { kind: 'new'; tab: 'pipelines' | 'schedules'; name?: string }
   | { kind: 'openSession'; sessionId: string }
   | { kind: 'close' };
 
@@ -479,6 +482,34 @@ export function deskStep(state: DeskState, key: DeskKey, data: DeskData): { stat
     return extra.intent ? { state: next, intent: extra.intent } : { state: next };
   };
 
+  // The `^N` prompt: characters go into the pipeline's name, backspace takes one away,
+  // Enter hands the name to the view (which writes the stub) and Esc cancels. Every
+  // other key does nothing — a letter typed here is never `e` or `p` on a row.
+  if (state.prompt) {
+    const prompt = state.prompt;
+    if (key === 'escape') return settle({ prompt: undefined });
+    if (key === 'enter') {
+      const name = prompt.text.trim();
+      if (!name) return settle({}, { notice: 'a pipeline needs a name — Esc cancels' });
+      if (!AGENT_NAME.test(name)) return settle({}, { notice: `«${name}» is not a pipeline name — letters, digits and - only` });
+      return settle({ prompt: undefined, cursor: 0 }, { intent: { kind: 'new', tab: 'pipelines', name } });
+    }
+    if (key === 'backspace') {
+      if (!prompt.text) return settle({});
+      return settle({ prompt: { kind: prompt.kind, text: prompt.text.slice(0, -1) } });
+    }
+    // A letter that is a row's key on the list (`r`, `e`, `p`) is a letter of the name
+    // here: the prompt takes every character the terminal reports.
+    const ch = typeof key === 'string' ? (key === 'r' || key === 'e' || key === 'p' ? key : '') : key.char;
+    if (ch === '\b' || ch === '\u007f') {
+      if (!prompt.text) return settle({});
+      return settle({ prompt: { kind: prompt.kind, text: prompt.text.slice(0, -1) } });
+    }
+    const clean = ch.replace(/[\x00-\x1f\x7f]/g, '');
+    if (clean) return settle({ prompt: { kind: prompt.kind, text: prompt.text + clean } });
+    return settle({});
+  }
+
   if (key === 'up') return settle({ cursor: Math.max(0, cursor - 1) });
   if (key === 'down') return settle({ cursor: Math.min(Math.max(0, rows.length - 1), cursor + 1) });
   if (key === 'tab') return settle({ scope: nextScope(state.scope), cursor: 0, open: undefined });
@@ -568,8 +599,10 @@ export function deskStep(state: DeskState, key: DeskKey, data: DeskData): { stat
     if (state.tab === 'triggers') {
       return settle({}, { notice: 'a binding is written by hand — edit your config under triggers' });
     }
-    const tab = state.tab === 'pipelines' ? 'pipelines' : 'schedules';
-    return settle({}, { intent: { kind: 'new', tab } });
+    if (state.tab === 'schedules') return settle({}, { intent: { kind: 'new', tab: 'schedules' } });
+    // A pipeline is a file the desk writes itself: its name is typed into a field of
+    // the desk's own, and the filter it replaced starts empty so the new row shows.
+    return settle({ prompt: { kind: 'new-pipeline', text: '' }, filter: '', cursor: 0 });
   }
 
   if (key === 'backspace') {

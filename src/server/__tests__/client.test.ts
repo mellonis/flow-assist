@@ -1014,25 +1014,29 @@ test('the pipeline lever verbs cross the wire: enable and disable carry the name
   expect(await on).toEqual({ refused: 'pipelineEnable: no pipeline named «gone»' });
 });
 
-// The desk's remove verbs are actions like the levers: the name rides the frame and the
-// daemon's refusal crosses in its own words.
-test('pipelineRemove and triggersRemove cross the wire with their names', async () => {
+// The desk's new and remove verbs are actions like the levers: the name rides the frame
+// and the daemon's refusal crosses in its own words.
+test('pipelineNew, pipelineRemove and triggersRemove cross the wire with their names', async () => {
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);
   clients.push(client);
   await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
 
+  const made = client.pipelineNew('fresh', '/proj');
   const removed = client.pipelineRemove('release-notes', '/proj');
   const unbound = client.triggersRemove('release-watcher');
   await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'triggersRemove'), 2_000, 'the verbs');
   const sent = conns[0]!.lines()
     .map((l) => JSON.parse(l) as { n?: number; op?: string } & Record<string, unknown>)
-    .filter((f) => f.op === 'pipelineRemove' || f.op === 'triggersRemove');
-  expect(sent.map((f) => f.op)).toEqual(['pipelineRemove', 'triggersRemove']);
-  expect(sent[0]).toMatchObject({ name: 'release-notes', project: '/proj' });
-  expect(sent[1]).toMatchObject({ rule: 'release-watcher' });
+    .filter((f) => f.op === 'pipelineNew' || f.op === 'pipelineRemove' || f.op === 'triggersRemove');
+  expect(sent.map((f) => f.op)).toEqual(['pipelineNew', 'pipelineRemove', 'triggersRemove']);
+  expect(sent[0]).toMatchObject({ name: 'fresh', project: '/proj' });
+  expect(sent[1]).toMatchObject({ name: 'release-notes', project: '/proj' });
+  expect(sent[2]).toMatchObject({ rule: 'release-watcher' });
   conns[0]!.say({ n: sent[0]!.n, ok: true });
-  conns[0]!.say({ n: sent[1]!.n, ok: false, error: 'triggersRemove: no binding named «release-watcher»' });
+  conns[0]!.say({ n: sent[1]!.n, ok: true });
+  conns[0]!.say({ n: sent[2]!.n, ok: false, error: 'triggersRemove: no binding named «release-watcher»' });
+  expect(await made).toEqual({ ok: true });
   expect(await removed).toEqual({ ok: true });
   expect(await unbound).toEqual({ refused: 'triggersRemove: no binding named «release-watcher»' });
 });
