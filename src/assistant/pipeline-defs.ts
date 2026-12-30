@@ -50,9 +50,13 @@ export interface PipelineDef {
   origin: PipelineOrigin;
 }
 // Exactly one of `def` and `broken` is set: a definition that cannot be used keeps its
-// name and says why, so it is listed and never started.
+// name and says why, so it is listed and never started. `agent` is the agent the document
+// named, on a working entry and a broken one alike, so a broken definition still says
+// which agent file it meant; absent when the document names none or is refused before its
+// text is read.
 export interface PipelineEntry {
   name: string;
+  agent?: string;
   def?: PipelineDef;
   broken?: string;
 }
@@ -77,6 +81,9 @@ const ARG_TYPES: readonly string[] = ['string', 'number', 'boolean'];
 
 const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+// The agent text a document names, whatever else the document gets wrong; a value that
+// is not a non-empty string names none.
+const agentTextOf = (doc: unknown): string | undefined => (isMapping(doc) && typeof doc.agent === 'string' && doc.agent.trim() ? doc.agent : undefined);
 
 export function findPipelines({
   config,
@@ -111,9 +118,10 @@ export function findPipelines({
     }
     const parsed = parseYaml(text);
     if (!parsed.ok) return bad(`bad file: ${parsed.error}`);
+    const agent = agentTextOf(parsed.value);
     const read = readDef(parsed.value, name, origin);
-    if (!read.ok) { report(file, read.reason); return { name, broken: read.reason }; }
-    return { name, def: read.def };
+    if (!read.ok) { report(file, read.reason); return { name, ...(agent !== undefined ? { agent } : {}), broken: read.reason }; }
+    return { name, ...(agent !== undefined ? { agent } : {}), def: read.def };
   };
   const yamlFiles = (dir: string): string[] => {
     try { return fs.readdirSync(dir).filter((n) => n.endsWith('.yaml')).sort().map((n) => path.join(dir, n)); } catch { return []; }

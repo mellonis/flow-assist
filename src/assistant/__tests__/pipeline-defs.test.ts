@@ -60,6 +60,7 @@ test('a file names the pipeline by its basename and reads its keys', () => {
   expect(found.errors).toEqual([]);
   expect(found.pipelines).toEqual([{
     name: 'release-notes',
+    agent: 'release-notes',
     def: {
       name: 'release-notes',
       description: 'File a ticket and open a draft MR for a new release',
@@ -88,7 +89,7 @@ test('name: inside the document is an unknown key', () => {
   const w = world();
   projectFile(w, 'x', 'name: x\nagent: a\n');
   const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
-  expect(found.pipelines).toEqual([{ name: 'x', broken: 'unknown key "name"' }]);
+  expect(found.pipelines).toEqual([{ name: 'x', agent: 'a', broken: 'unknown key "name"' }]);
   expect(found.errors).toHaveLength(1);
 });
 
@@ -244,6 +245,32 @@ test('a document that names no agent is broken, naming the missing agent', () =>
   expect(found.pipelines.map((p) => [p.name, p.broken])).toEqual([
     ['blank', 'agent not found: the document names no agent'],
     ['none', 'agent not found: the document names no agent'],
+  ]);
+});
+
+test('a broken entry still names the agent the document wrote', () => {
+  const w = world();
+  projectFile(w, 'bad-args', 'agent: release-notes\nargs:\n  version:\n    type: date\n');
+  projectFile(w, 'bad-key', 'agent: release-notes\nname: x\n');
+  projectFile(w, 'bad-yaml', 'agent: release-notes\nagent: other\n');
+  const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
+  expect(found.pipelines.map((p) => [p.name, p.agent, p.def === undefined])).toEqual([
+    ['bad-args', 'release-notes', true],
+    ['bad-key', 'release-notes', true],
+    ['bad-yaml', undefined, true], // refused before the document is read
+  ]);
+});
+
+test('a document that names no agent leaves the entry without one', () => {
+  const w = world();
+  projectFile(w, 'none', 'description: d\n');
+  projectFile(w, 'blank', 'agent: "  "\n');
+  projectFile(w, 'not-text', 'agent: 7\n');
+  const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
+  expect(found.pipelines.map((p) => [p.name, 'agent' in p, p.broken])).toEqual([
+    ['blank', false, 'agent not found: the document names no agent'],
+    ['none', false, 'agent not found: the document names no agent'],
+    ['not-text', false, 'agent not found: the document names no agent'],
   ]);
 });
 
