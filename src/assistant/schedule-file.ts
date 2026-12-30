@@ -68,6 +68,9 @@ export interface ScheduleEntry {
 
 export interface ScheduleEntryRow extends ScheduleEntry {
   nextAt?: string | null;
+  // The state's `spent` mark, carried so a `nextAt: null` reads as done rather than as
+  // not planned yet.
+  spent?: boolean;
   broken?: string;
   off?: 'file' | 'you';
 }

@@ -128,10 +128,11 @@ const isMemoryData = (v: unknown): v is MemoryData => {
 // holes (the same rule as the engine state and the job rows).
 const isScheduleRows = (v: unknown): v is ScheduleEntryRow[] => Array.isArray(v) && v.every((row) => {
   if (!row || typeof row !== 'object') return false;
-  const r = row as { id?: unknown; pipeline?: unknown; cron?: unknown; at?: unknown; every?: unknown; nextAt?: unknown; broken?: unknown; off?: unknown };
+  const r = row as { id?: unknown; pipeline?: unknown; cron?: unknown; at?: unknown; every?: unknown; nextAt?: unknown; spent?: unknown; broken?: unknown; off?: unknown };
   return typeof r.id === 'string' && typeof r.pipeline === 'string'
     && [r.cron, r.at, r.every, r.broken].every((x) => x === undefined || typeof x === 'string')
     && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string')
+    && (r.spent === undefined || typeof r.spent === 'boolean')
     && (r.off === undefined || r.off === 'file' || r.off === 'you');
 });
 

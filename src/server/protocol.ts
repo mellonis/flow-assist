@@ -836,11 +836,13 @@ export interface ScheduleSpec {
 }
 
 // One schedule entry as a screen lists it: the spec with its id, the instant the daemon's
-// state next plans it for (null — a spent one-shot, or nothing planned yet), the reason a
-// broken entry cannot fire, and which lever turned it off.
+// state next plans it for (null — a spent one-shot, or nothing planned yet), whether a
+// one-shot is spent (`spent: true`, so a `nextAt: null` reads as done rather than as not
+// planned yet), the reason a broken entry cannot fire, and which lever turned it off.
 export type ScheduleEntryRow = ScheduleSpec & {
   id: string;
   nextAt?: string | null;
+  spent?: boolean;
   broken?: string;
   off?: 'file' | 'you';
 };

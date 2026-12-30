@@ -340,7 +340,7 @@ test('outside the app a settings file changed since it was last accepted is not 
   expect(second.stderr).toContain('flow-assist: config.local.json changed outside flow-assist since it was last accepted (ui.verbs) — not used; start flow-assist to review it');
 });
 
-// `schedule add|list|remove|history` are the person's rows: the registry is a file in the
+// `schedule add|list|remove|history` are the person's rows: the entries are a file in the
 // host state the daemon reads, `add` records trust in its agent file, and `history` prints
 // the runs ledger newest first, each line naming its verdict.
 test('schedule add|list|remove|history are the person\'s rows', async () => {
@@ -398,7 +398,7 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
   }
 });
 
-// A `schedule add` that succeeded but whose read-back cannot see the registry says so by
+// A `schedule add` that succeeded but whose read-back cannot see the entry file says so by
 // name: `next at never` would claim a line that never fires, and the line fired.
 test('a schedule add whose next-at read fails says so, never "never"', async () => {
   const fs = await import('node:fs');
@@ -417,7 +417,7 @@ test('a schedule add whose next-at read fails says so, never "never"', async () 
   fs.writeFileSync(path.join(definitions, 'cli-readback.yaml'), 'description: readback\nagent: cli-readback\n');
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-readback', '-p', root, '--tz', 'UTC'], { shell: { roots: [root] } }, io, {
-      list: () => { throw new Error('the schedules registry /state/schedules.json cannot be read'); },
+      list: () => { throw new Error('the schedule file /state/schedules.yaml cannot be read'); },
     });
     expect(out).toHaveLength(1);
     expect(out[0]).toContain('added');
@@ -446,10 +446,22 @@ function writeScheduleFixtures(names: readonly string[]): void {
   }
 }
 
+// The person's schedule lever in the settings file: every CLI test shares that one temp
+// file, so only the `schedules` key is cleared and nothing else in it is touched.
+function clearScheduleLever(): void {
+  const file = path.join(hostStateDir(), 'config.local.json');
+  if (!fs.existsSync(file)) return;
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  if (!('schedules' in saved)) return;
+  delete saved.schedules;
+  if (Object.keys(saved).length) fs.writeFileSync(file, JSON.stringify(saved));
+  else fs.rmSync(file, { force: true });
+}
+
 function clearScheduleState(): void {
   fs.rmSync(schedulesFilePath(), { force: true });
   fs.rmSync(scheduleStatePath(), { force: true });
-  fs.rmSync(path.join(hostStateDir(), 'config.local.json'), { force: true });
+  clearScheduleLever();
 }
 
 // `schedule add` speaks the entry shape: the cron line and pipeline are positional, the
@@ -522,7 +534,80 @@ test('schedule add writes the three kinds with their args and prints the added l
   }
 });
 
-// `schedule list` prints one row per entry: id, kind, pipeline, nextAt and off-by.
+// The kind flags and their refusals: a bare wall `--at` defaults the entry's timezone, two
+// kinds on one entry refuse by name, a missing kind is usage, a bad `--id` refuses,
+// `--seed`/`--param` are unknown flags, and `--arg` splits on the first `=`.
+test('schedule add refuses bad kinds, ids and unknown flags, and defaults a wall time\'s zone', async () => {
+  clearScheduleState();
+  writeScheduleFixtures(['release-notes', 'nightly-check']);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-flags-'));
+  const config = { shell: { roots: [root] } };
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const prevNow = pipelineClock.now;
+  pipelineClock.now = () => Date.parse('2026-05-01T00:00:00.000Z');
+  try {
+    // A bare wall time reads on the machine's own zone, the same zone `parseEntryKind`
+    // requires for a wall time.
+    await runSchedule(['add', '--at', '2026-06-01 09:00', 'release-notes'], config, io);
+    expect(err).toEqual([]);
+    const wallId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(wallId).not.toBe('');
+    const wall = readScheduleFiles().entries.find((e) => e.id === wallId);
+    expect(wall?.at).toBe('2026-06-01 09:00');
+    expect(wall?.timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+
+    // `--arg` splits on the first `=`, so a value may hold one.
+    out.length = 0;
+    await runSchedule(['add', '--every', '1h', '--arg', 'version=1.2.3=beta', 'release-notes'], config, io);
+    expect(err).toEqual([]);
+    const argId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(readScheduleFiles().entries.find((e) => e.id === argId)?.args).toEqual({ version: '1.2.3=beta' });
+
+    // Two kinds on one entry refuse by name.
+    out.length = 0;
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runSchedule(['add', '--at', '2026-06-01T09:00:00+03:00', '--every', '1h', 'nightly-check'], config, io);
+    expect(out).toEqual([]);
+    expect(err.join('\n')).toContain('more than one kind');
+    expect(process.exitCode).toBe(1);
+
+    // No kind at all: the line positional is missing, so usage refuses (exit 2).
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runSchedule(['add', 'release-notes'], config, io);
+    expect(err.join('\n')).toContain('Usage:');
+    expect(process.exitCode).toBe(2);
+
+    // A bad `--id` refuses in the add's own words.
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runSchedule(['add', '--every', '1h', '--id', 'bad id', 'nightly-check'], config, io);
+    expect(err.join('\n')).toContain('is not an id');
+    expect(process.exitCode).toBe(1);
+
+    // `--seed` and `--param` belong to no schedule flag: unknown flags, never ignored.
+    for (const flag of [['--seed', 'draft'], ['--param', 'version=1']]) {
+      err.length = 0;
+      process.exitCode = saved ?? 0;
+      await runSchedule(['add', '0 9 * * *', 'release-notes', ...flag], config, io);
+      expect(err.join('\n')).toContain(`unknown flag "${flag[0]}"`);
+      expect(process.exitCode).toBe(2);
+    }
+  } finally {
+    pipelineClock.now = prevNow;
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+    clearScheduleState();
+  }
+});
+
+// `schedule list` prints one row per entry: id, kind, pipeline, nextAt and off-by. A spent
+// one-shot reads `spent`, never `not planned`; an entry with no state yet reads `not
+// planned`; a blank off column leaves no gap before a broken reason.
 test('schedule list prints id, kind, pipeline, next and off-by columns', async () => {
   clearScheduleState();
   writeScheduleFixtures(['release-notes', 'nightly-check']);
@@ -530,14 +615,19 @@ test('schedule list prints id, kind, pipeline, next and off-by columns', async (
   writePersonEntries([
     { id: 'digest', pipeline: 'release-notes', cron: '0 9 * * *', timezone: 'UTC', catchUp: 'once', enabled: true, origin },
     { id: 'one-shot', pipeline: 'release-notes', at: '2026-06-01T09:00:00+03:00', catchUp: 'once', enabled: true, origin },
+    { id: 'waiting', pipeline: 'release-notes', at: '2026-06-02T09:00:00+03:00', catchUp: 'once', enabled: true, origin },
     { id: 'ticker', pipeline: 'nightly-check', every: '1h', catchUp: 'once', enabled: true, origin },
+    { id: 'paused', pipeline: 'nightly-check', every: '3h', catchUp: 'once', enabled: true, origin },
     { id: 'file-off', pipeline: 'nightly-check', every: '2h', catchUp: 'once', enabled: false, origin },
+    { id: 'missing', pipeline: 'no-such-pipeline', every: '4h', catchUp: 'once', enabled: true, origin },
   ]);
   writeScheduleState({
     digest: { nextAt: '2026-12-31T06:00:00.000Z' },
     'one-shot': { nextAt: null, spent: true },
     ticker: { nextAt: '2026-12-31T00:00:00.000Z', anchorAt: '2026-12-30T00:00:00.000Z' },
+    paused: { nextAt: '2026-12-31T03:00:00.000Z' },
     'file-off': { nextAt: '2026-12-31T02:00:00.000Z' },
+    missing: { nextAt: '2026-12-31T04:00:00.000Z' },
   });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-list-'));
   const saved = process.exitCode;
@@ -545,13 +635,16 @@ test('schedule list prints id, kind, pipeline, next and off-by columns', async (
   const err: string[] = [];
   const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
   try {
-    await runSchedule(['list'], { shell: { roots: [root] }, schedules: { disabled: ['one-shot'] } }, io);
+    await runSchedule(['list'], { shell: { roots: [root] }, schedules: { disabled: ['paused'] } }, io);
     expect(err).toEqual([]);
     expect(out[0]).toBe('id  kind  pipeline  next  off-by');
     expect(out.find((l) => l.startsWith('digest  '))).toBe('digest  0 9 * * *  release-notes  2026-12-31T06:00:00.000Z');
-    expect(out.find((l) => l.startsWith('one-shot  '))).toBe('one-shot  at 2026-06-01T09:00:00+03:00  release-notes  not planned  you');
+    expect(out.find((l) => l.startsWith('one-shot  '))).toBe('one-shot  at 2026-06-01T09:00:00+03:00  release-notes  spent');
+    expect(out.find((l) => l.startsWith('waiting  '))).toBe('waiting  at 2026-06-02T09:00:00+03:00  release-notes  not planned');
     expect(out.find((l) => l.startsWith('ticker  '))).toBe('ticker  every 1h  nightly-check  2026-12-31T00:00:00.000Z');
+    expect(out.find((l) => l.startsWith('paused  '))).toBe('paused  every 3h  nightly-check  2026-12-31T03:00:00.000Z  you');
     expect(out.find((l) => l.startsWith('file-off  '))).toBe('file-off  every 2h  nightly-check  2026-12-31T02:00:00.000Z  file');
+    expect(out.find((l) => l.startsWith('missing  '))).toBe('missing  every 4h  no-such-pipeline  2026-12-31T04:00:00.000Z  broken: no pipeline named «no-such-pipeline»');
     expect(process.exitCode).toBe(saved ?? 0);
   } finally {
     process.exitCode = saved ?? 0;
@@ -592,7 +685,7 @@ test('schedule pause and resume call the client verbs and write the person\'s le
 
     // No daemon and no injected client: the same lever lands in the person's own settings.
     out.length = 0;
-    fs.rmSync(path.join(hostStateDir(), 'config.local.json'), { force: true });
+    clearScheduleLever();
     await runSchedule(['pause', 'morning-digest'], config, io);
     expect(err).toEqual([]);
     expect(out).toEqual(['schedule morning-digest paused']);

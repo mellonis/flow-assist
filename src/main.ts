@@ -53,7 +53,7 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { listEntries, scheduleAdd, scheduleHistoryLines, schedulePause as schedulePauseLocal, scheduleRemove, scheduleResume as scheduleResumeLocal, type ScheduleEnv } from './assistant/schedules.js';
+import { AT_WALL, listEntries, scheduleAdd, scheduleHistoryLines, schedulePause as schedulePauseLocal, scheduleRemove, scheduleResume as scheduleResumeLocal, type ScheduleEnv } from './assistant/schedules.js';
 import { attachDaemon, daemonAnswers, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
@@ -235,7 +235,7 @@ export async function runComplete(args: string[], io: ConfigIo = consoleIo, deps
   const prefix = args[args.length - 1]!;
   const prior = args.slice(0, -1);
   // Each list is read only for the family that offers it: a Tab on `config` never
-  // lists the plugin directories or the schedule registry, and one on `plugins` never
+  // lists the plugin directories or the schedule entries, and one on `plugins` never
   // reads the config.
   const family = (prior[0] ?? '').toLowerCase();
   const data: CompletionData = {};
@@ -892,7 +892,7 @@ export type ScheduleCliDeps = {
 };
 
 // The value a flag took, or the refusal naming the flag and the word it met: a value that
-// starts with `-` is another flag, never a path, a zone or a seed.
+// starts with `-` is another flag, never a path or a value.
 function flagValue(flag: string, value: string | undefined): string | { refused: string } {
   if (value === undefined) return { refused: `${flag}: a value is required` };
   if (value.startsWith('-')) return { refused: `${flag}: a value is required, not another flag (met "${value}")` };
@@ -904,8 +904,6 @@ function flagValue(flag: string, value: string | undefined): string | { refused:
 // `pipeline run` takes `-p/--project` and `--param`. Any other flag is a usage refusal,
 // never a quietly ignored word. The names a file declares are checked by the launch and
 // the schedule's own add — the command line only carries what it was told.
-const WALL_AT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/;
-
 type ScheduleFlagResult = {
   positional: string[];
   project?: string;
@@ -1024,7 +1022,7 @@ export async function runSchedule(args: string[], config: Record<string, unknown
     // The machine's own zone unless the person names one: a cron line or a bare wall time
     // reads the wall the person lives on, not UTC.
     let timezone = parsed.tz;
-    if (timezone === undefined && (cron !== undefined || (parsed.at !== undefined && WALL_AT.test(parsed.at.trim())))) {
+    if (timezone === undefined && (cron !== undefined || (parsed.at !== undefined && AT_WALL.test(parsed.at.trim())))) {
       timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     }
     const spec: ScheduleSpec = {
@@ -1083,10 +1081,10 @@ export async function runSchedule(args: string[], config: Record<string, unknown
     io.out('id  kind  pipeline  next  off-by');
     for (const row of rows) {
       const kind = row.cron !== undefined ? row.cron : row.at !== undefined ? `at ${row.at}` : row.every !== undefined ? `every ${row.every}` : 'no kind';
-      const next = row.nextAt ?? 'not planned';
-      const off = row.off ?? '';
-      const broken = row.broken !== undefined ? `  broken: ${row.broken}` : '';
-      io.out(redactSecrets(`${row.id}  ${kind}  ${row.pipeline}  ${next}  ${off}${broken}`.trimEnd()));
+      const next = row.spent ? 'spent' : row.nextAt ?? 'not planned';
+      const parts = [row.id, kind, row.pipeline, next, row.off ?? ''];
+      if (row.broken !== undefined) parts.push(`broken: ${row.broken}`);
+      io.out(redactSecrets(parts.filter((part) => part !== '').join('  ')));
     }
     return;
   }
@@ -1103,6 +1101,9 @@ export async function runSchedule(args: string[], config: Record<string, unknown
       const socket = daemonSocketPath(hostStateDir());
       if (await daemonAnswers(socket)) {
         const attached = await (deps.attach ?? attachDaemon)(socket);
+        // A daemon that answers the socket but fails the handshake is a wire this build
+        // cannot speak to: its refusal stands, and the lever does not fall through to a
+        // local write a running daemon's live config would never see.
         if (attached.kind !== 'up') {
           if (attached.kind === 'refused') {
             io.err(attached.reason === 'wire'

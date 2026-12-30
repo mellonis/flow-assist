@@ -253,7 +253,9 @@ function utcMs(y: number, m: number, d: number, hour: number, minute: number, se
 
 const AT_INSTANT =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:([zZ])|([+-])(\d{2}):?(\d{2}))$/;
-const AT_WALL = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/;
+// A bare wall time without an offset: the one rule the CLI's zone default shares with the
+// entry reader, so the two cannot drift.
+export const AT_WALL = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/;
 
 // One moment: an ISO instant with an offset is exactly that instant (the offset wins, so
 // `timezone` is not read); a bare wall time is read in the given zone, or the host's own
@@ -622,6 +624,7 @@ export function listEntries(env?: EntryEnv): ScheduleEntryRow[] {
     return {
       ...entry,
       nextAt: state === undefined ? null : state.nextAt,
+      ...(state?.spent === true ? { spent: true } : {}),
       ...(broken !== undefined ? { broken } : {}),
       ...(off !== undefined ? { off } : {}),
     };

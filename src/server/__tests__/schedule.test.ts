@@ -1167,7 +1167,11 @@ test('listEntries reads nextAt from the state, names a broken entry and marks th
   appendPersonEntry({ id: 'missing-arg', pipeline: 'list-needs', cron: '0 4 * * *', timezone: 'UTC', enabled: true, origin });
   appendPersonEntry({ id: 'no-zone', pipeline: 'list-ok', cron: '0 4 * * *', enabled: true, origin });
   appendPersonEntry({ id: 'off-in-file', pipeline: 'list-ok', cron: '0 4 * * *', timezone: 'UTC', enabled: false, origin });
-  writeScheduleState({ [okId]: { nextAt: '2026-12-05T04:00:00.000Z' } });
+  appendPersonEntry({ id: 'done-one-shot', pipeline: 'list-ok', at: '2026-06-01T09:00:00+03:00', enabled: true, origin });
+  writeScheduleState({
+    [okId]: { nextAt: '2026-12-05T04:00:00.000Z' },
+    'done-one-shot': { nextAt: null, spent: true },
+  });
 
   const rows = listEntries({ config });
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -1179,6 +1183,10 @@ test('listEntries reads nextAt from the state, names a broken entry and marks th
   expect(byId.get('off-in-file')?.off).toBe('file');
   // No state yet is no next instant, never a made-up one.
   expect(byId.get('missing-pipeline')?.nextAt).toBeNull();
+  // A spent one-shot carries `spent`, so a null nextAt reads as done, not as unplanned.
+  expect(byId.get('done-one-shot')?.nextAt).toBeNull();
+  expect(byId.get('done-one-shot')?.spent).toBe(true);
+  expect(byId.get('missing-pipeline')?.spent).toBeUndefined();
 });
 
 test('a covered slot is marked before its run drives and never re-fires', async () => {

@@ -93,7 +93,7 @@ test('pipeline run leaves the file to the shell', () => {
 });
 
 // `pipeline run <file>` takes `-p/--project` and `--param` beside the file
-// (`runPipeline` refuses a zone or a seed), after it as much as before it.
+// (`runPipeline` refuses a zone), after it as much as before it.
 test('pipeline run offers its flags beside the file', () => {
   expect(completionCandidates(['pipeline', 'run'], '--')).toEqual(['--project', '--param']);
   expect(new Set(completionCandidates(['pipeline', 'run', 'nightly.md'], ''))).toEqual(new Set(['-p', '--project', '--param']));

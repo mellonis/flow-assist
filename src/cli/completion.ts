@@ -91,7 +91,7 @@ function pipelineCandidates(prior: readonly string[], prefix: string): string[] 
   if (prior.length === 1) return filter(['run'], prefix);
   if ((prior[1] ?? '').toLowerCase() !== 'run') return [];
   // The file is the shell's own file completion to fill; beside it — before or after
-  // — `runPipeline` takes `-p`/`--project` and `--param` (it refuses a zone or a seed).
+  // — `runPipeline` takes `-p`/`--project` and `--param` (it refuses a zone).
   const spoken = prior.slice(2);
   const atFile = prior.length === 2 && !prefix.startsWith('-');
   return atFile ? [] : filter(without(['-p', '--project', '--param'], spoken), prefix);
