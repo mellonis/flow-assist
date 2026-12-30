@@ -3,9 +3,11 @@
 // order they are written, the including file itself last. The chain merges field by field:
 //
 // - `tools` and `drop` are sets: the union of every scope in the chain plus the file's own,
-//   then a scope's `exclude` removes from the set that scope resolves — a tool a parent
-//   brought in and one the file itself lists alike. An `exclude` item is a tool name or a
-//   prompt part; an item that is both (`memory`) leaves both sets.
+//   then the `exclude` of every scope in that chain removes from the union — a tool a
+//   parent brought in and one the file itself lists alike. `exclude` is gathered over the
+//   whole chain and applied once at the end, so the order of `include` says nothing about
+//   it. An `exclude` item is a tool name or a prompt part; an item that is both (`memory`)
+//   leaves both sets.
 // - `skills`, `model`, `auto` and `writes` are last-wins: the last scope in the chain that
 //   states one, the file itself last.
 // - `global` and `bare` are built-ins, not files: `global` allows every tool, has
@@ -74,6 +76,7 @@ interface State {
   all: boolean; // a scope in the chain allows every tool
   names: string[]; // tool names allowed, in the order they were met
   not: string[]; // tool names removed from the every-tool set
+  excludes: string[]; // every `exclude` in the chain, applied once after the union
   drop: DropPart[] | null;
   skills: SkillsMode | null;
   model?: string;
@@ -81,7 +84,7 @@ interface State {
   writes: TaskWrites | null;
 }
 
-const emptyState = (): State => ({ all: false, names: [], not: [], drop: null, skills: null, auto: null, writes: null });
+const emptyState = (): State => ({ all: false, names: [], not: [], excludes: [], drop: null, skills: null, auto: null, writes: null });
 
 const add = <T>(list: T[], item: T): void => { if (!list.includes(item)) list.push(item); };
 const remove = <T>(list: T[], item: T): void => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1); };
@@ -91,6 +94,7 @@ function absorb(into: State, from: State): void {
   if (from.all) into.all = true;
   for (const n of from.names) add(into.names, n);
   for (const n of from.not) add(into.not, n);
+  for (const e of from.excludes) add(into.excludes, e);
   if (from.drop !== null) {
     if (into.drop === null) into.drop = [];
     for (const p of from.drop) add(into.drop, p);
@@ -127,12 +131,14 @@ function builtinState(name: 'global' | 'bare'): State {
   return st;
 }
 
-// `exclude` removes from the resolved sets: from the tools (a name, or from the every-tool
-// set) and from the drop parts when the item is one. A drop set nothing has stated is the
-// bare one — every part — before the removal.
-function applyExclude(st: State, exclude: readonly string[]): void {
-  for (const item of exclude) {
+// `exclude` removes from the resolved union: from the tools (a name, or from the every-tool
+// set) and from the drop parts when the item is one. It runs once, over the whole chain's
+// gathered `exclude`, so the order of `include` never decides what survives. A drop set no
+// scope in the chain stated is the bare one — every part — before the removal.
+function applyExclude(st: State): void {
+  for (const item of st.excludes) {
     remove(st.names, item);
+    remove(st.not, item);
     if (st.all) add(st.not, item);
     if ((DROP_PARTS as readonly string[]).includes(item)) {
       if (st.drop === null) st.drop = [...DROP_PARTS];
@@ -171,12 +177,13 @@ function walk(id: string, found: FoundScopes, seen: readonly string[]): { ok: tr
     absorb(st, child.state);
   }
   absorb(st, ownState(scope));
-  applyExclude(st, scope.exclude);
+  for (const item of scope.exclude) add(st.excludes, item);
   return { ok: true, state: st };
 }
 
 // The state as a ResolvedScope: a field no scope in the chain states takes bare's value.
 function finalize(name: string, st: State): ResolvedScope {
+  applyExclude(st);
   const tools: string[] = [];
   if (st.all) {
     tools.push(ALL_TOOLS);

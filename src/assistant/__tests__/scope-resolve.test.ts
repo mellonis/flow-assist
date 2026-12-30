@@ -97,6 +97,19 @@ test('order of includes changes nothing for tools/drop and everything for skills
   expect([b.scope.skills, b.scope.model, b.scope.auto]).toEqual(['listed', 'fast', 'reads']);
 });
 
+test('an exclude in one included scope removes the tool another included scope brings, in either order', () => {
+  const a = scope('a', '---\ntools: read_file\nexclude: todo\n---\n');
+  const b = scope('b', '---\ntools: todo\n---\n');
+  const ab = scope('ab', '---\ninclude: a, b\n---\n');
+  const ba = scope('ba', '---\ninclude: b, a\n---\n');
+  const one = resolveScope('ab', found(a, b, ab));
+  const two = resolveScope('ba', found(a, b, ba));
+  expect(one.ok && two.ok).toBe(true);
+  if (!one.ok || !two.ok) return;
+  expect(one.scope.tools).toEqual(['read_file']);
+  expect(two.scope.tools).toEqual(['read_file']);
+});
+
 test('the include chain is walked depth-first, the file itself last', () => {
   const c = scope('c', '---\nmodel: deep\nskills: listed\n---\n');
   const a = scope('a', '---\ninclude: c\nmodel: fast\n---\n');
