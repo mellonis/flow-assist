@@ -29,6 +29,7 @@ import {
 } from './runs-ledger.js';
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
+import type { EntryState, ScheduleEntry } from './schedule-file.js';
 import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleRow, ScheduleSpec } from '../server/protocol.js';
 
 // The registry's own file, under the daemon's state directory. Resolved on every call: an
@@ -217,6 +218,190 @@ export function nextInstant(cron: CronSchedule, tz: string, afterMs: number): nu
     }
   }
   return null;
+}
+
+// ─── the three kinds ────────────────────────────────────────────────────────
+
+// One entry's kind, parsed: a cron line, one moment, or a plain interval.
+export type EntryKind =
+  | { kind: 'cron'; cron: CronSchedule }
+  | { kind: 'at'; ms: number }
+  | { kind: 'every'; ms: number };
+
+// The host's own zone, used where an entry names none.
+const defaultZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+const isLeap = (y: number): boolean => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const daysInMonth = (y: number, m: number): number => (m === 2 && isLeap(y) ? 29 : DAYS_IN_MONTH[m - 1]!);
+
+// A wall-clock stamp that names a real date and time.
+const realWall = (y: number, m: number, d: number, hour: number, minute: number, second = 0): boolean =>
+  m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m)
+  && hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59;
+
+// A UTC instant from parts, without the two-digit-year quirk of `Date.UTC`.
+function utcMs(y: number, m: number, d: number, hour: number, minute: number, second: number, ms: number): number {
+  const date = new Date(0);
+  date.setUTCFullYear(y, m - 1, d);
+  date.setUTCHours(hour, minute, second, ms);
+  return date.getTime();
+}
+
+const AT_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:([zZ])|([+-])(\d{2}):?(\d{2}))$/;
+const AT_WALL = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/;
+
+// One moment: an ISO instant with an offset is exactly that instant; a bare wall time is
+// read in the entry's zone (the host's own zone when none is given).
+export function parseAt(text: string, timezone?: string): { ok: true; ms: number } | { refused: string } {
+  const raw = (text ?? '').trim();
+  const instant = AT_INSTANT.exec(raw);
+  if (instant) {
+    const y = Number(instant[1]);
+    const m = Number(instant[2]);
+    const d = Number(instant[3]);
+    const hour = Number(instant[4]);
+    const minute = Number(instant[5]);
+    const second = instant[6] === undefined ? 0 : Number(instant[6]);
+    const ms = instant[7] === undefined ? 0 : Number(instant[7].padEnd(3, '0'));
+    if (!realWall(y, m, d, hour, minute, second)) {
+      return { refused: `at: "${raw}" is not a real date and time` };
+    }
+    let offsetMinutes = 0;
+    if (instant[8] === undefined) {
+      const offsetHour = Number(instant[10]);
+      const offsetMinute = Number(instant[11]);
+      if (offsetHour > 23 || offsetMinute > 59) {
+        return { refused: `at: "${raw}" has an out-of-range offset` };
+      }
+      offsetMinutes = (instant[9] === '-' ? -1 : 1) * (offsetHour * 60 + offsetMinute);
+    }
+    return { ok: true, ms: utcMs(y, m, d, hour, minute, second, ms) - offsetMinutes * 60_000 };
+  }
+  const wall = AT_WALL.exec(raw);
+  if (wall) {
+    const y = Number(wall[1]);
+    const m = Number(wall[2]);
+    const d = Number(wall[3]);
+    const hour = Number(wall[4]);
+    const minute = Number(wall[5]);
+    if (!realWall(y, m, d, hour, minute)) {
+      return { refused: `at: "${raw}" is not a real date and time` };
+    }
+    let zone: string;
+    if (timezone !== undefined) {
+      const bad = validateZone(timezone);
+      if (bad) return { refused: `at: ${bad}` };
+      zone = timezone.trim();
+    } else {
+      zone = defaultZone();
+    }
+    const at = instantOfWall(zone, { y, m, d, hour, minute });
+    if (at === null) {
+      return { refused: `at: "${raw}" is a wall time ${zone} skips — no instant` };
+    }
+    return { ok: true, ms: at };
+  }
+  return {
+    refused: `at: "${raw}" is not an ISO instant with an offset or a wall time YYYY-MM-DD HH:MM`,
+  };
+}
+
+const EVERY_LINE = /^(\d+)([mhd])$/;
+const EVERY_SECONDS = /^(\d+)(?:ms|s)$/i;
+const MINUTE_MS = 60_000;
+const EVERY_UNIT_MS: Record<string, number> = {
+  m: MINUTE_MS,
+  h: 60 * MINUTE_MS,
+  d: 24 * 60 * MINUTE_MS,
+};
+
+// A plain interval `<n><unit>` with unit m, h or d; under one minute refuses by name.
+export function parseEvery(text: string): { ok: true; ms: number } | { refused: string } {
+  const raw = (text ?? '').trim();
+  if (EVERY_SECONDS.test(raw)) {
+    return { refused: `every: "${raw}" is under the one-minute floor — the tick is 30 s` };
+  }
+  const match = EVERY_LINE.exec(raw);
+  if (!match) {
+    return { refused: `every: "${raw}" is not an interval — write <n>m, <n>h or <n>d (e.g. 30m, 1h, 2d)` };
+  }
+  const count = Number(match[1]);
+  if (!Number.isSafeInteger(count) || count <= 0) {
+    return { refused: `every: "${raw}" must be a positive count` };
+  }
+  const ms = count * EVERY_UNIT_MS[match[2]!]!;
+  if (ms < MINUTE_MS) {
+    return { refused: `every: "${raw}" is under the one-minute floor — the tick is 30 s` };
+  }
+  return { ok: true, ms };
+}
+
+// An entry's kind: exactly one of cron, at or every; the zone validates when given.
+export function parseEntryKind(
+  entry: Pick<ScheduleEntry, 'cron' | 'at' | 'every' | 'timezone'>,
+): { ok: true; kind: EntryKind } | { refused: string } {
+  const kinds: Array<{ key: 'cron' | 'at' | 'every'; text: string }> = [];
+  for (const key of ['cron', 'at', 'every'] as const) {
+    const value = entry[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.trim() === '') {
+      return { refused: `${key} is text — an entry names one of cron, at or every` };
+    }
+    kinds.push({ key, text: value });
+  }
+  if (kinds.length === 0) {
+    return { refused: 'an entry names no kind — write one of cron, at or every' };
+  }
+  if (kinds.length > 1) {
+    const names = kinds.map((k) => k.key).join(' and ');
+    return { refused: `an entry names more than one kind — ${names}; an entry is exactly one of cron, at or every` };
+  }
+  if (entry.timezone !== undefined) {
+    const bad = validateZone(entry.timezone);
+    if (bad) return { refused: bad };
+  }
+  const one = kinds[0]!;
+  if (one.key === 'cron') {
+    const parsed = parseScheduleLine(one.text);
+    if ('refused' in parsed) return { refused: parsed.refused };
+    return { ok: true, kind: { kind: 'cron', cron: parsed.cron } };
+  }
+  if (one.key === 'at') {
+    const parsed = parseAt(one.text, entry.timezone);
+    if ('refused' in parsed) return { refused: parsed.refused };
+    return { ok: true, kind: { kind: 'at', ms: parsed.ms } };
+  }
+  const parsed = parseEvery(one.text);
+  if ('refused' in parsed) return { refused: parsed.refused };
+  return { ok: true, kind: { kind: 'every', ms: parsed.ms } };
+}
+
+// The next planned slot after `nowMs`: a cron line's next wall instant, an `at` that is
+// still ahead and not spent, or the first `every` slot at or after now. A missing anchor
+// is now itself, so the first slot is the anchor.
+export function nextAfter(
+  kind: EntryKind, state: EntryState, nowMs: number, timezone?: string,
+): number | null {
+  if (kind.kind === 'cron') return nextInstant(kind.cron, timezone?.trim() || defaultZone(), nowMs);
+  if (kind.kind === 'at') return state.spent ? null : (kind.ms > nowMs ? kind.ms : null);
+  const anchor = state.anchorAt === undefined ? nowMs : Date.parse(state.anchorAt);
+  const base = Number.isFinite(anchor) ? anchor : nowMs;
+  if (kind.ms <= 0) return null;
+  const k = Math.max(0, Math.ceil((nowMs - base) / kind.ms));
+  return base + k * kind.ms;
+}
+
+// The same next slot with the entry's own timezone in hand — the shape the engine and the
+// add call use.
+export function nextInstantOf(
+  kind: EntryKind,
+  entry: Pick<ScheduleEntry, 'timezone'>,
+  afterMs: number,
+  state: EntryState,
+): number | null {
+  return nextAfter(kind, state, afterMs, entry.timezone);
 }
 
 // The most missed instants one tick walks. A sleep longer than this costs the same work:
