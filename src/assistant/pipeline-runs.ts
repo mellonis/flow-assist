@@ -16,6 +16,8 @@ import { askClock } from './child-ask-guard.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { fillPrompt } from './agent-file.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
+import { findScopes } from './scope-find.js';
+import { scopeChainOf } from './scope-resolve.js';
 import { agentLeash } from './agent-start.js';
 import { agentTrusted, recordAgentStart } from './agent-trust.js';
 import { pipelineWritePolicy, type ConfirmPolicy } from './confirm-policy.js';
@@ -511,7 +513,14 @@ export class PipelineRuns {
     const hit = resolveAgent(spec.agentFile, found);
     if (!hit.ok) return { refused: `pipelineLaunch: unknown agent file ${spec.agentFile} — ${hit.message}` };
     const agent = hit.agent;
-    if (spec.source.kind !== 'person' && !agentTrusted(agent)) {
+    // The scope files the file's `scope:` resolves through now: the person's launch records
+    // them beside the agent file, and a record covers both (ruling 13).
+    const scopeChain = scopeChainOf(agent, findScopes({
+      config: config as Parameters<typeof findAgents>[0]['config'],
+      cwd: project,
+      plugins: (this.host.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+    }));
+    if (spec.source.kind !== 'person' && !agentTrusted({ ...agent, scopes: scopeChain })) {
       return { refused: `pipelineLaunch: untrusted agent file @${agent.id} — no current record in agents.accepted.json; only the person's own start records trust, so a schedule, an event or a plugin may not start it` };
     }
     const required = agent.params.filter((p) => !p.optional).map((p) => p.name);
@@ -545,7 +554,7 @@ export class PipelineRuns {
     // be written — a state directory that refuses it — refuses the launch: a run whose
     // trust is not recorded is not one the person started. A plugin's file has no record
     // (the plugin's own trust decided it was found).
-    if (spec.source.kind === 'person' && agent.source.kind !== 'plugin' && !recordAgentStart(agent)) {
+    if (spec.source.kind === 'person' && agent.source.kind !== 'plugin' && !recordAgentStart(agent, scopeChain)) {
       return { refused: `pipelineLaunch: the person's start of @${agent.id} could not be recorded — the launch refuses until the record is written` };
     }
 

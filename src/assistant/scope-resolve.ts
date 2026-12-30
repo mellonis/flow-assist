@@ -211,3 +211,34 @@ export function resolveScope(id: string, found: FoundScopes, opts: { seen?: read
   if (!r.ok) return r;
   return { ok: true, scope: finalize(name, r.state) };
 }
+
+// The chain an agent file's `scope:` resolves through now: the hashes its trust record
+// covers beside the agent file's own. [] when the file names no scope or no scopes were
+// found.
+export function scopeChainOf(agent: { scope?: string }, found: Pick<FoundScopes, 'scopes' | 'failed'> | undefined): { id: string; hash: string }[] {
+  return agent.scope && found ? scopeChainHashes(agent.scope, found) : [];
+}
+
+// The scope files the scope `id` resolves through, itself first, then its includes in
+// order: each found scope's id and the sha-256 of its bytes — what the trust record covers
+// beside the agent file's own hash (ruling 13). A built-in, and the `global`/`bare`
+// markers a chain names, stand on no file and are skipped; so is a name no place offers
+// and a scope the chain already holds (a cycle terminates here). [] when the id names no
+// file at all.
+export function scopeChainHashes(id: string, found: Pick<FoundScopes, 'scopes' | 'failed'>): { id: string; hash: string }[] {
+  const out: { id: string; hash: string }[] = [];
+  const seen = new Set<string>();
+  const walkChain = (raw: string): void => {
+    const name = raw.trim();
+    if (name === 'global' || name === 'bare') return;
+    const named = resolveScopeName(name, found);
+    if (!named.ok) return;
+    const scope = named.scope;
+    if (scope.source.kind === 'builtin' || !scope.hash || seen.has(scope.id)) return;
+    seen.add(scope.id);
+    out.push({ id: scope.id, hash: scope.hash });
+    for (const inc of scope.include) walkChain(inc);
+  };
+  walkChain(id);
+  return out;
+}

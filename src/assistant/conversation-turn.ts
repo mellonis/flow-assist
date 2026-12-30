@@ -31,9 +31,11 @@ import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
 import { ReactionPolicy } from './agent-rules.js';
-import { agentsBlock, AGENT_FOLLOW_UP, type AgentStarter } from './agent-model.js';
+import { agentsBlock, AGENT_FOLLOW_UP, standingOf, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
-import { agentKey, agentTrusted } from './agent-trust.js';
+import { findScopes } from './scope-find.js';
+import { scopeChainOf } from './scope-resolve.js';
+import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
 import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
@@ -215,6 +217,11 @@ export function agentStarterOf(c: Conversation): AgentStarter {
       cwd: c.shell.cwd(),
       plugins: (c.deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
     }),
+    scopes: () => findScopes({
+      config: c.deps.config() as Record<string, unknown>,
+      cwd: c.shell.cwd(),
+      plugins: (c.deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+    }),
     cap: () => maxAutoOf(c.deps.config()),
     loaded: () => new Set(chatToolGroupOf().values()),
     labels: () => c.runningChildren().map((r) => r.label),
@@ -246,7 +253,12 @@ export function skillsFinderOf(c: Conversation): () => FoundSkills {
 // `subagent` tool; read at each build of the prompt. '' with none.
 export function agentsNowOf(c: Conversation): string {
   if (turnShape(c.kind).withholdTools.includes('subagent')) return '';
-  try { return agentsBlock(agentStarterOf(c).found(), undefined, runningAgentKeys(c)); } catch { return ''; }
+  try {
+    const starter = agentStarterOf(c);
+    // A scoped file is listed by the standing of its whole chain: the record covers the
+    // scope files as well as the agent file.
+    return agentsBlock(starter.found(), standingOf(standingNow(), starter.scopes?.()), runningAgentKeys(c));
+  } catch { return ''; }
 }
 
 // The skills the model may load, listed for every kind that has the core tools; read at
@@ -303,7 +315,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   if (!hit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const agent = hit.agent;
   // The seat takes no arguments: a required parameter is one nobody fills here.
-  if (!agentTrusted(agent) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  if (!agentTrusted({ ...agent, scopes: scopeChainOf(agent, starter.scopes?.()) }) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const loaded: Preload = agent.skills.length
     ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
     : { ok: true, skills: [], text: '' };

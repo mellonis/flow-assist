@@ -1,16 +1,52 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { agentsBlock, AGENT_DESCRIPTION_MAX, planAgentStart } from '../agent-model.ts';
+import { agentsBlock, AGENT_DESCRIPTION_MAX, planAgentStart, type AgentStartPlan, type AgentStarter } from '../agent-model.ts';
 import { agentKey, agentTrustPath, agentTrustRequest } from '../agent-trust.ts';
+import { findScopes, type FoundScopes } from '../scope-find.ts';
 import type { FoundAgent } from '../agent-find.ts';
 
-afterEach(() => { fs.rmSync(agentTrustPath(), { force: true }); });
+const made: string[] = [];
+afterEach(() => {
+  fs.rmSync(agentTrustPath(), { force: true });
+  for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 const agent = (name: string, description: string, kind: 'project' | 'plugin' = 'plugin', model?: string): FoundAgent => ({
   id: name, name, description, params: [], tools: null, skills: [], auto: 'ask', writes: null, onAsk: [], body: 'b', path: path.join('/x', `${name}.md`),
   source: kind === 'plugin' ? { kind: 'plugin', plugin: 'p' } : { kind: 'project' }, hash: 'h', ...(model ? { model } : {}),
 });
+
+const scopeDoc = (header: string) => `---\ndescription: d\n${header}---\n`;
+
+// The scopes found: `<name>.md` written under a project's `.flow-assist/scopes`, read back
+// through the finder a start uses.
+function scopesWith(files: Record<string, string>): FoundScopes {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-model-scopes-')));
+  made.push(root);
+  fs.mkdirSync(path.join(root, '.git'));
+  const dir = path.join(root, '.flow-assist', 'scopes');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, `${name}.md`), text);
+  return findScopes({ config: { shell: { roots: [root] } }, cwd: root, personDir: path.join(root, 'person') });
+}
+
+// The starter a start runs with, under the test's own scopes, cap and loaded groups.
+const starterOf = (a: FoundAgent, extra: Partial<AgentStarter> = {}): AgentStarter => ({
+  found: () => ({ agents: [a], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '/x' }),
+  cap: () => 'all',
+  loaded: () => new Set<string>(),
+  labels: () => [],
+  ai: () => AI,
+  ...extra,
+});
+
+// A plan over the test's own scopes (the finder stands in for the conversation's) and cap.
+const planFor = (a: FoundAgent, extra: Omit<Partial<AgentStarter>, 'scopes' | 'cap'> & { scopes?: FoundScopes; cap?: 'ask' | 'reads' | 'all' } = {}, call: { model?: string } = {}): AgentStartPlan => {
+  const { scopes, cap, ...rest } = extra;
+  return planAgentStart(starterOf(a, { ...(cap ? { cap: () => cap } : {}), ...(scopes ? { scopes: () => scopes } : {}), ...rest }), { agent: a.id, args: undefined, prompt: '', ...call });
+};
 
 test('a long description is clipped to one line of at most 200 characters with an ellipsis', () => {
   const block = agentsBlock({ agents: [agent('a', `first line\n${'x'.repeat(500)}`)] });
@@ -118,6 +154,74 @@ test('the start plan carries the writes of its file', () => {
 test('the trust question names the role the file gives the work, and nothing when it names none', () => {
   expect(agentTrustRequest(agent('a', 'd', 'project', 'fast'), 'a', 'reads', false).line).toContain('model: fast (a role your config marks on a model)');
   expect(agentTrustRequest(agent('b', 'd', 'project'), 'b', 'reads', false).line).not.toContain('model: ');
+});
+
+// ── `scope:` in the agent file: the scope resolved at the start and carried on the plan.
+test('the scope the file names is resolved into the plan and replaces the file\'s tool groups', () => {
+  const scopes = scopesWith({ local: scopeDoc('tools: read_file, todo\n') });
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), tools: ['notes'], scope: 'local' }, { scopes });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(plan.scope).toMatchObject({ name: 'local', tools: ['read_file', 'todo'] });
+  // A scope's tool names replace the file's groups (ruling 7): no group is named.
+  expect(plan.toolGroups).toBeNull();
+  expect(plan.absent).toEqual([]);
+  expect(plan.scopeNote).toBe('');
+});
+
+test('an agent file with no scope keeps its tool groups, its absent list and no scope', () => {
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), tools: ['notes', 'gitlab'] }, { loaded: () => new Set(['notes']) });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(plan.toolGroups).toEqual(['notes', 'gitlab']);
+  expect(plan.absent).toEqual(['gitlab']);
+  expect(plan.scope).toBeUndefined();
+  expect('scope' in plan).toBe(false);
+  expect(plan.scopeNote).toBe('');
+});
+
+test('a scope no place offers refuses the start with the readable line, and so does no finder at all', () => {
+  const scopes = scopesWith({ local: scopeDoc('include: global\n') });
+  expect(planFor({ ...agent('a', 'd', 'plugin'), scope: 'nope' }, { scopes })).toEqual({
+    ok: false, message: 'subagent: @a names scope "nope", which is not found here',
+  });
+  expect(planFor({ ...agent('a', 'd', 'plugin'), scope: 'local' })).toEqual({
+    ok: false, message: 'subagent: @a names scope "local", which is not found here',
+  });
+});
+
+test('a scope that cannot be resolved — a cycle, a broken file — refuses the start with the resolution\'s message', () => {
+  const cycle = scopesWith({ a: scopeDoc('include: b\n'), b: scopeDoc('include: a\n') });
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), scope: 'a' }, { scopes: cycle });
+  expect(plan.ok).toBe(false);
+  if (plan.ok) return;
+  expect(plan.message).toContain('subagent: @a names scope "a"');
+  expect(plan.message).toContain('include cycle: a → b → a');
+});
+
+test('the leash: the scope\'s auto wins over the file\'s, and the cap still holds', () => {
+  const scopes = scopesWith({ wide: scopeDoc('include: global\nauto: all\n'), quiet: scopeDoc('include: global\n') });
+  const wide = planFor({ ...agent('a', 'd', 'plugin'), auto: 'ask', scope: 'wide' }, { scopes, cap: 'all' });
+  expect(wide.ok && wide.mode).toBe('all');
+  // A scope never raises a run above the person's cap.
+  const capped = planFor({ ...agent('a', 'd', 'plugin'), auto: 'ask', scope: 'wide' }, { scopes, cap: 'reads' });
+  expect(capped.ok && capped.mode).toBe('reads');
+  // A scope that states no auto leaves the file's own.
+  const fromFile = planFor({ ...agent('a', 'd', 'plugin'), auto: 'reads', scope: 'quiet' }, { scopes });
+  expect(fromFile.ok && fromFile.mode).toBe('reads');
+});
+
+test('the scope\'s model is the model the child runs, under a role the call itself names', () => {
+  const scopes = scopesWith({ local: scopeDoc('include: global\nmodel: fast\n') });
+  const fromScope = planFor({ ...agent('a', 'd', 'plugin', 'deep'), scope: 'local' }, { scopes });
+  expect(fromScope.ok && fromScope.model).toBe('small-model');
+  const fromCall = planFor({ ...agent('a', 'd', 'plugin', 'deep'), scope: 'local' }, { scopes }, { model: 'deep' });
+  expect(fromCall.ok && fromCall.model).toBe('big-model');
+});
+
+test('a built-in scope resolves with no file at all: global allows every tool and names no group', () => {
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), tools: ['notes'], scope: 'global' }, { scopes: scopesWith({}) });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(plan.scope).toMatchObject({ name: 'global', tools: ['*'], skills: 'preload', drop: [] });
+  expect(plan.toolGroups).toBeNull();
 });
 
 test('the trust question carries the writes of its file — the loudest grant the person is consenting to', () => {

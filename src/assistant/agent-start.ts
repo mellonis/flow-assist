@@ -26,6 +26,13 @@ export function agentLeash(fileAuto: AutoMode, config: unknown): AutoMode {
   return agentAutoMode(fileAuto, maxAutoOf(config));
 }
 
+// The leash a start wears when a scope is named: the scope's own `auto:` where it states
+// one (the last scope of its chain wins), else the file's — and either way never above the
+// person's cap, which a scope cannot raise.
+export function leashOf(fileAuto: AutoMode, scopeAuto: AutoMode | null, cap: AutoMode): AutoMode {
+  return agentAutoMode(scopeAuto ?? fileAuto, cap);
+}
+
 // The tool groups the child may use besides the core group: null when the file names none
 // (no restriction), else the named ones. `absent` lists a named group the registry does not
 // hold now; the agent starts without it.

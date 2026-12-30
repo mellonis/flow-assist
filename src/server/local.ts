@@ -12,6 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
 import { resolveAgent } from '../assistant/agent-find.js';
+import { scopeChainOf } from '../assistant/scope-resolve.js';
 import type { AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
 import { rereadSkill } from '../assistant/skill-file.js';
@@ -647,7 +648,10 @@ export class LocalBrainClient implements BrainClient {
     const started = asked === undefined ? this.startedAgentHash.get(agentKey(agent)) : undefined;
     if (asked !== undefined && asked !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
     if (asked === undefined && started !== undefined && started !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
-    return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash })
+    // The scope files the file's `scope:` resolves through now: the record covers them
+    // beside the agent file's own bytes (ruling 13).
+    const chain = scopeChainOf(agent, agentStarterOf(c).scopes?.());
+    return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash }, chain)
       ? { ok: true }
       : { ok: 'refused', error: recordRefusedNote(`@${agent.id}`) };
   }
@@ -708,16 +712,15 @@ export class LocalBrainClient implements BrainClient {
   // write is.
   private recordStartedAgent(c: Conversation, ref: { id: string; hash: string; source: string; path?: string }): void {
     if (ref.source === 'plugin' || typeof ref.hash !== 'string' || !ref.hash) return;
-    const path = ref.path ?? this.agentPathOf(c, ref.id);
+    const starter = agentStarterOf(c);
+    const hit = resolveAgent(ref.id, starter.found());
+    const path = ref.path ?? (hit.ok ? hit.agent.path : undefined);
     if (!path) return;
     this.startedAgentHash.set(agentKey({ path, source: { kind: ref.source } }), ref.hash);
-    recordAgentStart({ path, source: { kind: ref.source } as AgentSource, hash: ref.hash });
-  }
-
-  // Where an agent file of this conversation lives — the record key a start writes under.
-  private agentPathOf(c: Conversation, id: string): string | undefined {
-    const hit = resolveAgent(id, agentStarterOf(c).found());
-    return hit.ok ? hit.agent.path : undefined;
+    // The scope files the file's `scope:` resolves through now: the record covers them
+    // beside the started bytes.
+    const chain = hit.ok ? scopeChainOf(hit.agent, starter.scopes?.()) : [];
+    recordAgentStart({ path, source: { kind: ref.source } as AgentSource, hash: ref.hash }, chain);
   }
 
   // The brain's session list: what the picker draws, read from disk with this registry's

@@ -63,8 +63,8 @@ const rows = (conv: Conversation, role: string): string[] =>
 // What the model last read as a user's message.
 const lastUser = (rig: { sent: (i?: number) => Array<{ role?: string; content?: unknown }> }): string =>
   String(rig.sent(-1).at(-1)?.content ?? '');
-const record = (): Record<string, string> =>
-  (JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string> }).files;
+const record = (): Record<string, string | { agentHash: string; scopes: { id: string; hash: string }[] }> =>
+  (JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string | { agentHash: string; scopes: { id: string; hash: string }[] }> }).files;
 const modeOf = (file: string): number => fs.statSync(file).mode & 0o777;
 
 test('a name that resolves to nothing is refused in the host\'s own words, and an empty name is the door\'s', async () => {
@@ -269,7 +269,7 @@ test('the agent kind\'s trust record is a verb of its own: it records the file a
   expect(await client.agentTrust(id, 'nightly')).toEqual({ ok: true });
   // `recordAgentStart`'s own key — the source and the file's real path — in the shared
   // record, 0600.
-  expect(record()[`project:${fs.realpathSync(file)}`]).toMatch(/^[0-9a-f]+$/);
+  expect(record()[`project:${fs.realpathSync(file)}`]).toEqual({ agentHash: expect.stringMatching(/^[0-9a-f]+$/), scopes: [] });
   expect(modeOf(agentTrustPath())).toBe(0o600);
   // The record half only: the start flow (`/subagent @agent`) asks its own y/n and starts
   // the child — this verb writes the record and nothing else.
@@ -306,8 +306,8 @@ test('the agent record binds to the bytes the person was ASKED about — a file 
   expect(await standingOf()).toBe('unrecorded');
   // The match path records the ASKED hash — the face's object, never a fresh re-read's.
   expect(await client.agentTrust(id, 'nightly', agentHash(B))).toEqual({ ok: true });
-  expect(record()[`project:${fs.realpathSync(file)}`]).toBe(agentHash(B));
-  expect(record()[`project:${fs.realpathSync(file)}`]).not.toBe(asked);
+  expect(record()[`project:${fs.realpathSync(file)}`]).toEqual({ agentHash: agentHash(B), scopes: [] });
+  expect(agentHash(B)).not.toBe(asked);
   expect(await standingOf()).toBe('recorded');
 });
 
@@ -332,8 +332,8 @@ test('the record after a start is the STARTED bytes — a file edited before it 
     agent: { id: 'nightly', hash: started, source: 'project' },
   })).toMatchObject({ ok: true });
   const key = `project:${fs.realpathSync(file)}`;
-  expect(record()[key]).toBe(started);
-  expect(record()[key]).not.toBe(moved);
+  expect(record()[key]).toEqual({ agentHash: started, scopes: [] });
+  expect(started).not.toBe(moved);
   // A record verb with no hash of its own (an older face) is bound to the same started
   // bytes — the family's own refusal when the file has moved again, never a silent
   // promotion of the file's new bytes.
@@ -343,5 +343,5 @@ test('the record after a start is the STARTED bytes — a file edited before it 
     ok: 'refused',
     error: '@nightly changed while you were asked — nothing was recorded and nothing started; run /subagent @nightly again.',
   });
-  expect(record()[key]).toBe(started);
+  expect(record()[key]).toEqual({ agentHash: started, scopes: [] });
 });

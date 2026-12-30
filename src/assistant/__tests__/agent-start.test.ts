@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseAgentArgs } from '../agent-args.ts';
-import { absentGroupsNote, agentAutoMode, agentToolGroups, askBlockedBy, maxAutoOf } from '../agent-start.ts';
+import { absentGroupsNote, agentAutoMode, agentToolGroups, askBlockedBy, leashOf, maxAutoOf } from '../agent-start.ts';
 
 const params = (spec: string) => spec.split(',').filter(Boolean).map((p) => ({ name: p.replace('?', ''), optional: p.endsWith('?') }));
 
@@ -34,6 +34,13 @@ test('the cap: the lower of the file\'s mode and agents.maxAuto, reads when unse
   expect(maxAutoOf({})).toBe('reads');
   expect(maxAutoOf({ agents: { maxAuto: 'all' } })).toBe('all');
   expect(maxAutoOf({ agents: { maxAuto: 'bogus' } })).toBe('reads');
+});
+
+test('the leash a scope states wins over the file\'s, and neither rises above the cap', () => {
+  expect(leashOf('ask', 'all', 'all')).toBe('all');
+  expect(leashOf('ask', 'all', 'reads')).toBe('reads');
+  expect(leashOf('reads', null, 'all')).toBe('reads');
+  expect(leashOf('all', 'reads', 'all')).toBe('reads');
 });
 
 test('tool groups: none named is no restriction; a named group the registry lacks is reported', () => {

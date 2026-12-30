@@ -49,8 +49,9 @@ const AGENT_AUTOS: readonly AgentAuto[] = ['ask', 'reads', 'all'];
 const WRITES: Record<TaskWrites, true> = { allow: true, ask: true, deny: true };
 
 const NAME = /^[A-Za-z0-9-]+$/;
-// A scope reference: a plain name, or `<plugin>/<name>` (the plugin's own scope).
-const SCOPE_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
+// A scope reference: a plain name, or `<plugin>/<name>` (the plugin's own scope). The
+// agent file's `scope:` key reads the same grammar from here.
+export const SCOPE_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
 // A tool's name as the model sees it: bare (`read_file`), or clash-qualified with a
 // colon (`notes:card`) — never a slash; the group is not part of the name.
 const TOOL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;

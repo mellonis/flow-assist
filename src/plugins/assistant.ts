@@ -83,7 +83,9 @@ import { forkableBtwId } from '../assistant/btw.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
-import { resolveAgent, type FoundAgent } from '../assistant/agent-find.js';
+import { resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
+import { findScopes } from '../assistant/scope-find.js';
+import { scopeChainOf } from '../assistant/scope-resolve.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
@@ -4010,6 +4012,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); host.notify(); return; }
                     const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
                     if (blocked) { setError(blocked); host.notify(); return; }
+                    // The scope files the file's `scope:` resolves through now: the person's
+                    // start records them beside the agent file, and the record covers both.
+                    const chain = scopeChainOf(agent, findScopes({
+                      config: host.config as Record<string, unknown>,
+                      cwd: cwdNow() ?? null,
+                      plugins: (host.services as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+                    }));
+                    const recorded = { ...agent, scopes: chain };
                     const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
                     const mode = agentAutoMode(agent.auto, maxAutoOf(host.config));
                     // The file's role names the model the child runs, resolved within the
@@ -4023,12 +4033,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // A skill the file names that is missing or not trusted fails the start before anything is asked.
                       const early = preloadSkills(agent.skills, id, skillsFound);
                       if (!early.ok) { setError(`/subagent: ${early.message}`); host.notify(); return; }
-                      const asks = agent.source.kind === 'project' && !agentTrusted(agent);
+                      const asks = agent.source.kind === 'project' && !agentTrusted(recorded);
                       if (asks) {
                         if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
                         setField('');
                         let yes: boolean | null;
-                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(agent))); }
+                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(recorded))); }
                         catch (e) { setField(typed); refused(e); return; }
                         if (yes === null) { setField(typed); host.notify(); return; }
                         if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
@@ -4040,7 +4050,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent); loadedDrop(); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the
