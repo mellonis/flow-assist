@@ -16,7 +16,7 @@ import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSk
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
 import { findScopes } from '../assistant/scope-find.js';
 import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv } from '../assistant/pipeline-door.js';
-import { findPipelines, personPipelinesDir, removePersonPipeline, writePersonPipeline } from '../assistant/pipeline-defs.js';
+import { findPipelines, personPipelinesDir, removePersonPipeline, writePersonPipeline, type PipelineEntry } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
 import { AGENT_NAME, type AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
@@ -130,6 +130,21 @@ const disabledPipelinesOf = (config: Record<string, unknown>): readonly string[]
   const raw = (config as { pipelines?: { disabled?: unknown } }).pipelines?.disabled;
   return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
 };
+
+// Which lever turns a definition off, as the daemon's own config reads it: the definition's
+// `disabled: true` first (it stands whatever the list says), else the person's
+// `pipelines.disabled` list; undefined when the pipeline is on.
+function pipelineOffOf(entry: PipelineEntry, config: Record<string, unknown>): 'file' | 'you' | undefined {
+  if (entry.def?.disabled) return 'file';
+  return disabledPipelinesOf(config).includes(entry.name) ? 'you' : undefined;
+}
+
+// The entry as the daemon's reply carries it: its `off` mark is the daemon's word from the
+// config it holds, so a client's own copy of the list never decides the state.
+function withPipelineOff(entry: PipelineEntry, config: Record<string, unknown>): PipelineEntry {
+  const off = pipelineOffOf(entry, config);
+  return off === undefined ? entry : { ...entry, off };
+}
 
 // Two reads of one conversation's ask say the same thing: the same kind, the same words
 // and the same node and path (the event carries no path, but a second child at the same
@@ -911,8 +926,9 @@ export class LocalBrainClient implements BrainClient {
   // cached — the files are read at each call — and a broken definition is listed with its
   // reason beside the working ones.
   async pipelineList(project?: string): Promise<PipelineListReply> {
-    const found = findPipelines({ config: this.brain.config(), cwd: project ?? null, plugins: this.agentPlugins() });
-    return { ok: true, rows: found.pipelines, shadowed: found.shadowed, errors: found.errors };
+    const config = this.brain.config();
+    const found = findPipelines({ config, cwd: project ?? null, plugins: this.agentPlugins() });
+    return { ok: true, rows: found.pipelines.map((p) => withPipelineOff(p, config)), shadowed: found.shadowed, errors: found.errors };
   }
 
   // One pipeline: its definition, the agent file the definition names resolved in the
@@ -941,7 +957,7 @@ export class LocalBrainClient implements BrainClient {
       scheduleError = e instanceof Error ? e.message : String(e);
     }
     const runs = this.pipelines.runs(undefined, name);
-    return { ok: true, entry, ...(agent !== undefined ? { agent } : {}), schedules, ...(scheduleError !== undefined ? { scheduleError } : {}), runs };
+    return { ok: true, entry: withPipelineOff(entry, config), ...(agent !== undefined ? { agent } : {}), schedules, ...(scheduleError !== undefined ? { scheduleError } : {}), runs };
   }
 
   // The person's explicit run of a pipeline by name: the door's checks, the arguments

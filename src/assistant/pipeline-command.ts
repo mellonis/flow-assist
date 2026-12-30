@@ -181,9 +181,11 @@ function disabledNames(config: Record<string, unknown>): readonly string[] {
   return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
 }
 
-// Which lever turns a pipeline off: the person's own list when it names the pipeline,
-// else the definition's `disabled: true`; undefined when it is on.
+// Which lever turns a pipeline off: the entry's own `off` mark from the daemon's read
+// wins when present; else the person's own list when it names the pipeline, then the
+// definition's `disabled: true`; undefined when it is on.
 function offOf(entry: PipelineEntry, config: Record<string, unknown>): 'you' | 'file' | undefined {
+  if (entry.off !== undefined) return entry.off;
   if (disabledNames(config).includes(entry.name)) return 'you';
   if (entry.def?.disabled) return 'file';
   return undefined;

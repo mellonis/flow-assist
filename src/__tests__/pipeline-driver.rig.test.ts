@@ -11,6 +11,7 @@ import { findAgents, resolveAgent } from '../assistant/agent-find.ts';
 import { recordAgentStart } from '../assistant/agent-trust.ts';
 import { askClock } from '../assistant/child-ask-guard.ts';
 import { PipelineRuns, pipelineClock, runTitle, sourceLabel } from '../assistant/pipeline-runs.ts';
+import { deskRows, deskStep, openDesk, type DeskData } from '../assistant/pipeline-desk.ts';
 import { TITLE_MAX, sessionRows } from '../assistant/sessions.ts';
 import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
 import { shellCwd } from '../assistant/shell.ts';
@@ -37,6 +38,15 @@ function agentFile(name: string, body = 'Tidy the workspace and report what chan
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: ${auto}\nwrites: ${writes}\n${onAsk ? `on-ask: ${onAsk}\n` : ''}---\n${body}\n`);
+  agentFiles.push(file);
+}
+
+// An agent file that declares parameters: a launch supplying any other name refuses.
+function agentFileWithParams(name: string, params: string, body = 'Work the ticket {{ticket}} at version {{version}}.'): void {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\nparams: ${params}\n---\n${body}\n`);
   agentFiles.push(file);
 }
 
@@ -556,6 +566,79 @@ test('a rehearsal is marked on its run row', async () => {
   if ('refused' in ran) throw new Error(ran.refused);
   await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-real-row-1'));
   expect(readRuns('person').find((r) => r.dedupeKey === 'rig-real-row-1')!.dryRun).toBeUndefined();
+});
+
+// ── the run row keeps the arguments the launch was given
+test('a run row carries its launch params, and the desk re-runs with them', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'args kept' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFileWithParams('rig-args', 'ticket, version?');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-args', rig.root, 'rig-args-1'),
+    pipeline: 'release-notes',
+    params: { ticket: 'ABC-9', version: '1.2.3' },
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.pipeline === 'release-notes' && r.dedupeKey === 'rig-args-1'));
+  const row = readRuns('person').find((r) => r.dedupeKey === 'rig-args-1')!;
+  expect(row.params).toEqual({ ticket: 'ABC-9', version: '1.2.3' });
+
+  // The desk draws the row's args, and `r` on the ledger row asks for a run with them.
+  const data: DeskData = {
+    pipelines: [{
+      name: 'release-notes',
+      agent: 'rig-args',
+      def: {
+        name: 'release-notes',
+        agent: 'rig-args',
+        args: { ticket: { type: 'string' }, version: { type: 'string', required: false } },
+        allow: '*',
+        disabled: false,
+        origin: { kind: 'person', path: '/state/pipelines/release-notes.yaml' },
+      },
+    }],
+    schedules: [],
+    triggers: [],
+    runs: { 'release-notes': [row] },
+  };
+  const opened = deskStep(openDesk('pipelines', data), 'enter', data).state;
+  const ledger = deskRows(opened, data);
+  expect(ledger).toHaveLength(1);
+  expect(ledger[0]?.detail).toContain('args: ticket=ABC-9 version=1.2.3');
+  const again = deskStep(opened, 'r', data);
+  expect(again.intent).toEqual({ kind: 'runAgain', row: ledger[0]!.runs![0]! });
+  expect(again.intent?.kind === 'runAgain' ? again.intent.row.params : undefined).toEqual({ ticket: 'ABC-9', version: '1.2.3' });
+
+  // A launch with no params writes no `params` key at all.
+  const plain = new ScriptedModel();
+  plain.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'no args' } }], [{ text: 'Done.' }]);
+  const second = conversationRig(plain);
+  agentFile('rig-no-args');
+  const bare = driverOn(second).launch(spec('rig-no-args', second.root, 'rig-no-args-1'));
+  if ('refused' in bare) throw new Error(bare.refused);
+  await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-no-args-1'));
+  expect('params' in readRuns('person').find((r) => r.dedupeKey === 'rig-no-args-1')!).toBe(false);
+});
+
+test('a run row redacts a secret passed as a launch param', async () => {
+  const { buildSecretSet, setActiveSecrets } = await import('../assistant/secrets.ts');
+  const token = 'param-secret-token-123';
+  setActiveSecrets(buildSecretSet({}, { WIKI_TOKEN: token }));
+  try {
+    const model = new ScriptedModel();
+    model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'secret arg' } }], [{ text: 'Done.' }]);
+    const rig = conversationRig(model);
+    agentFileWithParams('rig-secret-arg', 'ticket', 'Work the ticket {{ticket}}.');
+
+    const out = driverOn(rig).launch({ ...spec('rig-secret-arg', rig.root, 'rig-secret-arg-1'), params: { ticket: token } });
+    if ('refused' in out) throw new Error(out.refused);
+    await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-secret-arg-1'));
+    expect(readRuns('person').find((r) => r.dedupeKey === 'rig-secret-arg-1')!.params).toEqual({ ticket: '‹secret WIKI_TOKEN›' });
+  } finally {
+    setActiveSecrets(null);
+  }
 });
 
 test('a dryRun that is neither true nor false refuses the launch by name', () => {

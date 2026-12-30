@@ -56,12 +56,17 @@ export interface PipelineDef {
 // which agent file it meant; absent when the document names none or is refused before its
 // text is read. A working entry carries its origin on `def.origin`; a broken one carries
 // it here, so a reader still knows which file (and which source) the entry came from.
+// `off` is the read's word on which lever turns the pipeline off, filled by the daemon
+// that holds the config: `'file'` for a definition that says `disabled: true`, `'you'` for
+// the person's `pipelines.disabled` list; absent when the pipeline is on or the reader did
+// not compute it.
 export interface PipelineEntry {
   name: string;
   agent?: string;
   def?: PipelineDef;
   broken?: string;
   origin?: PipelineOrigin;
+  off?: 'file' | 'you';
 }
 // A definition document as a writer takes it: the keys the reader knows, and no others.
 // The pipeline's name is the file's basename, so it is not a field.

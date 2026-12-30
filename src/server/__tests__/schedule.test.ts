@@ -439,6 +439,12 @@ test('the pipeline lever writes pipelines.disabled through the daemon, idempoten
   expect(rig.config.pipelines).toEqual({ disabled: ['lever-pipeline'] });
   const saved = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as { pipelines?: { disabled?: string[] } };
   expect(saved.pipelines?.disabled).toEqual(['lever-pipeline']);
+  // The daemon's own reply carries the off mark: the list and the detail both say the
+  // person's lever is the one that turned it off, whatever config a client holds.
+  expect((await client.pipelineList()).rows.find((p) => p.name === 'lever-pipeline')?.off).toBe('you');
+  const offDetail = await client.pipelineDetail('lever-pipeline');
+  if ('refused' in offDetail) throw new Error(offDetail.refused);
+  expect(offDetail.entry.off).toBe('you');
   // A second disable names it once: the list holds no duplicate.
   expect(await client.pipelineDisable('lever-pipeline')).toEqual({ ok: true });
   expect(rig.config.pipelines).toEqual({ disabled: ['lever-pipeline'] });
@@ -452,12 +458,20 @@ test('the pipeline lever writes pipelines.disabled through the daemon, idempoten
   // off in its own file whatever the list says.
   expect(await client.pipelineEnable('lever-pipeline')).toEqual({ ok: true });
   expect(rig.config.pipelines).toEqual({ disabled: [] });
+  const onDetail = await client.pipelineDetail('lever-pipeline');
+  if ('refused' in onDetail) throw new Error(onDetail.refused);
+  expect(onDetail.entry.off).toBeUndefined();
+  expect((await client.pipelineList()).rows.find((p) => p.name === 'lever-pipeline')?.off).toBeUndefined();
   expect(await client.pipelineEnable('lever-off-in-file')).toEqual({ ok: true });
   expect(rig.config.pipelines).toEqual({ disabled: [] });
   expect(fs.readFileSync(offInFile, 'utf8')).toContain('disabled: true');
   const detail = await client.pipelineDetail('lever-off-in-file');
   if ('refused' in detail) throw new Error(detail.refused);
   expect(detail.entry.def?.disabled).toBe(true);
+  // A definition's own `disabled: true` is the file's lever on both the detail and the
+  // list; the person's list says nothing about it.
+  expect(detail.entry.off).toBe('file');
+  expect((await client.pipelineList()).rows.find((p) => p.name === 'lever-off-in-file')?.off).toBe('file');
 
   // A name no definition carries is refused in the verb's own words and writes nothing.
   expect(await client.pipelineDisable('no-such-pipeline')).toEqual({ refused: 'pipelineDisable: no pipeline named «no-such-pipeline»' });

@@ -447,6 +447,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
         ...(project ? { project } : {}),
         dedupeKey: claim.dedupeKey,
         source: sourceOf(claim.sourceKey),
+        ...(claim.params ? { params: claim.params } : {}),
         ...(prior?.caughtUp ? { caughtUp: true } : {}),
         ...(claim.pipeline ? { pipeline: claim.pipeline } : {}),
       },

@@ -970,6 +970,7 @@ export class PipelineRuns {
         ...(resumed ? { recovered: true } : {}),
         ...(spec.caughtUp ? { caughtUp: true } : {}),
         ...(spec.dryRun ? { dryRun: true as const } : {}),
+        ...(Object.keys(spec.params ?? {}).length ? { params: { ...spec.params } } : {}),
         ...pipelineField(spec),
         driver: st.driver === 'person' || personEnded ? 'person' : 'auto',
         ...(st.handedBack ? { handedBack: true } : {}),

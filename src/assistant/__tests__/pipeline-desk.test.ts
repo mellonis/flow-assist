@@ -9,6 +9,7 @@ const personOrigin = (name: string): PipelineOrigin => ({ kind: 'person', path: 
 function pipe(name: string, opts: {
   agent?: string;
   disabled?: boolean;
+  off?: 'file' | 'you';
   broken?: string;
   origin?: PipelineOrigin;
   args?: Record<string, ArgSpec>;
@@ -18,6 +19,7 @@ function pipe(name: string, opts: {
   return {
     name,
     agent,
+    ...(opts.off !== undefined ? { off: opts.off } : {}),
     def: {
       name,
       agent,
@@ -228,6 +230,33 @@ test('e/p on a pipeline disabled in its file refuses and says off in the file', 
   const pausedP = step(pausedTrgOff, 'p', pausedTrg);
   expect(pausedP.intent).toBeUndefined();
   expect(pausedP.state.notice).toContain('already paused');
+});
+
+test('a pipeline entry\'s own off mark wins over the caller\'s config list', () => {
+  // The daemon read the entry and says the person turned it off: the desk puts the row in
+  // the off scope even when the caller's own config list is empty (a socket TUI holds a
+  // copy of the config that the daemon's write never reached).
+  const daemonOff = dataOf({ pipelines: [pipe('nightly', { off: 'you' })], disabled: { pipelines: [] } });
+  expect(deskRows(openDesk('pipelines', daemonOff), daemonOff)).toEqual([]);
+  const offScope = step(openDesk('pipelines', daemonOff), 'tab', daemonOff).state;
+  const rows = deskRows(offScope, daemonOff);
+  expect(rows.map((r) => r.id)).toEqual(['nightly']);
+  expect(rows[0]?.off).toBe('you');
+  expect(step(offScope, 'e', daemonOff).intent).toEqual({ kind: 'toggle', tab: 'pipelines', id: 'nightly', on: true });
+  // The daemon's word is the one drawn: a stale list naming the pipeline does not turn a
+  // file-disabled entry into `off by you`.
+  const daemonFile = dataOf({ pipelines: [pipe('nightly', { disabled: true, off: 'file' })], disabled: { pipelines: ['nightly'] } });
+  const fileScope = step(openDesk('pipelines', daemonFile), 'tab', daemonFile).state;
+  expect(deskRows(fileScope, daemonFile)[0]?.off).toBe('file');
+  expect(step(fileScope, 'e', daemonFile).state.notice).toContain('off in the file');
+
+  // An entry with no mark falls back to the caller's list, and to the definition's own say.
+  const fallback = dataOf({ pipelines: [pipe('nightly')], disabled: { pipelines: ['nightly'] } });
+  const fallbackScope = step(openDesk('pipelines', fallback), 'tab', fallback).state;
+  expect(deskRows(fallbackScope, fallback)[0]?.off).toBe('you');
+  const inFile = dataOf({ pipelines: [pipe('nightly', { disabled: true })], disabled: { pipelines: [] } });
+  const inFileScope = step(openDesk('pipelines', inFile), 'tab', inFile).state;
+  expect(deskRows(inFileScope, inFile)[0]?.off).toBe('file');
 });
 
 test('^X ^X on an entry outside the person files refuses with the file to edit', () => {

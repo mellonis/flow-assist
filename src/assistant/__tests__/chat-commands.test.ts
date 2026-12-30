@@ -205,6 +205,40 @@ test('/pipeline list draws the definitions the daemon read, with their state and
   expect(none.note).toContain('pipelines/<name>.yaml');
 });
 
+test('/pipeline list and show take the off state from the entry the daemon read', async () => {
+  // The daemon's read carries which lever turns the pipeline off: a socket TUI holds a
+  // copy of the config list that the daemon's write never reached.
+  const offEntry: PipelineEntry = { ...entry, off: 'you' };
+  const shown = await pipelineCommand(
+    verbs({ pipelineDetail: async () => ({ ok: true, entry: offEntry, schedules: [], runs: [] }) }),
+    'show release-notes', { config: {} },
+  );
+  if (!('note' in shown)) throw new Error(`refused: ${shown.refused}`);
+  expect(shown.note).toContain('state: off by you');
+
+  const listed = await pipelineCommand(
+    verbs({ pipelineList: async () => ({ ok: true, rows: [offEntry], shadowed: [], errors: [] }) }),
+    'list', { config: {} },
+  );
+  if (!('note' in listed)) throw new Error(`refused: ${listed.refused}`);
+  expect(listed.note).toContain('- /pipeline release-notes — Write the notes for a release · agent release-writer · args version, ticket · off by you');
+
+  // The entry's mark wins over a config list that disagrees; an entry without one keeps
+  // the list as the fallback.
+  const overList = await pipelineCommand(
+    verbs({ pipelineDetail: async () => ({ ok: true, entry: { ...entry, off: 'file' }, schedules: [], runs: [] }) }),
+    'show release-notes', { config: { pipelines: { disabled: ['release-notes'] } } },
+  );
+  if (!('note' in overList)) throw new Error(`refused: ${overList.refused}`);
+  expect(overList.note).toContain('state: off in the file');
+  const fallback = await pipelineCommand(
+    verbs({ pipelineDetail: async () => ({ ok: true, entry, schedules: [], runs: [] }) }),
+    'show release-notes', { config: { pipelines: { disabled: ['release-notes'] } } },
+  );
+  if (!('note' in fallback)) throw new Error(`refused: ${fallback.refused}`);
+  expect(fallback.note).toContain('state: off by you');
+});
+
 test('/pipeline run passes the args and the dry-run flag through', async () => {
   const asked: Array<{ name: string; args: Record<string, unknown>; opts: PipelineRunOptions | undefined }> = [];
   const client = verbs({

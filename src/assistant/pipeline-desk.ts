@@ -22,8 +22,10 @@ export type DeskScope = 'on' | 'off' | 'all';
 // by pipeline name. `project` is the source of truth for the current project (the group
 // drawn first); a caller that leaves it undefined gets the fallback — the project the
 // project-level definitions came from, when they name one. `disabled` carries the
-// person's own lists (`pipelines.disabled`, `schedules.disabled`); a schedule entry may
-// also carry its own `off` mark.
+// person's own lists (`pipelines.disabled`, `schedules.disabled`); a pipeline entry or a
+// schedule entry may also carry its own `off` mark, which wins over the lists — the
+// daemon that holds the config is the one that fills it, and a client's copy of the list
+// can be stale.
 export interface DeskData {
   pipelines: PipelineEntry[];
   schedules: ScheduleEntryRow[];
@@ -143,7 +145,11 @@ function currentProject(data: DeskData): string | null {
   return null;
 }
 
+// The entry's own `off` mark wins when the daemon's read carried one; the caller's config
+// list and the definition are the fallback for a read that carried none. A definition's
+// `disabled: true` is the file's say either way.
 function pipelineOff(entry: PipelineEntry, data: DeskData): 'file' | 'you' | undefined {
+  if (entry.off !== undefined) return entry.off;
   if (entry.def?.disabled) return 'file';
   if (data.disabled?.pipelines?.includes(entry.name)) return 'you';
   return undefined;
