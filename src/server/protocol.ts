@@ -12,11 +12,18 @@
 import type { LoadedOutcome } from '../assistant/loaded-list.js';
 import type { PluginListRow } from '../loader/plugin-words.js';
 import type { SessionRow } from '../assistant/sessions.js';
+import type { FoundAgent } from '../assistant/agent-find.js';
+import type { FoundPipelines, PipelineEntry } from '../assistant/pipeline-defs.js';
 
 // The session row's shape, as a client draws the brain's list (each field in
 // `sessions.ts`): exported here so a screen reads the type from the wire module it
 // already speaks, never from the session store's runtime module.
 export type { SessionRow } from '../assistant/sessions.js';
+// The pipeline family, defined with the finders (`../assistant/pipeline-defs.js` and
+// `../assistant/agent-find.js`), re-exported here for the same reason: a client reads the
+// definition entry from the wire module it already speaks.
+export type { FoundPipelines, PipelineEntry, PipelineOrigin } from '../assistant/pipeline-defs.js';
+export type { FoundAgent } from '../assistant/agent-find.js';
 // What a conversation's model may load — the skills and agents its prompt build lists,
 // each row stamped with its standing — defined with the finders
 // (`../assistant/loaded-list.js`), re-exported here for the same reason as the row above.
@@ -955,6 +962,36 @@ export interface PipelineRunsReply {
   live?: PipelineLiveRow[];
 }
 
+// What the person's explicit run asks beside the pipeline's name and its arguments: a
+// rehearsal that writes nothing, a dedupe key the caller fixes (a person's run otherwise
+// takes a fresh one per call), and the project the run starts in — absent, the run has no
+// project.
+export interface PipelineRunOptions {
+  dryRun?: boolean;
+  dedupeKey?: string;
+  project?: string;
+}
+
+// What `pipelineList` answers: every definition the daemon reads for the project it was
+// given (or, with none, the person's and the plugins' own) — a broken definition listed
+// with its reason, never dropped — beside the person's entries a project file shadows and
+// the files that could not be read at all.
+export interface PipelineListReply {
+  ok: true;
+  rows: PipelineEntry[];
+  shadowed: FoundPipelines['shadowed'];
+  errors: FoundPipelines['errors'];
+}
+
+// One pipeline as `/pipeline show` and the desk's detail panel draw it, from one read: the
+// definition entry, the agent file the definition names (resolved in the project the run
+// would start in; absent when it names none or does not resolve), the schedules the daemon
+// has read that start it, and the ledger rows that carry its name across the lanes. A name
+// no definition carries is refused in the daemon's own words.
+export type PipelineDetailReply =
+  | { ok: true; entry: PipelineEntry; agent?: FoundAgent; schedules: ScheduleRow[]; runs: RunRow[] }
+  | { refused: string };
+
 // What the pickup sweep did: the sessions it resumed, or the runs it held out in its own
 // words (a changed agent file, a claim with no hash). A held-out run is never auto-run.
 // `agents` names the agent file each resumed session works under, by session id: the
@@ -1121,15 +1158,31 @@ export interface BrainClient {
   // lane, a project the shell may not start in. The run itself goes on behind the reply;
   // its end is a row in the ledger.
   pipelineLaunch(spec: PipelineLaunchSpec): Promise<PipelineLaunchOutcome>;
+  // The pipeline definitions the daemon reads: for `project` when one is named, else the
+  // person's and the plugins' own. `project` is where the definitions are read from, never
+  // where a run starts — the run's own project rides `pipelineRun`'s opts.
+  pipelineList(project?: string): Promise<PipelineListReply>;
+  // One pipeline: its definition, the agent file it names, the schedules the daemon has
+  // read that start it and its runs from the ledger — the one read `/pipeline show` and the
+  // desk's detail panel both draw. A name no definition carries is refused.
+  pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply>;
+  // The person's own run of a pipeline by name: the door's checks, the arguments bound to
+  // the definition's `args`, the launch and the trust the start records. `opts.project` is
+  // the project the run starts in; absent, the run has no project.
+  pipelineRun(name: string, args: Record<string, unknown>, opts?: PipelineRunOptions): Promise<PipelineRunResult>;
+  // Whether the person may run the pipeline now, in `project` when one is named: the door's
+  // answer with its reason — a disabled pipeline, an untrusted agent file, a full lane.
+  pipelineCanRun(name: string, project?: string): Promise<CanRun>;
   // A trigger for a live chain: the source fired again while its run works. The message
   // lands in that run (mid-turn or at its next boundary, as a message framed as data) and
   // never starts a twin. A key with no live run refuses in the trigger's own words — the
   // launcher is the only starter.
   pipelineTrigger(spec: PipelineTriggerSpec): Promise<PipelineTriggerOutcome>;
   // The runs ledger: one source's finished runs, or every source's, newest first, beside
-  // the runs the daemon drives now. A read of the daemon's own record — never a
-  // notification feed.
-  pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply>;
+  // the runs the daemon drives now. `pipeline` narrows the rows to those that carry a
+  // pipeline's name — read across every lane its doors use, never one lane. A read of the
+  // daemon's own record — never a notification feed.
+  pipelineRuns(sourceKey?: string, pipeline?: string): Promise<PipelineRunsReply>;
   // The pickup sweep: resume the pipeline runs the daemon's record says are still open —
   // the claim has no verdict, the source is a pipeline lane, and the session is not live,
   // cleared or already declared. The answer names the sessions it resumed, or the runs it

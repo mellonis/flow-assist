@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -260,6 +260,37 @@ const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}
   handshake: opts.handshake === true,
   ...(typeof body.n === 'number' ? { n: body.n } : {}),
 });
+
+// The door's reasons a run may answer with, and the narrower set `canRun` answers: a reply
+// carrying any other word is no result this client reads.
+const RUN_REFUSAL_REASONS = ['not-found', 'not-allowed', 'disabled', 'invalid-args', 'cap-reached', 'agent-not-found'] as const;
+const CAN_RUN_REASONS = ['not-found', 'not-allowed', 'disabled', 'cap-reached', 'agent-not-found'] as const;
+type RunRefusalReason = typeof RUN_REFUSAL_REASONS[number];
+type CanRunRefusalReason = typeof CAN_RUN_REASONS[number];
+
+// The door's run result as the daemon's reply carries it: the session a started run lives
+// in, or a refusal's reason and message; anything else is no result at all.
+function runResultOf(value: unknown): PipelineRunResult | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (v.ok === true) return typeof v.sessionId === 'string' && v.sessionId ? { ok: true, sessionId: v.sessionId } : null;
+  if (v.ok !== false || typeof v.message !== 'string') return null;
+  return RUN_REFUSAL_REASONS.includes(v.reason as RunRefusalReason)
+    ? { ok: false, reason: v.reason as RunRefusalReason, message: v.message }
+    : null;
+}
+
+// The door's `canRun` word as the daemon's reply carries it: yes, or a refusal's reason
+// and message; anything else is no answer at all.
+function canRunOf(value: unknown): CanRun | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (v.ok === true) return { ok: true };
+  if (v.ok !== false || typeof v.message !== 'string') return null;
+  return CAN_RUN_REASONS.includes(v.reason as CanRunRefusalReason)
+    ? { ok: false, reason: v.reason as CanRunRefusalReason, message: v.message }
+    : null;
+}
 
 // What a reply means to the caller that waits for it: `take` reads what the verb's answer
 // carried (`attach`'s conversations and rows; the rest answer as accepted), `fail` is the
@@ -913,10 +944,10 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply> {
+  pipelineRuns(sourceKey?: string, pipeline?: string): Promise<PipelineRunsReply> {
     return new Promise<PipelineRunsReply>((resolve, reject) => {
       const n = ++this.seq;
-      const body = { n, op: 'pipelineRuns', ...(sourceKey === undefined ? {} : { sourceKey }) };
+      const body = { n, op: 'pipelineRuns', ...(sourceKey === undefined ? {} : { sourceKey }), ...(pipeline === undefined ? {} : { pipeline }) };
       this.pending.set(n, {
         body,
         read: true,
@@ -926,6 +957,110 @@ export class SocketBrainClient implements BrainClient {
           const live = got.live as PipelineLiveRow[] | undefined;
           resolve({ ok: true, rows: (got.runs as RunRow[] | undefined) ?? [], ...(live && live.length ? { live } : {}) });
         },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The pipeline definitions the daemon reads: a READ, asked again after a drop. A reply
+  // without the three lists is refused, never shown as "no pipelines".
+  pipelineList(project?: string): Promise<PipelineListReply> {
+    return new Promise<PipelineListReply>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineList', ...(project === undefined ? {} : { project }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!Array.isArray(got.rows) || !Array.isArray(got.shadowed) || !Array.isArray(got.errors)) {
+            reject(new Error('pipelineList: the daemon answered without the definitions'));
+            return;
+          }
+          resolve({
+            ok: true,
+            rows: got.rows as PipelineEntry[],
+            shadowed: got.shadowed as PipelineListReply['shadowed'],
+            errors: got.errors as PipelineListReply['errors'],
+          });
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // One pipeline's detail: a READ, asked again after a drop. The daemon's refusal (a name
+  // no definition carries) is the reply's own `refused`; a reply without an entry is one.
+  pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply> {
+    return new Promise<PipelineDetailReply>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineDetail', name, ...(project === undefined ? {} : { project }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!got.entry || typeof got.entry !== 'object' || Array.isArray(got.entry)) {
+            resolve({ refused: 'pipelineDetail: the daemon answered without the pipeline' });
+            return;
+          }
+          resolve({
+            ok: true,
+            entry: got.entry as PipelineEntry,
+            ...(got.agent && typeof got.agent === 'object' && !Array.isArray(got.agent) ? { agent: got.agent as FoundAgent } : {}),
+            schedules: Array.isArray(got.schedules) ? got.schedules as ScheduleRow[] : [],
+            runs: Array.isArray(got.runs) ? got.runs as RunRow[] : [],
+          });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'pipelineDetail: the daemon refused the request' }),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The person's own run of a pipeline by name: an ACTION, sent once — a frame lost with
+  // the connection is never repeated, and the caller is told the request's fate is
+  // unknown, since the run may already have started. The daemon answers the door's whole
+  // result, its `reason` included; a request it refused by its shape answers
+  // `invalid-args` in the daemon's own words.
+  pipelineRun(name: string, args: Record<string, unknown>, opts?: PipelineRunOptions): Promise<PipelineRunResult> {
+    return new Promise<PipelineRunResult>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineRun', name, args, ...(opts === undefined ? {} : { opts }) };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          const result = runResultOf(got.result);
+          if (!result) { reject(new Error('pipelineRun: the daemon answered without a result')); return; }
+          resolve(result);
+        },
+        refused: (got) => resolve({ ok: false, reason: 'invalid-args', message: typeof got.error === 'string' ? got.error : 'pipelineRun: the daemon refused the request' }),
+        fail: (e) => reject(new Error(`pipelineRun: ${e.message}`)),
+        lost: () => reject(new Error('pipelineRun: the request was lost with the connection')),
+      });
+      this.push(body);
+    });
+  }
+
+  // Whether the person may run the pipeline now: a READ, asked again after a drop.
+  pipelineCanRun(name: string, project?: string): Promise<CanRun> {
+    return new Promise<CanRun>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineCanRun', name, ...(project === undefined ? {} : { project }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          const can = canRunOf(got.can);
+          if (!can) { reject(new Error('pipelineCanRun: the daemon answered without the door\'s word')); return; }
+          resolve(can);
+        },
+        // A request the daemon refused by its shape names no pipeline at all.
+        refused: (got) => resolve({ ok: false, reason: 'not-found', message: typeof got.error === 'string' ? got.error : 'pipelineCanRun: the daemon refused the request' }),
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
       });

@@ -11,7 +11,10 @@
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
-import { resolveAgent } from '../assistant/agent-find.js';
+import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
+import { findScopes } from '../assistant/scope-find.js';
+import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv } from '../assistant/pipeline-door.js';
+import { findPipelines } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
 import type { AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
@@ -63,7 +66,14 @@ import { completePath as completeWord, lastWord, listDirectory } from '../config
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleRow, ScheduleSpec } from './protocol.js';
+import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleRow, ScheduleSpec } from './protocol.js';
+
+// Whether two agent-file names mean the same file: the `@` a person writes is not part
+// of the name, and blank text names none.
+const sameAgentFile = (a: string, b: string): boolean => {
+  const bare = (text: string): string => text.trim().replace(/^@/, '');
+  return bare(a) !== '' && bare(a) === bare(b);
+};
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -877,9 +887,84 @@ export class LocalBrainClient implements BrainClient {
   // The ledger's finished runs beside the runs this daemon drives now. The live rows are
   // the brain's own state (its run states and claims); the daemon's door is where they
   // pass the redaction every line leaving the process does.
-  async pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply> {
-    const live = this.pipelines.liveRows(sourceKey);
-    return { ok: true, rows: this.pipelines.runs(sourceKey), ...(live.length ? { live } : {}) };
+  async pipelineRuns(sourceKey?: string, pipeline?: string): Promise<PipelineRunsReply> {
+    const live = this.pipelines.liveRows(sourceKey, pipeline);
+    return { ok: true, rows: this.pipelines.runs(sourceKey, pipeline), ...(live.length ? { live } : {}) };
+  }
+
+  // The pipeline definitions this brain reads: the project's, the person's and the
+  // plugins', or the person's and the plugins' alone when no project is named. Nothing is
+  // cached — the files are read at each call — and a broken definition is listed with its
+  // reason beside the working ones.
+  async pipelineList(project?: string): Promise<PipelineListReply> {
+    const found = findPipelines({ config: this.brain.config(), cwd: project ?? null, plugins: this.agentPlugins() });
+    return { ok: true, rows: found.pipelines, shadowed: found.shadowed, errors: found.errors };
+  }
+
+  // One pipeline: its definition, the agent file the definition names resolved in the
+  // project the run would start in, the schedules the daemon has read that start it, and
+  // the runs that carry its name across the lanes. A name no definition holds is refused.
+  async pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply> {
+    const config = this.brain.config();
+    const plugins = this.agentPlugins();
+    const found = findPipelines({ config, cwd: project ?? null, plugins });
+    const entry = found.pipelines.find((p) => p.name === name);
+    if (!entry) return { refused: `no pipeline named «${name}»` };
+    const named = entry.agent ?? entry.def?.agent;
+    let agent: FoundAgent | undefined;
+    if (named !== undefined) {
+      const hit = resolveAgent(named, findAgents({ config: config as Parameters<typeof findAgents>[0]['config'], cwd: project ?? null, plugins }));
+      if (hit.ok) agent = hit.agent;
+    }
+    // The schedules the daemon reads that start this pipeline: a schedule row names the
+    // agent file it starts, so the entries naming this definition's agent file are the
+    // ones whose runs are this pipeline's.
+    const schedules = named === undefined ? [] : (await this.scheduleList()).filter((s) => sameAgentFile(s.agentFile, named));
+    const runs = this.pipelines.runs(undefined, name);
+    return { ok: true, entry, ...(agent !== undefined ? { agent } : {}), schedules, runs };
+  }
+
+  // The person's explicit run of a pipeline by name: the door's checks, the arguments
+  // bound to the definition's `args`, the launch and the trust the start records. The
+  // door's result is the answer, reason and message alike.
+  async pipelineRun(name: string, args: Record<string, unknown>, opts: PipelineRunOptions = {}): Promise<PipelineRunResult> {
+    const caller: PipelineCaller = { kind: 'person', ...(opts.project !== undefined ? { project: opts.project } : {}) };
+    return runPipeline(this.pipelineDoor(opts.project), caller, name, args, {
+      ...(opts.dryRun ? { dryRun: true } : {}),
+      ...(opts.dedupeKey !== undefined ? { dedupeKey: opts.dedupeKey } : {}),
+    });
+  }
+
+  // Whether the person may run the pipeline now: the door's answer, its reason included.
+  async pipelineCanRun(name: string, project?: string): Promise<CanRun> {
+    const caller: PipelineCaller = { kind: 'person', ...(project !== undefined ? { project } : {}) };
+    return canRunPipeline(this.pipelineDoor(project), caller, name);
+  }
+
+  // The door's seam over this brain: the config every read takes, the project the
+  // definitions are read for, the plugins' own definitions and agents, this brain's launch
+  // (its sync and its fresh rows included), the lane's occupancy and the trust record a
+  // person's start writes — the agent file with the scope chain it resolves through.
+  private pipelineDoor(project?: string): PipelineDoorEnv {
+    const config = this.brain.config();
+    const plugins = this.agentPlugins();
+    const cwd = project ?? null;
+    return {
+      config,
+      cwd,
+      plugins,
+      launch: (spec) => this.pipelineLaunch(spec),
+      activeCount: () => this.pipelines.activeCount(),
+      recordTrust: (agent) => {
+        recordAgentStart(agent, scopeChainOf(agent, findScopes({ config: config as Parameters<typeof findScopes>[0]['config'], cwd, plugins })));
+      },
+    };
+  }
+
+  // The plugins' own definitions and agents, as the daemon's services offer them: a brain
+  // with no plugin services reads none.
+  private agentPlugins(): PluginAgentSource[] {
+    return (this.brain.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [];
   }
 
   // The pickup sweep: the driver resumes the runs its own record says are open. The daemon
@@ -911,7 +996,7 @@ export class LocalBrainClient implements BrainClient {
   async scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
     return addSchedule({
       config: () => this.brain.config(),
-      agentPlugins: () => (this.brain.services() as { agentPlugins?: () => Array<{ name: string; dir: string }> }).agentPlugins?.() ?? [],
+      agentPlugins: () => this.agentPlugins(),
     }, spec);
   }
 

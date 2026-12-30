@@ -55,7 +55,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillLoadOutcome, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineRunOptions, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillLoadOutcome, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -1090,10 +1090,67 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'pipelineRuns': {
             // The ledger's finished rows and the runs the brain drives now: a read of the
-            // brain's own state, redacted like every line that leaves this process.
+            // brain's own state, redacted like every line that leaves this process. The
+            // pipeline filter narrows the rows by the name they carry, across the lanes.
             const sourceKey = typeof req.sourceKey === 'string' ? req.sourceKey : undefined;
-            const reply = await hub!.pipelineRuns(sourceKey);
+            const pipeline = typeof req.pipeline === 'string' && req.pipeline.trim() ? req.pipeline : undefined;
+            const reply = await hub!.pipelineRuns(sourceKey, pipeline);
             answer(peer, n, runsReply(reply.rows, reply.live));
+            return;
+          }
+          case 'pipelineList': {
+            // The definitions the daemon reads for the project the caller names (or, with
+            // none, the person's and the plugins' own): broken ones are listed with their
+            // reason, and every line leaves this process redacted.
+            const project = typeof req.project === 'string' && req.project.trim() ? req.project : undefined;
+            const reply = await hub!.pipelineList(project);
+            answer(peer, n, { rows: redactDeep(reply.rows), shadowed: redactDeep(reply.shadowed), errors: redactDeep(reply.errors) });
+            return;
+          }
+          case 'pipelineDetail': {
+            // One pipeline's detail as `/pipeline show` and the desk draw it. A name no
+            // definition carries is the brain's own refusal, redacted like every line.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineDetail: a name is required'); return; }
+            const project = typeof req.project === 'string' && req.project.trim() ? req.project : undefined;
+            const reply = await hub!.pipelineDetail(req.name, project);
+            if ('refused' in reply) { refuse(peer, n, redactSecrets(reply.refused)); return; }
+            answer(peer, n, {
+              entry: redactDeep(reply.entry),
+              ...(reply.agent ? { agent: redactDeep(reply.agent) } : {}),
+              schedules: redactDeep(reply.schedules),
+              runs: redactDeep(reply.runs),
+            });
+            return;
+          }
+          case 'pipelineRun': {
+            // The person's own run of a pipeline by name: a field of the wrong kind is
+            // refused before the brain sees it, and the door's own result crosses under
+            // `result` — its reason included — so a client reads the refusal the door gave.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineRun: a name is required'); return; }
+            const rawArgs = req.args;
+            if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) { refuse(peer, n, 'pipelineRun: args must be an object of argument names and values'); return; }
+            const rawOpts = req.opts;
+            if (rawOpts !== undefined && (!rawOpts || typeof rawOpts !== 'object' || Array.isArray(rawOpts))) { refuse(peer, n, 'pipelineRun: opts must be an object'); return; }
+            const o = (rawOpts ?? {}) as Record<string, unknown>;
+            if (o.dryRun !== undefined && typeof o.dryRun !== 'boolean') { refuse(peer, n, 'pipelineRun: dryRun must be true or false'); return; }
+            if (o.dedupeKey !== undefined && (typeof o.dedupeKey !== 'string' || !o.dedupeKey.trim())) { refuse(peer, n, 'pipelineRun: a dedupeKey must be text'); return; }
+            if (o.project !== undefined && (typeof o.project !== 'string' || !o.project.trim())) { refuse(peer, n, 'pipelineRun: a project must be a directory path'); return; }
+            const opts: PipelineRunOptions = {
+              ...(o.dryRun === true ? { dryRun: true } : {}),
+              ...(typeof o.dedupeKey === 'string' ? { dedupeKey: o.dedupeKey } : {}),
+              ...(typeof o.project === 'string' ? { project: o.project } : {}),
+            };
+            const result = await hub!.pipelineRun(req.name, rawArgs as Record<string, unknown>, opts);
+            answer(peer, n, { result: redactDeep(result) });
+            return;
+          }
+          case 'pipelineCanRun': {
+            // Whether the person may run the pipeline now: the door's own answer, under
+            // `can` so its `ok` never stands in for the wire's.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineCanRun: a name is required'); return; }
+            const project = typeof req.project === 'string' && req.project.trim() ? req.project : undefined;
+            const can = await hub!.pipelineCanRun(req.name, project);
+            answer(peer, n, { can: redactDeep(can) });
             return;
           }
           case 'pipelineRecover': {

@@ -926,3 +926,46 @@ test('a closed client settles send, askUser and askConfirm instead of parking th
   // Nothing was written for them: the socket ended with the close.
   expect(conns).toHaveLength(1);
 });
+
+// The pipeline door's verbs on the wire: the daemon's reply shapes for the list, the
+// detail, the person's run and canRun, and the pipeline filter's frame beside them.
+test('the pipeline door verbs cross the wire: list, detail, run, canRun and the pipeline filter', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const list = client.pipelineList('/proj');
+  const detail = client.pipelineDetail('release-notes', '/proj');
+  const ran = client.pipelineRun('release-notes', { version: '1.2.3' }, { project: '/proj' });
+  const bad = client.pipelineRun('release-notes', {}, { project: '/proj' });
+  const can = client.pipelineCanRun('release-notes', '/proj');
+  const runs = client.pipelineRuns(undefined, 'release-notes');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'pipelineRuns'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string } & Record<string, unknown>)
+    .filter((f) => String(f.op).startsWith('pipeline'));
+  expect(sent.map((f) => f.op)).toEqual(['pipelineList', 'pipelineDetail', 'pipelineRun', 'pipelineRun', 'pipelineCanRun', 'pipelineRuns']);
+  expect(sent[0]).toMatchObject({ project: '/proj' });
+  expect(sent[1]).toMatchObject({ name: 'release-notes', project: '/proj' });
+  expect(sent[2]).toMatchObject({ name: 'release-notes', args: { version: '1.2.3' }, opts: { project: '/proj' } });
+  // The pipeline filter names the pipeline and no lane: the read spans every lane.
+  expect(sent[5]).toMatchObject({ pipeline: 'release-notes' });
+  expect(sent[5]!.sourceKey).toBeUndefined();
+
+  const nOf = (i: number): number => sent[i]!.n!;
+  conns[0]!.say({ n: nOf(0), ok: true, rows: [{ name: 'release-notes', agent: 'job' }], shadowed: [], errors: [] });
+  conns[0]!.say({ n: nOf(1), ok: true, entry: { name: 'release-notes' }, schedules: [], runs: [] });
+  conns[0]!.say({ n: nOf(2), ok: true, result: { ok: true, sessionId: 's-1' } });
+  conns[0]!.say({ n: nOf(3), ok: true, result: { ok: false, reason: 'invalid-args', message: 'the argument «version» is required and no value was given' } });
+  conns[0]!.say({ n: nOf(4), ok: true, can: { ok: false, reason: 'disabled', message: 'the pipeline «release-notes» is disabled in its definition' } });
+  conns[0]!.say({ n: nOf(5), ok: true, runs: [{ sourceKey: 'person', dedupeKey: 'k', startedAt: '2027-01-01T00:00:00.000Z', deferrals: [], pipeline: 'release-notes' }] });
+
+  expect(await list).toEqual({ ok: true, rows: [{ name: 'release-notes', agent: 'job' }], shadowed: [], errors: [] });
+  expect(await detail).toMatchObject({ ok: true, entry: { name: 'release-notes' }, schedules: [], runs: [] });
+  expect(await ran).toEqual({ ok: true, sessionId: 's-1' });
+  expect(await bad).toEqual({ ok: false, reason: 'invalid-args', message: expect.stringContaining('version') });
+  expect(await can).toEqual({ ok: false, reason: 'disabled', message: expect.stringContaining('disabled') });
+  expect((await runs).rows.map((r) => r.pipeline)).toEqual(['release-notes']);
+});

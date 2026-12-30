@@ -281,15 +281,24 @@ export class PipelineRuns {
 
   constructor(private readonly host: PipelineHost) {}
 
-  // The runs ledger, newest first: one source's, or every source's.
-  runs(sourceKey?: string): RunRow[] {
-    return readRuns(sourceKey);
+  // The runs ledger, newest first: one source's, or every source's. `pipeline` narrows
+  // the rows to those that carry its name, read across the lanes its doors use.
+  runs(sourceKey?: string, pipeline?: string): RunRow[] {
+    const rows = readRuns(sourceKey);
+    return pipeline === undefined ? rows : rows.filter((r) => r.pipeline === pipeline);
+  }
+
+  // How many runs the lane holds now: the count `pipelines.maxConcurrent` bounds and the
+  // door's `activeCount` reads.
+  activeCount(): number {
+    return this.active.size;
   }
 
   // The runs the daemon drives now, newest first: each live session's claim names the
   // source, the key and the instant it began, and its run state names the wheel. A run
   // has no ledger row until it ends, so this is the read that names it while it works.
-  liveRows(sourceKey?: string): PipelineLiveRow[] {
+  // `pipeline` narrows the rows to the runs whose claim carries its name.
+  liveRows(sourceKey?: string, pipeline?: string): PipelineLiveRow[] {
     const claims = readDedupe();
     const rows: PipelineLiveRow[] = [];
     for (const [sessionId, st] of this.runStates) {
@@ -299,6 +308,7 @@ export class PipelineRuns {
         ?? claims.find((c) => c.sessionId === sessionId);
       if (!claim) continue;
       if (sourceKey !== undefined && claim.sourceKey !== sourceKey) continue;
+      if (pipeline !== undefined && claim.pipeline !== pipeline) continue;
       const conversation = this.host.registry.bySession(sessionId);
       const title = conversation?.title;
       const deferrals = this.chains.get(chainId(claim.sourceKey, claim.dedupeKey))?.deferrals.length ?? 0;
