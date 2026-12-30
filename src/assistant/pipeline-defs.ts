@@ -21,7 +21,7 @@ import { readPluginManifest } from '../loader/compat.js';
 import { gitRootOf } from './sessions.js';
 import { realOf, shellRoots, within } from './shell.js';
 import { AGENT_NAME } from './agent-file.js';
-import { isLinkOut, type PluginAgentSource } from './agent-find.js';
+import { AGENT_FILE_CAP, isLinkOut, type PluginAgentSource } from './agent-find.js';
 import { parseYaml } from './yaml-lite.js';
 
 export const PROJECT_PIPELINES_DIR = path.join('.flow-assist', 'pipelines');
@@ -98,7 +98,9 @@ export function findPipelines({
   // One file: read through the checks and parsed into an entry. A file the source may not
   // read — outside the roots, outside the plugin — is an error and no entry: it is not a
   // pipeline of that source. A file that is there but cannot be used is an entry with its
-  // reason, and an error beside it. A file that is not a regular file is not read at all.
+  // reason, and an error beside it. A file that is not a regular file is not read at all,
+  // and neither is one over `AGENT_FILE_CAP`: the directory is read at every call, so a
+  // large file is refused by its size from the stat, never read into memory.
   const loadFile = (file: string, origin: PipelineOrigin, allow: (real: string) => string | null): PipelineEntry | null => {
     const real = realOf(file);
     const why = allow(real);
@@ -112,6 +114,7 @@ export function findPipelines({
     try {
       const st = fs.statSync(real);
       if (!st.isFile()) return null; // a directory, a FIFO — never read
+      if (st.size > AGENT_FILE_CAP) return bad(`the file is larger than ${AGENT_FILE_CAP / 1024} KiB`);
       text = fs.readFileSync(real, 'utf8');
     } catch (e) {
       return bad(`bad file: the file cannot be read: ${(e as Error).message}`);

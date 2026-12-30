@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { hostStateDir } from '../../config/load.ts';
+import { AGENT_FILE_CAP } from '../agent-find.ts';
 import { findPipelines } from '../pipeline-defs.ts';
 
 const made: string[] = [];
@@ -224,6 +225,31 @@ test('the person dir is hostStateDir()-based, so a test sees a temp dir', () => 
   } finally {
     fs.rmSync(file, { force: true });
   }
+});
+
+test('a pipeline file over the size cap is refused unread, naming the size', () => {
+  const w = world();
+  // The document would not parse: the cap refuses it before its text is read.
+  projectFile(w, 'huge', `agent: a\n\tbad: 1\n${'x'.repeat(AGENT_FILE_CAP)}\n`);
+  projectFile(w, 'good', doc('a'));
+  const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
+  expect(found.pipelines.map((p) => [p.name, p.def ? 'ok' : p.broken])).toEqual([
+    ['good', 'ok'],
+    ['huge', 'the file is larger than 32 KiB'],
+  ]);
+  expect(found.errors).toEqual([{ path: path.join(w.proj, '.flow-assist', 'pipelines', 'huge.yaml'), message: 'the file is larger than 32 KiB' }]);
+});
+
+test('a pipeline file at the cap still reads', () => {
+  const w = world();
+  const head = 'agent: a\nseed: "';
+  const tail = '"\n';
+  const pad = AGENT_FILE_CAP - head.length - tail.length;
+  const file = projectFile(w, 'exact', `${head}${'x'.repeat(pad)}${tail}`);
+  expect(fs.statSync(file).size).toBe(AGENT_FILE_CAP);
+  const found = findPipelines({ config: w.config, cwd: w.proj, personDir: w.personDir });
+  expect(found.errors).toEqual([]);
+  expect(found.pipelines.map((p) => [p.name, p.def?.agent, p.def?.seed?.length])).toEqual([['exact', 'a', pad]]);
 });
 
 test('a bad file does not stop the others', () => {
