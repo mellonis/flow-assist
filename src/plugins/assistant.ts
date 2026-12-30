@@ -5200,6 +5200,45 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
               }
               if (isKey(host.keys.sessions ?? [], key)) { openPicker(); return true; }
+              // The head strip's own keys, while it is open on an empty field: ↑/↓ walk
+              // the `on screen` rows, ⏎ opens the one under the cursor — the keyboard way
+              // to what a click does — and Esc folds the strip back. The list is what
+              // `chatRoom` drew last frame, so the cursor never names a row the strip does
+              // not show. While it is open the field is empty and the strip holds these
+              // keys, so opening it is handing it the keyboard (`headInfo`).
+              if (headOpen && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()
+                && (key.name === 'up' || key.name === 'down' || key.name === 'escape' || (key.name === 'return' && !key.ctrl && !key.meta))) {
+                if (key.name === 'escape') {
+                  setHeadOpen(false);
+                  setHeadCursor(-1);
+                  host.notify();
+                  return true;
+                }
+                const rows = headLayoutRef.current.screens;
+                if (rows.length && (headCursor >= 0 || key.name !== 'return')) {
+                  if (key.name === 'return') {
+                    const focus = rows[headCursor]?.focus;
+                    if (focus) {
+                      lastFocusedRef.current = focus;
+                      const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
+                      const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
+                      host.notify();
+                      void pending?.then((res) => {
+                        if (res.screen) lastFocusedRef.current = focus;
+                        if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
+                        host.notify();
+                      });
+                      return true;
+                    }
+                    return false;
+                  }
+                  const step = key.name === 'down' ? 1 : -1;
+                  const at = headCursor < 0 ? (step === 1 ? 0 : rows.length - 1) : (headCursor + step + rows.length) % rows.length;
+                  setHeadCursor(at);
+                  host.notify();
+                  return true;
+                }
+              }
               // ↓ on an empty field with no history entry shown opens the work panel, when
               // the session's subtree has work to show. A handoff to another holder, not
               // editing — the panel keeps the key and nothing here re-arms the grace. The
@@ -5352,45 +5391,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     host.notify();
                     return true;
                   }
-                }
-              }
-              // The head strip's own keys, while it is open on an empty field: ↑/↓ walk
-              // the `on screen` rows, ⏎ opens the one under the cursor — the keyboard way
-              // to what a click does — and Esc folds the strip back. The list is what
-              // `chatRoom` drew last frame, so the cursor never names a row the strip does
-              // not show. While it is open the field is empty and the strip holds these
-              // keys, so opening it is handing it the keyboard (`headInfo`).
-              if (headOpen && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()
-                && (key.name === 'up' || key.name === 'down' || key.name === 'escape' || (key.name === 'return' && !key.ctrl && !key.meta))) {
-                if (key.name === 'escape') {
-                  setHeadOpen(false);
-                  setHeadCursor(-1);
-                  host.notify();
-                  return true;
-                }
-                const rows = headLayoutRef.current.screens;
-                if (rows.length && (headCursor >= 0 || key.name !== 'return')) {
-                  if (key.name === 'return') {
-                    const focus = rows[headCursor]?.focus;
-                    if (focus) {
-                      lastFocusedRef.current = focus;
-                      const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
-                      const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
-                      host.notify();
-                      void pending?.then((res) => {
-                        if (res.screen) lastFocusedRef.current = focus;
-                        if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
-                        host.notify();
-                      });
-                      return true;
-                    }
-                    return false;
-                  }
-                  const step = key.name === 'down' ? 1 : -1;
-                  const at = headCursor < 0 ? (step === 1 ? 0 : rows.length - 1) : (headCursor + step + rows.length) % rows.length;
-                  setHeadCursor(at);
-                  host.notify();
-                  return true;
                 }
               }
               // ── Esc: a turn (or a `!command`) running and still stoppable → stop it, on
