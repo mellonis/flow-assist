@@ -2142,17 +2142,18 @@ seed: Read the changelog for this version first.
   `boolean`), `required` (true unless it says `false`), and optionally `default`,
   `pattern` (strings only), `enum` (strings only) and `description`. A non-string value
   renders to text when it fills the agent file's `{{name}}`. `args` and the agent file's
-  `params` are one set of names, checked when the definitions are read: an argument the
-  file never declares, or a required parameter of the file the pipeline does not declare,
-  is an error. A required argument with no value, a name the pipeline never declared, and
-  a value off its `type`, `pattern` or `enum` refuse the run before it starts
-  (`invalid-args`).
+  `params` are one set of names, checked when a door reads the definition for a run (and
+  by `schedule add`): an argument the file never declares, or a required parameter of the
+  file the pipeline does not declare, is an error. A required argument with no value, a
+  name the pipeline never declared, and a value off its `type`, `pattern` or `enum`
+  refuse the run before it starts (`invalid-args`).
 - `allow` names which plugins may start this pipeline: `'*'`, a list of plugin names, or
   `[]` — only a person. Absent reads as `[]`. A schedule entry and a trigger binding are
-  your own files and bypass `allow` as you do; a plugin calling `run()` is what `allow`
-  gates. The plugin door `host.services.pipelines.launch({ agentFile, … })` is a door of
-  its own, gated by trust alone; both gates apply in any case — `allow` decides who may
-  start this pipeline, and `agents.accepted.json` whether the agent file may start at all.
+  your own files and bypass `allow` as you do; a plugin's `run(name)` (and its `canRun`)
+  is what `allow` gates. A plugin's `launch({ agentFile, … })` names no pipeline, so
+  `allow` never applies to it — that door is gated by trust alone. Every automatic start
+  also needs the agent file's trust record: `allow` decides who may start this pipeline,
+  and `agents.accepted.json` whether the agent file may start at all.
 - `disabled: true` is the definition's own say that the pipeline is off; see Enable and
   pause below.
 - `seed` is free text the run gets as its own note (the launch's draft), never an
@@ -2160,10 +2161,13 @@ seed: Read the changelog for this version first.
 - `name` is not a key of the document: the file's basename without `.yaml` is the name,
   and a `name:` written in the file is refused as an unknown key.
 
-A definition whose `agent` names nothing, whose `args` disagree with the agent file's
-`params`, or that cannot be read is **broken**: `/pipeline list` and the desk list it with
-its reason, and no door starts it (`agent-not-found` or `invalid-args`). A file fixed is a
-working pipeline at the next read.
+A definition the reader refuses — a document with an unknown key or a bad value, an
+argument spec that does not hold, a file that cannot be read — is **broken**:
+`/pipeline list` and the desk list it with its reason, and no door starts it: the door's
+answer is `agent-not-found` when the document names no agent, else `not-found`. A
+definition whose `args` disagree with the agent file's `params` is refused at the run
+(`invalid-args`) and by `schedule add`. A file fixed is a working pipeline at the next
+read.
 
 ### The schedule file
 
@@ -2191,12 +2195,14 @@ one of three kinds:
 ```
 
 - `cron` is the five-field subset — `*`, `*/n`, a value, a range `a-b`, and lists of
-  those — read on the wall of `timezone` (the machine's own zone when the entry names
-  none). `at` is one moment: an ISO instant with its offset, or a wall time
+  those — read on the wall of `timezone`, which a cron entry must name (a cron line
+  without one is broken and never fires); the CLI's `--tz` defaults to the machine's
+  zone. `at` is one moment: an ISO instant with its offset, or a wall time
   `YYYY-MM-DD HH:MM` with a `timezone`. `every` is an interval `<n><unit>` — `m`, `h`, `d`
   (`30m`, `1h`, `2d`) — with a floor of one minute, counted from the moment the daemon
   first sees the entry. Exactly one of the three on an entry; two is a refusal.
-- `timezone` is the zone a cron line and a bare wall-time `at` read on.
+- `timezone` is the zone a cron line and a bare wall-time `at` read on; a cron entry
+  must name it.
 - `project` is where the run starts; absent, the run starts with no project (see A run
   without a project).
 - `args` fills the pipeline's typed arguments with literal text, checked when the files
@@ -2237,14 +2243,18 @@ The CLI (`flow-assist schedule ...`):
 ### The trigger binding
 
 A plugin raises an event under a rule name; your own config binds that rule to the
-pipelines it starts:
+pipelines it starts — the shape (the settings files are JSON):
 
-```yaml
-triggers:
-  release-watcher:
-    pipelines: [release-notes]
-    project: /path/to/repo
-    paused: false
+```json
+{
+  "triggers": {
+    "release-watcher": {
+      "pipelines": ["release-notes"],
+      "project": "/path/to/repo",
+      "paused": false
+    }
+  }
+}
 ```
 
 The binding is `triggers.<rule>` with `pipelines` (the pipelines the rule starts), `paused`
@@ -2276,12 +2286,13 @@ Three levers keep three meanings apart:
   silent about it — when its definition says `disabled: true`. `/pipeline disable <name>`
   adds the name to the list, `/pipeline enable <name>` takes it out; the desk's `e`/`p`
   does the same. Your list only ever turns a pipeline off: clearing it does not turn on a
-  pipeline whose definition says `disabled: true` — the desk says `off in the file`, and
-  only editing the definition turns it on. A pipeline that is off refuses the automatic
-  doors: its schedule slots are skipped and advance past, and an event binding starts
-  nothing for it and raises a note; a plugin's own `run` call answers `disabled`. You may
-  still run it explicitly — `/pipeline run <name>`, the desk's `r` on its row, or the
-  CLI's `pipeline run`.
+  pipeline whose definition says `disabled: true` — the desk's row reports it `off in the
+  file` whenever the definition says so (the door and `/pipeline show` name
+  `pipelines.disabled` first), and only editing the definition turns it on. A pipeline
+  that is off refuses the automatic doors: its schedule slots are skipped and advance
+  past, and an event binding starts nothing for it and raises a note; a plugin's own `run`
+  call answers `disabled`. You may still run it explicitly — `/pipeline run <name>`, the
+  desk's `r` on its row, or the CLI's `pipeline run`.
 - **A schedule entry** is off when its own `enabled: false` says so, or when your
   `schedules.disabled` list names its id. `/schedule pause <id>` and the desk's `p` add the
   id to the list; `/schedule resume <id>` and `e` take it out. Pausing never edits the
@@ -2289,10 +2300,10 @@ Three levers keep three meanings apart:
 - **A trigger binding** is off when `triggers.<rule>.paused` is true:
   `/triggers pause <rule>` and `/triggers resume <rule>`, or the desk's `p`/`e`.
 
-An entry that is off keeps its next instant and fires nothing. Paused time is not missed
-time: while an entry is off its slots are not packed into a catch-up — turning it back on
-advances `nextAt` to the next instant after now, so a schedule paused for three days starts
-fresh. The levers are the daemon's config keys (`pipelines.disabled`, `schedules.disabled`,
+An entry that is off fires nothing: a slot that comes due while it is off is consumed and
+`nextAt` moves past it. Paused time is not missed time — turning it back on starts at the
+next instant after now, so a schedule paused for three days starts fresh. The levers are
+the daemon's config keys (`pipelines.disabled`, `schedules.disabled`,
 `triggers.<rule>.paused`), so set them by hand from a shell with `flow-assist config set
 <key> <value>`; inside the app the chat commands and the desk write them for you.
 
@@ -2368,7 +2379,7 @@ session picker is, with its own hint row and `?` dialog.
   <label>`); any other key takes the arm away; the second acts on the armed row.
 - `^N` makes one in your own files: on Pipelines it opens a name field (`name ❯ `); `⏎`
   writes a stub `pipelines/<name>.yaml` in the config directory and names the file to edit
-  (`agent`, `args: {}`, `allow: []`), a name that fails the grammar or one a file already
+  (`agent: <name>` and `allow: []`), a name that fails the grammar or one a file already
   carries is refused (`the desk never overwrites a file`), and `Esc` cancels. On Schedules
   it closes the desk and puts `/schedule add ` in the chat's field for you to finish the
   line and the pipeline. On Triggers it refuses: a binding is written by hand under
