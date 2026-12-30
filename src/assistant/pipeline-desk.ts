@@ -448,15 +448,14 @@ function removeRefusal(row: DeskRow, data: DeskData): string | null {
   return null;
 }
 
-// What `r` on a tab row means: a pipeline row runs the pipeline; a schedule entry runs
-// the pipeline it starts; a binding runs the first pipeline it names.
+// What `r` on a tab row means: a pipeline row runs the pipeline — an off one too, since
+// the person may still run a disabled pipeline explicitly; a schedule entry runs the
+// pipeline it starts; a binding runs the first pipeline it names.
 function runIntentFor(row: DeskRow, data: DeskData): { intent?: DeskIntent; notice?: string } {
   if (row.tab === 'pipelines') {
     const entry = data.pipelines.find((p) => p.name === row.id);
     if (!entry) return {};
     if (entry.broken !== undefined) return { notice: `the pipeline «${entry.name}» is broken — ${entry.broken}` };
-    if (row.off === 'file') return { notice: `«${entry.name}» is off in the file — edit its definition to turn it on` };
-    if (row.off === 'you') return { notice: `«${entry.name}» is off by you — press e to turn it on` };
     return { intent: { kind: 'run', pipeline: entry.name } };
   }
   if (row.tab === 'schedules') {

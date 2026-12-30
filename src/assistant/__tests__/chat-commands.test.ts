@@ -219,10 +219,10 @@ test('/pipeline run passes the args and the dry-run flag through', async () => {
 
   // The door's refusal is the command's refusal, in the door's own words.
   const refused = await pipelineCommand(
-    verbs({ pipelineRun: async () => ({ ok: false, reason: 'disabled', message: 'the pipeline «release-notes» is disabled by pipelines.disabled' }) }),
+    verbs({ pipelineRun: async () => ({ ok: false, reason: 'cap-reached', message: 'the pipeline lane is full — 1 of 1 runs work now (pipelines.maxConcurrent 1)' }) }),
     'run release-notes', { config: {} },
   );
-  expect(refused).toEqual({ refused: 'the pipeline «release-notes» is disabled by pipelines.disabled' });
+  expect(refused).toEqual({ refused: 'the pipeline lane is full — 1 of 1 runs work now (pipelines.maxConcurrent 1)' });
 
   // A word that is not `k=v`, and a flag the command does not take, refuse before any call.
   expect(await pipelineCommand(client, 'run release-notes version', { config: {} }))

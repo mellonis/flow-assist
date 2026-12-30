@@ -400,8 +400,8 @@ test('pause writes the id into schedules.disabled and the entry shows off by you
 
 // The person's own lever over a pipeline: `pipelines.disabled` written through the daemon's
 // verb, the same writer `config set` uses. A second disable names the pipeline once, the
-// definition file is never edited, the door refuses a run the list names, and a name no
-// definition carries is refused in the verb's own words, writing nothing.
+// definition file is never edited, the person's own run still starts while the list names
+// it, and a name no definition carries is refused in the verb's own words, writing nothing.
 test('the pipeline lever writes pipelines.disabled through the daemon, idempotently, and refuses an unknown name', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'never runs' }]);
@@ -418,10 +418,11 @@ test('the pipeline lever writes pipelines.disabled through the daemon, idempoten
   // A second disable names it once: the list holds no duplicate.
   expect(await client.pipelineDisable('lever-pipeline')).toEqual({ ok: true });
   expect(rig.config.pipelines).toEqual({ disabled: ['lever-pipeline'] });
-  // The definition file is never edited, and the door refuses a run the list names.
+  // The definition file is never edited; the person's own run is still allowed while the
+  // list names the pipeline, and it starts a run.
   expect(fs.readFileSync(file, 'utf8')).not.toContain('disabled');
   const ran = await client.pipelineRun('lever-pipeline', {});
-  expect(ran).toEqual({ ok: false, reason: 'disabled', message: 'the pipeline «lever-pipeline» is disabled by pipelines.disabled' });
+  expect(ran).toEqual({ ok: true, sessionId: expect.any(String) });
 
   // Enable takes the name out of the list; a definition that says `disabled: true` stays
   // off in its own file whatever the list says.

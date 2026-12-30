@@ -126,28 +126,39 @@ test('each caller is its own source; an event source carries the rule as key', a
   expect(specs.every((s) => s.project === undefined)).toBe(true);
 });
 
-test('a disabled pipeline is disabled for every caller', async () => {
+test('a disabled pipeline answers disabled to the automatic callers; the person still runs it explicitly', async () => {
   const w = world();
   const plug = plugin('tk', { pipelines: ['pipelines/off.yaml', 'pipelines/on.yaml'], agents: ['agents/job.md'] }, {
     'pipelines/off.yaml': 'agent: tk/job\ndisabled: true\nallow: "*"\n',
     'pipelines/on.yaml': 'agent: tk/job\nallow: "*"\n',
     'agents/job.md': agentDoc(),
   });
-  const callers: PipelineCaller[] = [
-    { kind: 'person' },
+  const person: PipelineCaller = { kind: 'person' };
+  const automatic: PipelineCaller[] = [
     { kind: 'plugin', name: 'tk' },
     { kind: 'schedule', id: 's1' },
     { kind: 'event', plugin: 'tk', rule: 'r' },
   ];
   const off = door(w, { plugins: sourcesOf(plug) });
-  for (const caller of callers) {
+  for (const caller of automatic) {
     expect(await canRunPipeline(off.env, caller, 'tk/off')).toEqual({ ok: false, reason: 'disabled', message: expect.stringContaining('disabled in its definition') });
+    expect(await runPipeline(off.env, caller, 'tk/off')).toEqual({ ok: false, reason: 'disabled', message: expect.stringContaining('disabled in its definition') });
   }
+  expect(off.specs).toEqual([]);
+  expect(await canRunPipeline(off.env, person, 'tk/off')).toEqual({ ok: true });
+  expect(await runPipeline(off.env, person, 'tk/off')).toEqual({ ok: true, sessionId: 's-1' });
+  expect(off.specs).toHaveLength(1);
+  expect(off.specs[0]!.source).toEqual({ kind: 'person' });
+
   // The person's own list turns off a definition that does not say so itself.
   const listed = door(w, { plugins: sourcesOf(plug), config: { ...w.config, pipelines: { disabled: ['tk/on'] } } });
-  for (const caller of callers) {
+  for (const caller of automatic) {
     expect(await canRunPipeline(listed.env, caller, 'tk/on')).toEqual({ ok: false, reason: 'disabled', message: expect.stringContaining('pipelines.disabled') });
   }
+  expect(listed.specs).toEqual([]);
+  expect(await canRunPipeline(listed.env, person, 'tk/on')).toEqual({ ok: true });
+  expect(await runPipeline(listed.env, person, 'tk/on')).toEqual({ ok: true, sessionId: 's-1' });
+  expect(listed.specs).toHaveLength(1);
   // The list silent about it, the pipeline it does not name still runs.
   expect(await canRunPipeline(off.env, { kind: 'person' }, 'tk/on')).toEqual({ ok: true });
 });

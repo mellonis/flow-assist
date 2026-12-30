@@ -2277,9 +2277,11 @@ Three levers keep three meanings apart:
   adds the name to the list, `/pipeline enable <name>` takes it out; the desk's `e`/`p`
   does the same. Your list only ever turns a pipeline off: clearing it does not turn on a
   pipeline whose definition says `disabled: true` — the desk says `off in the file`, and
-  only editing the definition turns it on. A pipeline that is off refuses every door,
-  including your own `/pipeline run <name>` (`disabled`); its schedule slots are skipped
-  and advance past, and an event binding starts nothing for it.
+  only editing the definition turns it on. A pipeline that is off refuses the automatic
+  doors: its schedule slots are skipped and advance past, and an event binding starts
+  nothing for it and raises a note; a plugin's own `run` call answers `disabled`. You may
+  still run it explicitly — `/pipeline run <name>`, the desk's `r` on its row, or the
+  CLI's `pipeline run`.
 - **A schedule entry** is off when its own `enabled: false` says so, or when your
   `schedules.disabled` list names its id. `/schedule pause <id>` and the desk's `p` add the
   id to the list; `/schedule resume <id>` and `e` take it out. Pausing never edits the
@@ -2350,8 +2352,9 @@ session picker is, with its own hint row and `?` dialog.
   offered). `r` on a tab row runs the pipeline that row is — on a Pipelines row with the
   definition's declared defaults; on a Schedules row the entry's pipeline; on a Triggers
   row the first pipeline it names — and on a run in the detail re-runs it with the
-  arguments that run recorded (`no args recorded` when it has none). A broken or off
-  pipeline refuses `r` with the reason.
+  arguments that run recorded (`no args recorded` when it has none). A broken pipeline
+  refuses `r` with the reason; an off one still runs, since you may run a disabled
+  pipeline explicitly.
 - `e` / `p` enable and disable a pipeline, resume and pause a schedule entry or a trigger
   binding. They write your own config (`pipelines.disabled`, `schedules.disabled`,
   `triggers.<rule>.paused`), never a shared file, and work on any pipeline — a project's,

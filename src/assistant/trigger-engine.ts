@@ -41,6 +41,10 @@ export interface TriggerOutcome {
 // and rule reads it to tell the refusal from the engine's other lines.
 export const TRIGGER_RULE_REFUSED = 'trigger rule refused:';
 
+// The prefix a note about a disabled pipeline carries: a host that says the note once per
+// (plugin, rule, pipeline) reads it to tell the note from the engine's other lines.
+export const TRIGGER_PIPELINE_DISABLED = 'trigger pipeline disabled:';
+
 // The reasons a door refusal leaves the event unspent: the run did not start, so its
 // claim — when one exists — is retired and the next observation may start it.
 const RELEASES_CLAIM: ReadonlySet<string> = new Set(['cap-reached', 'disabled', 'agent-not-found', 'invalid-args']);
@@ -126,6 +130,11 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
       continue;
     }
     skipped.push({ pipeline: name, reason: `${out.reason}: ${out.message}` });
+    // A pipeline that is off starts nothing for the event, and the note says so: the
+    // person still runs it explicitly, so the event meeting one is worth a line.
+    if (out.reason === 'disabled') {
+      env.log(`${TRIGGER_PIPELINE_DISABLED} plugin «${plugin}»: the pipeline «${name}» bound to rule «${rule}» is disabled — the event started nothing`);
+    }
     // A refusal before the run started leaves the event unspent. A rehearsal holds no
     // claim of its own, so it never retires the real event's claim.
     if (!dryRun && RELEASES_CLAIM.has(out.reason)) {

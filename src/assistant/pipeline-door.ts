@@ -89,8 +89,11 @@ function disabledNames(config: Record<string, unknown>): readonly string[] {
   return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
 }
 
-// The door's checks, in order: the definition, `allow`, both disable levers, the agent
-// file and its trust, the agreement between `args` and the file's `params`, and the lane.
+// The door's checks, in order: the definition, `allow`, both disable levers for every
+// caller but the person, the agent file and its trust, the agreement between `args` and
+// the file's `params`, and the lane. A disabled pipeline answers `disabled` to the
+// automatic doors — a plugin, a schedule entry, an event binding — while the person runs
+// it explicitly.
 function inspect(env: PipelineDoorEnv, caller: PipelineCaller, name: string): DoorHit {
   const config = env.config as Parameters<typeof findAgents>[0]['config'];
   const project = caller.project ?? null;
@@ -119,10 +122,12 @@ function inspect(env: PipelineDoorEnv, caller: PipelineCaller, name: string): Do
     const allows = def.allow.length ? `allow names ${def.allow.join(', ')}` : 'allow names no plugin';
     return { ok: false, reason: 'not-allowed', message: `the plugin «${caller.name}» may not run the pipeline «${name}» — ${allows}` };
   }
-  if (disabledNames(env.config).includes(name)) {
-    return { ok: false, reason: 'disabled', message: `the pipeline «${name}» is disabled by pipelines.disabled` };
+  if (caller.kind !== 'person') {
+    if (disabledNames(env.config).includes(name)) {
+      return { ok: false, reason: 'disabled', message: `the pipeline «${name}» is disabled by pipelines.disabled` };
+    }
+    if (def.disabled) return { ok: false, reason: 'disabled', message: `the pipeline «${name}» is disabled in its definition` };
   }
-  if (def.disabled) return { ok: false, reason: 'disabled', message: `the pipeline «${name}» is disabled in its definition` };
 
   const hit = resolveAgent(def.agent, findAgents({ config, cwd: project, plugins }));
   if (!hit.ok) return { ok: false, reason: 'agent-not-found', message: hit.message };
@@ -154,7 +159,8 @@ function inspect(env: PipelineDoorEnv, caller: PipelineCaller, name: string): Do
   return { ok: true, def, agent };
 }
 
-// Whether the pipeline `name` may run for this caller now.
+// Whether the pipeline `name` may run for this caller now. A disabled pipeline answers
+// `disabled` to the automatic doors; the person may still run it explicitly.
 export async function canRunPipeline(env: PipelineDoorEnv, caller: PipelineCaller, name: string): Promise<CanRun> {
   const hit = inspect(env, caller, name);
   if (hit.ok) return { ok: true };

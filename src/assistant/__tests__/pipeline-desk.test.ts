@@ -488,17 +488,21 @@ test('a broken person pipeline is removable; a broken project or plugin one name
   expect(pluginRefused.state.notice).toContain(pluginPath);
 });
 
-test('r on a broken or off pipeline refuses with the reason; a spent entry says so; event keys match whole', () => {
+test('r on a broken pipeline refuses with the reason; an off one emits run; a spent entry says so; event keys match whole', () => {
   const broken = dataOf({ pipelines: [pipe('bad', { broken: 'agent: is required' })] });
   const brokenR = step(openDesk('pipelines', broken), 'r', broken);
   expect(brokenR.intent).toBeUndefined();
   expect(brokenR.state.notice).toContain('broken');
 
-  const offData = dataOf({ pipelines: [pipe('off-file', { disabled: true })] });
-  const offR = step(openDesk('pipelines', offData), 'tab', offData).state;
-  const offRStep = step(offR, 'r', offData);
-  expect(offRStep.intent).toBeUndefined();
-  expect(offRStep.state.notice).toContain('off in the file');
+  // An off pipeline still runs when the person asks: off in the file and off by the
+  // person's list alike emit the run intent.
+  const offFileData = dataOf({ pipelines: [pipe('off-file', { disabled: true })] });
+  const offFileR = step(step(openDesk('pipelines', offFileData), 'tab', offFileData).state, 'r', offFileData);
+  expect(offFileR.intent).toEqual({ kind: 'run', pipeline: 'off-file' });
+
+  const offYouData = dataOf({ pipelines: [pipe('off-you')], disabled: { pipelines: ['off-you'] } });
+  const offYouR = step(step(openDesk('pipelines', offYouData), 'tab', offYouData).state, 'r', offYouData);
+  expect(offYouR.intent).toEqual({ kind: 'run', pipeline: 'off-you' });
 
   // A spent one-shot shows no next run and says it is spent.
   const spentData = dataOf({ schedules: [sched('once', 'nightly', { at: '2027-01-01T09:00:00.000Z', nextAt: null, spent: true })] });

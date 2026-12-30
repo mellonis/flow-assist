@@ -42,7 +42,7 @@ import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.js';
-import { fireTrigger, TRIGGER_RULE_REFUSED } from '../assistant/trigger-engine.js';
+import { fireTrigger, TRIGGER_PIPELINE_DISABLED, TRIGGER_RULE_REFUSED } from '../assistant/trigger-engine.js';
 import { migrateSchedulesRegistry, registryMigrationDue } from '../assistant/schedule-migrate.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
@@ -298,9 +298,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // the same bad rule in a loop says it once, not on every event. The pair is the full
     // plugin name and the full rule — never the clipped line the log prints — so two long
     // rules sharing a prefix each say their own refusal, and past its cap the set starts
-    // over rather than grow without bound. Other engine lines — a dropped capture, a
-    // failed claim release — pass through every time, redacted as every line leaving the
-    // daemon is.
+    // over rather than grow without bound. A note about a disabled pipeline is held the
+    // same way, keyed by the plugin and the whole line (rule and pipeline), so each
+    // disabled pipeline bound to a rule says its note once. Other engine lines — a dropped
+    // capture, a failed claim release — pass through every time, redacted as every line
+    // leaving the daemon is.
     const SAID_REFUSALS_MAX = 256;
     const saidTriggerRefusals = new Set<string>();
     const saidRefusal = (plugin: string, rule: string): boolean => {
@@ -329,6 +331,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // the rule says — an event with no binding still reaches every attached app.
       const log = (line: string): void => {
         if (line.startsWith(TRIGGER_RULE_REFUSED) && saidRefusal(event.plugin, event.kind)) return;
+        if (line.startsWith(TRIGGER_PIPELINE_DISABLED) && saidRefusal(event.plugin, line)) return;
         triggerLog(line);
       };
       const host = { ...hub!.pipelineDoor(), log };

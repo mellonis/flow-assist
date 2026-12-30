@@ -212,6 +212,30 @@ test('a missing required capture starts nothing, and nothing is claimed', async 
   await rig.until(() => model.requests.length === 0);
 });
 
+test('an event meeting a disabled pipeline starts nothing, logs a note and leaves no claim', async () => {
+  const model = new ScriptedModel();
+  agentFile('trg-off-a', ['version']);
+  agentFile('trg-off-b', ['version']);
+  pipelineDef('off-a', 'trg-off-a', VERSION_ARG);
+  pipelineDef('off-b', 'trg-off-b', `disabled: true\n${VERSION_ARG}`);
+  const { rig, client } = brainOn(model, {
+    pipelines: { disabled: ['off-a'] },
+    triggers: { 'release-watcher': { pipelines: ['off-a', 'off-b'] } },
+  });
+  trust(rig, 'trg-off-a');
+  trust(rig, 'trg-off-b');
+
+  const out = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' } });
+  expect(out.started).toEqual([]);
+  expect(out.skipped.map((s) => s.pipeline).sort()).toEqual(['off-a', 'off-b']);
+  for (const s of out.skipped) expect(s.reason).toContain('disabled:');
+  // Each disabled pipeline raises a note naming it and the rule, and no claim is left.
+  expect(rig.log.some((line) => line.includes('disabled') && line.includes('off-a') && line.includes('release-watcher'))).toBe(true);
+  expect(rig.log.some((line) => line.includes('disabled') && line.includes('off-b') && line.includes('release-watcher'))).toBe(true);
+  expect(readDedupe()).toEqual([]);
+  expect(readRuns('event:notes:release-watcher')).toEqual([]);
+});
+
 test('a full lane releases the claim, and the same event starts it when the lane is free', async () => {
   const model = new ScriptedModel();
   // The holder holds its turn until the test lets it go; it is the person's own start,
