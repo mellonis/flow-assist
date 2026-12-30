@@ -76,6 +76,24 @@ test('a stricter pipeline — required on an optional param — is fine', () => 
   expect(argsMatchParams({}, [{ name: 'v', optional: true }])).toBeNull();
 });
 
+test('a blank default on a required file param is an error', () => {
+  expect(argsMatchParams({ v: { type: 'string', required: false, default: '  ' } }, [{ name: 'v', optional: false }])).toContain('v');
+  expect(argsMatchParams({ v: { type: 'string', required: false, default: '' } }, [{ name: 'v', optional: false }])).toContain('v');
+});
+
+test('an off-type or off-pattern default counts as no default for a required file param', () => {
+  expect(argsMatchParams({ v: { type: 'number', required: false, default: 'x' } }, [{ name: 'v', optional: false }])).toContain('v');
+  expect(argsMatchParams({ v: { type: 'string', required: false, default: 'x', pattern: '^\\d+$' } }, [{ name: 'v', optional: false }])).toContain('v');
+  expect(argsMatchParams({ v: { type: 'number', required: false, default: 3 } }, [{ name: 'v', optional: false }])).toBeNull();
+});
+
+test('a blank default is refused on any argument', () => {
+  expect(checkArgSpecs({ v: { type: 'string', required: false, default: '  ' } })).toContain('v');
+  expect(checkArgSpecs({ v: { type: 'string', default: '' } })).toContain('v');
+  expect(checkArgSpecs({ v: { type: 'string', required: true, default: '  ' } })).toContain('v');
+  expect(checkArgSpecs({ v: { type: 'string', required: false, default: ' x ' } })).toBeNull();
+});
+
 test('a bad pattern in the spec is named', () => {
   expect(checkArgSpecs({ version: { type: 'string', pattern: '(' } })).toContain('version');
   expect(checkArgSpecs({ version: { type: 'string', pattern: '^\\d+\\.\\d+$' } })).toBeNull();

@@ -43,6 +43,16 @@ function textFault(spec: ArgSpec, text: string): string | null {
   return null;
 }
 
+// The text a default actually stands for, or null when it is no value at all: absent,
+// off the argument's type, blank, or off its pattern or enum. A required file parameter
+// is defaulted by the pipeline only when this is text.
+function defaultText(spec: ArgSpec): string | null {
+  if (spec.default === undefined) return null;
+  const text = argText(spec.type, spec.default);
+  if (text === null || text.trim() === '') return null;
+  return textFault(spec, text) === null ? text : null;
+}
+
 // The spec's own rules: a pattern that compiles and belongs to a string, an enum that
 // belongs to a string, a default of the argument's type that passes its pattern and enum.
 // One sentence naming the key and the fault, or null when the spec is sound.
@@ -62,7 +72,10 @@ export function checkArgSpecs(args: Record<string, ArgSpec>): string | null {
       if (text === null) return `args.${key}: default «${String(spec.default)}» is not a ${spec.type}`;
       const fault = textFault(spec, text);
       if (fault) return `args.${key}: default ${fault}`;
-      if (spec.required !== false && text.trim() === '') return `args.${key}: the argument is required, so its default cannot be empty`;
+      // A blank text is no value whatever the argument's `required` says: a required
+      // file parameter would be refused by the launch's own check, an optional one would
+      // fill its placeholder with nothing while being declared defaulted.
+      if (text.trim() === '') return `args.${key}: a default cannot be empty`;
     }
   }
   return null;
@@ -70,8 +83,9 @@ export function checkArgSpecs(args: Record<string, ArgSpec>): string | null {
 
 // The one-set-of-names rule: every argument the pipeline declares is a parameter the
 // agent file declares, and every parameter the file requires is declared by the pipeline
-// as required or defaulted — a run would otherwise pass `bindArgs` and be refused by the
-// launch's `needs parameters`. A pipeline may demand more than the file does, never less.
+// as required or carries a default that is a real value — a blank or off-type default
+// counts as none, so a run cannot pass `bindArgs` and then be refused by the launch's
+// `needs parameters`. A pipeline may demand more than the file does, never less.
 export function argsMatchParams(args: Record<string, ArgSpec>, params: readonly AgentParam[]): string | null {
   const takes = params.map((p) => p.name);
   for (const key of Object.keys(args)) {
@@ -81,7 +95,7 @@ export function argsMatchParams(args: Record<string, ArgSpec>, params: readonly 
     if (param.optional) continue;
     const spec = args[param.name];
     if (!spec) return `args: the agent file requires the parameter «${param.name}», and the pipeline declares no argument of that name`;
-    if (spec.required === false && spec.default === undefined) return `args.${param.name}: the agent file requires this parameter, so the pipeline may not leave it optional with no default`;
+    if (spec.required === false && defaultText(spec) === null) return `args.${param.name}: the agent file requires this parameter, so the pipeline may not leave it optional with no default`;
   }
   return null;
 }
