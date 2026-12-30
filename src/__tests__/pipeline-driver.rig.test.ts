@@ -10,7 +10,8 @@ import { ScriptedModel } from '../__tests__/helpers/scripted.ts';
 import { findAgents, resolveAgent } from '../assistant/agent-find.ts';
 import { recordAgentStart } from '../assistant/agent-trust.ts';
 import { askClock } from '../assistant/child-ask-guard.ts';
-import { PipelineRuns, pipelineClock, sourceLabel } from '../assistant/pipeline-runs.ts';
+import { PipelineRuns, pipelineClock, runTitle, sourceLabel } from '../assistant/pipeline-runs.ts';
+import { TITLE_MAX, sessionRows } from '../assistant/sessions.ts';
 import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
 import { shellCwd } from '../assistant/shell.ts';
 import { hostStateDir } from '../config/load.ts';
@@ -400,6 +401,87 @@ test('a plugin source is labelled a plugin call, never an event', () => {
   expect(sourceLabel({ kind: 'schedule', id: 'morning-digest' })).toBe('schedule «morning-digest»');
   expect(sourceLabel({ kind: 'event', plugin: 'repo', key: 'release' })).toBe('an event from repo (release)');
   expect(sourceLabel({ kind: 'plugin', plugin: 'repo' })).toBe('a plugin call from repo');
+});
+
+// ── the run's own session: its title and where it came from
+test('a run titles its session "<pipeline> · <trigger>"', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'titled' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-titled');
+  trust(rig, 'rig-titled');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-titled', rig.root, 'rig-titled-1'),
+    source: { kind: 'schedule', id: 's1' },
+    pipeline: 'release-notes',
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  // The title is the pipeline and its trigger, never the launch message's first line.
+  expect(rig.sessionFile(out.sessionId)!.title).toBe('release-notes · schedule s1');
+  await rig.until(() => readRuns('schedule:s1').some((r) => r.dedupeKey === 'rig-titled-1'));
+});
+
+test('an unknown pipeline falls back to the source words', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'unnamed pipeline' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-unnamed');
+  trust(rig, 'rig-unnamed');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-unnamed', rig.root, 'rig-unnamed-1'),
+    source: { kind: 'schedule', id: 's1' },
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  const file = rig.sessionFile(out.sessionId)!;
+  expect(file.title).toBe('schedule s1');
+  // With no pipeline named, the record calls the run by the agent file it works under.
+  expect(file.source).toEqual({ kind: 'pipeline', name: 'rig-unnamed', agent: 'rig-unnamed', trigger: { kind: 'schedule', id: 's1' } });
+  await rig.until(() => readRuns('schedule:s1').some((r) => r.dedupeKey === 'rig-unnamed-1'));
+});
+
+test('the session record keeps the source across a reload', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'with a source' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('release-notes');
+  trust(rig, 'release-notes');
+  const expected = { kind: 'pipeline' as const, name: 'release-notes', agent: 'release-notes', trigger: { kind: 'schedule' as const, id: 'morning-digest' } };
+
+  const out = driverOn(rig).launch({
+    ...spec('release-notes', rig.root, 'rig-source-1'),
+    source: { kind: 'schedule', id: 'morning-digest' },
+    pipeline: 'release-notes',
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('schedule:morning-digest').some((r) => r.dedupeKey === 'rig-source-1'));
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+
+  // The file read back from disk, and the row the list builds from it, both carry it.
+  expect(rig.sessionFile(out.sessionId)!.source).toEqual(expected);
+  const root = rig.registry.sessionRoot();
+  if (!root) throw new Error('the rig has no sessions directory');
+  const row = sessionRows(root, rig.registry.lockToken).find((r) => r.id === out.sessionId);
+  expect(row?.title).toBe('release-notes · schedule morning-digest');
+  expect(row?.source).toEqual(expected);
+});
+
+test('runTitle names the pipeline beside the trigger that started it', () => {
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'schedule', id: 'morning-digest' } })).toBe('release-notes · schedule morning-digest');
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'event', plugin: 'repo', key: 'release-watcher' } })).toBe('release-notes · event repo/release-watcher');
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'person' } })).toBe('release-notes · you');
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'plugin', plugin: 'repo' } })).toBe('release-notes · plugin repo');
+  // No pipeline named — the source's own words stand alone.
+  expect(runTitle({ source: { kind: 'schedule', id: 's1' } })).toBe('schedule s1');
+  expect(runTitle({ source: { kind: 'event', plugin: 'repo', key: 'release-watcher' } })).toBe('event repo/release-watcher');
+  expect(runTitle({ source: { kind: 'person' } })).toBe('you');
+  expect(runTitle({ source: { kind: 'plugin', plugin: 'repo' } })).toBe('plugin repo');
+  // A blank name is no name, and a long one cannot overrun the title width.
+  expect(runTitle({ pipeline: '   ', source: { kind: 'person' } })).toBe('you');
+  expect(runTitle({ pipeline: 'x'.repeat(100), source: { kind: 'person' } })).toHaveLength(TITLE_MAX);
 });
 
 // ── a run without a project

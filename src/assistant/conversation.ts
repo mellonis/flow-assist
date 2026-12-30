@@ -26,7 +26,7 @@ import { keptImageItems, keptOutputItems, keptResultItems, rowBytes, type RowLoc
 import { screenBlock, type ContextItem } from './screen-context.js';
 import { wholeOrDefault } from './rounds.js';
 import { redactSecrets } from './secrets.js';
-import { cutTitle, unseenAnswer, type Session, type SessionFingerprint, type SessionRow } from './sessions.js';
+import { cutTitle, unseenAnswer, type RunSource, type Session, type SessionFingerprint, type SessionRow } from './sessions.js';
 import { createShellState, tildePath, type ShellState } from './shell.js';
 import { MAX_ENDED_JOBS, type JobKilledBy, type JobSpec, type ShellJob } from './shell-job.js';
 import { jobEndText, jobHow } from './job-text.js';
@@ -209,6 +209,10 @@ export class Conversation {
   // The agent file a pipeline run works under, when one launched it: the announcement of
   // its outcome names the file beside the declaration. Unset for an ordinary chat.
   agentName: string | undefined = undefined;
+  // Where a pipeline run came from, when one launched this conversation: the pipeline's
+  // name, the agent file it works under and the trigger that started it. Saved with the
+  // session as `source` and listed on its row; unset for an ordinary chat.
+  runSource: RunSource | undefined = undefined;
   // The run's ledger flags, when a pipeline launched or resumed it: a catch-up run covers
   // slots a slept machine missed, a recovered one was picked up after a crash. Set at the
   // launch or the sweep, before the ledger row that repeats them lands; the declaration

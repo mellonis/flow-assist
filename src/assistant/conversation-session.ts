@@ -208,6 +208,7 @@ export function snapshotSession(c: Conversation): Session {
     ...(promises.length ? { promises } : {}),
     ...(c.verdicts.length ? { verdicts: c.verdicts } : {}),
     ...(c.outcome ? { outcome: c.outcome } : {}),
+    ...(c.runSource ? { source: c.runSource } : {}),
     ...(children.length ? { children } : {}),
     // What the field holds, as a session keeps it: a /command, a !command or a bang
     // level is being run, not drafted (the chat's `ViewPort.draft`).
@@ -640,6 +641,7 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   c.summary = stripToolMarkup(s.summary ?? '');
   c.plan.load(s.plan, s.promises);
   c.outcome = s.outcome;                 // how the session's work ended; absent — it has not said
+  c.runSource = s.source;                // where a pipeline run came from; absent — an ordinary chat
   c.verdicts = s.verdicts ?? [];         // the delivered reviewer verdicts; absent in older sessions
   c.toolSet.load(s.tools);
   c.resetLiveViews(); // no live view tracked: the session's views are as saved

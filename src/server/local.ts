@@ -744,7 +744,7 @@ export class LocalBrainClient implements BrainClient {
       const status = this.statusOf(c);
       const i = at.get(id);
       if (i !== undefined) {
-        rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}) };
+        rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}), ...(c.runSource ? { source: c.runSource } : {}) };
         continue;
       }
       const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
@@ -752,6 +752,7 @@ export class LocalBrainClient implements BrainClient {
         id, title: c.title || sessionTitle(messages), updatedAt: new Date(askClock.now()).toISOString(),
         turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
         ...(c.outcome ? { outcome: c.outcome } : {}),
+        ...(c.runSource ? { source: c.runSource } : {}),
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
       });
     }

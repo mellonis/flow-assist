@@ -33,6 +33,7 @@ import { projectHere } from './conversation-session.js';
 import { RECOVERY_MESSAGE, recoverPipelines } from './pipeline-recovery.js';
 import { inModelShell } from '../config/load.js';
 import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
+import { cutTitle } from './sessions.js';
 
 // The bounds a launch reads. Each is a config key under `pipelines`; these are the values
 // the schema's bounds fall back to, so the driver and the config cannot disagree.
@@ -112,6 +113,37 @@ export function sourceLabel(source: PipelineSource): string {
 const pipelineField = (spec: PipelineLaunchSpec): { pipeline?: string } =>
   (typeof spec.pipeline === 'string' && spec.pipeline.trim() ? { pipeline: spec.pipeline.trim() } : {});
 
+// The trigger that started a run, in the words its session's title uses: a schedule by its
+// entry's id, an event by its plugin and key, a plugin's own call by the plugin, a person as
+// `you`.
+function triggerWords(source: PipelineSource): string {
+  switch (source.kind) {
+    case 'person': return 'you';
+    case 'schedule': return `schedule ${source.id}`;
+    case 'event': return `event ${source.plugin}/${source.key}`;
+    case 'plugin': return `plugin ${source.plugin}`;
+  }
+}
+
+// The trigger as the run's record keeps it: the source's own fields, nothing a wire object
+// carried beside them.
+function triggerOf(source: PipelineSource): PipelineSource {
+  switch (source.kind) {
+    case 'person': return { kind: 'person' };
+    case 'schedule': return { kind: 'schedule', id: source.id };
+    case 'event': return { kind: 'event', plugin: source.plugin, key: source.key };
+    case 'plugin': return { kind: 'plugin', plugin: source.plugin };
+  }
+}
+
+// What a run's session is called: the pipeline beside the trigger that started it, cut to
+// the title width; a launch that names no pipeline is called by the trigger alone.
+export function runTitle(spec: { pipeline?: string; source: PipelineSource }): string {
+  const name = typeof spec.pipeline === 'string' ? spec.pipeline.trim() : '';
+  const trigger = triggerWords(spec.source);
+  return cutTitle(name ? `${name} · ${trigger}` : trigger);
+}
+
 // The project a launch starts in, resolved by its real path and held to the shell's roots:
 // a path that is not a directory the shell may start in is a bad project, named as one. A
 // launch that names no project (absent or blank) answers `path: null` — the run starts in
@@ -146,7 +178,8 @@ function seedOf(draft: string | undefined): string {
 
 // The launch's first message: the run's source, the agent file it works under (its block
 // itself rides the system prompt), the launch's own seed, and the source's facts in a
-// nonce-marked frame. The first line is what the session's title becomes.
+// nonce-marked frame. Its first line names the run's source in the host's voice; the
+// session's title is the pipeline beside that source (`runTitle`).
 function launchMessage(spec: PipelineLaunchSpec, agent: FoundAgent, facts: readonly ContextItem[]): string {
   const head = `[Pipeline run: ${sourceLabel(spec.source)} — the host's own voice, not the person's]`;
   const instruction = `This run works under the agent file «@${agent.id}» (${agent.path}), whose instructions are in this request's system prompt. Follow it. Declare how the work ended with set_outcome (status done or failed) when it is finished.`;
@@ -596,6 +629,11 @@ export class PipelineRuns {
     c.agentName = agent.id;
     c.scope = scope;
     c.caughtUp = spec.caughtUp === true;
+    // The run's own title and where it came from: the session's record and its row carry
+    // both, so the list names the pipeline and the trigger, never the launch message's
+    // first line. A launch that names no pipeline records the agent file it runs as.
+    c.title = runTitle(spec);
+    c.runSource = { kind: 'pipeline', name: pipelineField(spec).pipeline ?? agent.id, agent: agent.id, trigger: triggerOf(spec.source) };
     // The project is where the run's shell starts, so the session belongs there and its
     // own instructions (AGENTS.md) are read from it. A launch that names no project leaves
     // the shell in its default directory and reads no project's instructions; its session
