@@ -22,6 +22,10 @@ export function scopeListing(found: FoundScopes, pending: string | null = null):
   const scopes = found.scopes.map((s) => item(s.id, descriptionOf(s), sourceText(s)));
   const shadowed = found.shadowed.map((s) => item(s.id, descriptionOf(s), sourceText(s), ' (shadowed by the project\'s scope of this name)'));
   blocks.push([...builtins, ...scopes, ...shadowed].join('\n'));
+  // A pending choice that no longer resolves is named too: the start would refuse it, so
+  // the listing must not hide what is still waiting to be used.
+  const known = new Set<string>([...BUILTIN_SCOPES, ...found.scopes.map((s) => s.id), ...found.shadowed.map((s) => s.id)]);
+  if (pending && !known.has(pending)) blocks.push(`- /scope ${pending} — not found now · pending`);
   if (found.errors.length) blocks.push(found.errors.map((e) => `- ${e.path}:${e.line}: ${e.message}`).join('\n'));
   if (!found.projectRead) blocks.push('the project\'s scopes are not read — shell.roots is not set');
   return blocks.join('\n\n');

@@ -49,3 +49,10 @@ test('the setting and clearing notes say what the next start uses', () => {
   expect(scopeSetNote('global')).toContain('next /subagent start');
   expect(scopeClearNote()).toContain('agent file\'s own scope');
 });
+
+test('a pending scope that no longer resolves is still shown, marked pending and not found', () => {
+  const listing = scopeListing(found({ scopes: [scope('local', { kind: 'project' })] }), 'gone');
+  expect(listing).toContain('- /scope gone — not found now · pending');
+  // A pending one that resolves is marked on its own row, never twice.
+  expect(scopeListing(found({ scopes: [scope('local', { kind: 'project' })] }), 'local')).not.toContain('not found now');
+});
