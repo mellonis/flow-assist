@@ -249,9 +249,13 @@ export function skillsFinderOf(c: Conversation): () => FoundSkills {
   });
 }
 
+// Whether the conversation's scope drops a prompt part (the scope's `drop:` list).
+const drops = (c: Conversation, part: 'agents-md' | 'memory' | 'agents-list' | 'children' | 'summary'): boolean => !!c.scope?.drop.includes(part);
+
 // The agents the model may start by name, listed for the kinds that are offered the
 // `subagent` tool; read at each build of the prompt. '' with none.
 export function agentsNowOf(c: Conversation): string {
+  if (drops(c, 'agents-list')) return '';
   if (turnShape(c.kind).withholdTools.includes('subagent')) return '';
   try {
     const starter = agentStarterOf(c);
@@ -264,6 +268,7 @@ export function agentsNowOf(c: Conversation): string {
 // The skills the model may load, listed for every kind that has the core tools; read at
 // each build of the prompt. '' with none.
 export function skillsNowOf(c: Conversation): string {
+  if (c.scope?.skills === 'none') return '';
   if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return '';
   try { return skillsBlock(skillsFinderOf(c)()); } catch { return ''; }
 }
@@ -279,10 +284,10 @@ export function turnShape(kind: ConversationKind): TurnShape {
 // chat prompt: a task's and a subagent's prompt is their work.
 export function systemPromptOf(c: Conversation): string | null {
   const cfg = c.deps.config();
-  const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises(), childrenBlock(c)) : undefined;
+  const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), drops(c, 'memory') ? '' : c.memoryBlock(), c.plan.snapshot(), drops(c, 'summary') ? '' : c.summary, c.plan.promises(), drops(c, 'children') ? '' : childrenBlock(c)) : undefined;
   if (!sysParts) return null;
   if (c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
-  return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), runInstructionsBlock(c.kind === 'session' ? c.task : ''), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+  return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: drops(c, 'summary') ? '' : summaryBlock(c.summary) }, [drops(c, 'agents-md') ? '' : projectBlock(c.project), runInstructionsBlock(c.kind === 'session' ? c.task : ''), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
 }
 
 // The bounce a claim with no verdict under it takes: the rule named, and the two-shelf
@@ -456,7 +461,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // The screens are read first, then the memory (reading it may say a note).
   // A worker reads no screens and no memory: its prompt is the task, the project's
   // instructions after it (`TurnShape.system`).
-  const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises(), childrenBlock(c)) : undefined;
+  const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), drops(c, 'memory') ? '' : c.memoryBlock(), c.plan.snapshot(), drops(c, 'summary') ? '' : c.summary, c.plan.promises(), drops(c, 'children') ? '' : childrenBlock(c)) : undefined;
   if (sysParts && c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
   // A pipeline's standing instructions (its agent file) ride every round's system prompt,
   // as a subagent's task does; a chat has none.
@@ -468,14 +473,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // message began are in the next round's prompt. An unchanged block is the same bytes, so
   // a round without a change keeps the cached prefix.
   const chatSystem = (parts: ReturnType<typeof systemParts>, fresh: boolean) =>
-    joinSystem(fresh ? { ...parts, screens: c.screensBlock(), summary: summaryBlock(c.summary), children: childrenBlock(c) } : parts, [projectBlock(c.project), runBlock, agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+    joinSystem(fresh ? { ...parts, screens: c.screensBlock(), summary: drops(c, 'summary') ? '' : summaryBlock(c.summary), children: drops(c, 'children') ? '' : childrenBlock(c) } : parts, [drops(c, 'agents-md') ? '' : projectBlock(c.project), runBlock, agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n'));
   // A subagent's head is read at every build of its prompt: its memory block and its live
   // children are as they are before each round. Its task is the one it was given, whatever
   // the message of this turn says.
-  const subagentHead = () => shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, c.memoryBlock(), childrenBlock(c), languageDirective()].filter(Boolean).join('\n\n') : '';
+  const subagentHead = () => shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, drops(c, 'memory') ? '' : c.memoryBlock(), drops(c, 'children') ? '' : childrenBlock(c), languageDirective()].filter(Boolean).join('\n\n') : '';
   const workerSystem = () => shape.system === 'subagent'
-    ? [subagentHead(), projectBlock(c.project), agentsNow(), skillsNowOf(c), summaryBlock(c.summary)].filter(Boolean).join('\n\n')
-    : [workerPrompt(c.task || q), projectBlock(c.project), agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n');
+    ? [subagentHead(), drops(c, 'agents-md') ? '' : projectBlock(c.project), agentsNow(), skillsNowOf(c), drops(c, 'summary') ? '' : summaryBlock(c.summary)].filter(Boolean).join('\n\n')
+    : [workerPrompt(c.task || q), drops(c, 'agents-md') ? '' : projectBlock(c.project), agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n');
   const sys = sysParts ? chatSystem(sysParts, false) : workerSystem();
   // DISPLAY source vs LLM role are split: a background result stays role 'bg'
   // on screen and in the kept history (it is NOT the person's own message), while

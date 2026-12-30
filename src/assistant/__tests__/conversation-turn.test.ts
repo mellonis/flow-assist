@@ -5,18 +5,24 @@ import path from 'node:path';
 import { Conversation } from '../conversation.ts';
 import { FRAME_NOTE, foldIntoHandoff, retryWait, subagentPrompt, workerPrompt } from '../conversation-turn.ts';
 import { retryClock, type RetryInfo } from '../llm-retry.ts';
-import { STOPPED_TURN } from '../system-prompt.ts';
+import { STOPPED_TURN, languageDirective } from '../system-prompt.ts';
 import { readJournal } from '../journal.ts';
 import { journalPath } from '../sessions.ts';
 import { firstStart } from '../memory-trust.ts';
-import { workspaceRoot } from '../workspace.ts';
+import { workspaceDir, workspaceRoot } from '../workspace.ts';
 import { HANDOFF_NOTE, RESUMED_NOTE } from '../compaction.js';
 import type { ConversationEvent } from '../conversation-types.ts';
+import { agentTrustPath, skillKeyOf } from '../agent-trust.ts';
+import { addFact } from '../memory-store.ts';
+import { findSkills } from '../skill-find.ts';
+import { BARE_SCOPE, GLOBAL_SCOPE, type ResolvedScope } from '../scope-resolve.ts';
+import { SKILL_TOOL } from '../skill-file.ts';
 import { ScriptedModel, handoff } from '../../__tests__/helpers/scripted';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation';
 import { fakeDeps, resultItem } from './conversation-deps.ts';
 
-afterEach(() => closeRigs());
+const cleanups: (() => void)[] = [];
+afterEach(() => { for (const f of cleanups.splice(0)) f(); closeRigs(); });
 
 const answering = (text: string) => (async (_wire: unknown, o: Record<string, any>) => {
   o.onLive?.(text);
@@ -589,4 +595,129 @@ test('an explicit compact leaves the note behind', async () => {
   const system = String(rig.messages(2).find((m) => m.role === 'system')?.content ?? '');
   expect(system).toContain('HANDED-OFF');
   expect(system).toContain(HANDOFF_NOTE);
+});
+
+// ── a scope's dropped prompt parts and skills mode reach the child's prompt ─────
+const scopeOf = (over: Partial<ResolvedScope> = {}): ResolvedScope => ({ ...GLOBAL_SCOPE, ...over });
+const put = (file: string, text: string): void => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+const MARKERS = {
+  'agents-md': '## Project instructions',
+  memory: '## Your memory',
+  'agents-list': 'Agents found that you cannot start yet',
+  children: '## Your live children',
+  summary: 'SCOPE-SUMMARY-TEXT',
+  skills: 'Skills you can load into this conversation',
+} as const;
+
+function scopeWorld() {
+  const seen: { system: string; withholdTools?: readonly string[] }[] = [];
+  const deps = fakeDeps({
+    chatLLM: (async (_wire: unknown[], o: Record<string, any>) => {
+      seen.push({
+        system: typeof o.systemPrompt === 'function' ? String(o.systemPrompt() ?? '') : '',
+        ...(o.withholdTools ? { withholdTools: o.withholdTools as readonly string[] } : {}),
+      });
+      o.onLiveCommit?.('ok', true);
+      return { content: 'ok', transcript: [{ role: 'assistant', content: 'ok' }], toolRuns: [] };
+    }) as never,
+  });
+  // A child's result lands in the session without starting a follow-up turn there.
+  (deps.config().ai as Record<string, unknown>).backgroundFollowUp = false;
+  const root = (deps.config().shell as { roots: string[] }).roots[0]!;
+  put(path.join(root, 'AGENTS.md'), 'SCOPE-PROJECT-BLOCK\n');
+  put(path.join(root, '.flow-assist', 'agents', 'helper.md'), '---\ndescription: helper agent\n---\nDo the helper thing.\n');
+  put(path.join(root, '.flow-assist', 'skills', 'demo', 'SKILL.md'), '---\ndescription: demo skill\n---\nDEMO-BODY\n');
+  // The project skill is offered only while its directory hash is recorded.
+  const skill = findSkills({ config: deps.config(), cwd: root }).skills[0]!;
+  const trustFile = agentTrustPath();
+  let before: string | null = null;
+  try { before = fs.readFileSync(trustFile, 'utf8'); } catch { /* none */ }
+  cleanups.push(() => { if (before === null) fs.rmSync(trustFile, { force: true }); else fs.writeFileSync(trustFile, before); });
+  let prior: { files?: Record<string, unknown> } = {};
+  try { prior = JSON.parse(before ?? '{}') as { files?: Record<string, unknown> }; } catch { prior = {}; }
+  fs.mkdirSync(path.dirname(trustFile), { recursive: true });
+  fs.writeFileSync(trustFile, JSON.stringify({ ...prior, files: { ...(prior.files ?? {}), [skillKeyOf(skill)]: skill.hash } }));
+  addFact(workspaceDir(workspaceRoot(deps.config()), null), { text: 'SCOPE-MEMORY-BLOCK' });
+  const parent = Conversation.fresh(deps, { kind: 'session', policy: { kind: 'ask' } });
+  return { deps, parent, seen };
+}
+
+async function scopedChild(w: ReturnType<typeof scopeWorld>, opts: { scope?: ResolvedScope; withGrandchild?: boolean } = {}) {
+  const started = w.parent.startChild({
+    kind: 'subagent', label: 'scoped', prompt: 'SCOPE-TASK-TEXT', by: 'model',
+    summary: 'SCOPE-SUMMARY-TEXT',
+    ...(opts.scope ? { scope: opts.scope } : {}),
+  }, 'j-scope');
+  if ('refused' in started) throw new Error(`refused: ${started.refused}`);
+  let grand: Conversation | null = null;
+  if (opts.withGrandchild) {
+    const g = started.child.startChild({ kind: 'task', label: 'nested', prompt: 'later', by: 'model' }, 'j-grand');
+    if ('refused' in g) throw new Error(`refused: ${g.refused}`);
+    grand = g.child;
+  }
+  w.seen.length = 0;
+  await started.run();
+  const got = w.seen.find((s) => s.system.includes(subagentPrompt('SCOPE-TASK-TEXT'))) ?? w.seen.at(-1)!;
+  started.child.close('exit');
+  grand?.close('exit');
+  return got;
+}
+
+test('a scope with drop: all leaves the child its work prompt, its frame note and the language anchor, and none of the dropped blocks', async () => {
+  const w = scopeWorld();
+  const control = await scopedChild(w, { scope: GLOBAL_SCOPE, withGrandchild: true });
+  for (const marker of Object.values(MARKERS)) expect(control.system).toContain(marker);
+  const bare = await scopedChild(w, { scope: BARE_SCOPE, withGrandchild: true });
+  for (const marker of Object.values(MARKERS)) expect(bare.system).not.toContain(marker);
+  expect(bare.system).toContain(subagentPrompt('SCOPE-TASK-TEXT'));
+  expect(bare.system).toContain(FRAME_NOTE);
+  expect(bare.system).toContain(languageDirective());
+});
+
+test('drop: [agents-md] removes projectBlock only — the work prompt, the frame note and the language note stay', async () => {
+  const w = scopeWorld();
+  const control = await scopedChild(w, { scope: GLOBAL_SCOPE, withGrandchild: true });
+  for (const marker of Object.values(MARKERS)) expect(control.system).toContain(marker);
+  const dropped = await scopedChild(w, { scope: scopeOf({ name: 'no-md', drop: ['agents-md'] }), withGrandchild: true });
+  expect(dropped.system).not.toContain(MARKERS['agents-md']);
+  for (const [part, marker] of Object.entries(MARKERS)) {
+    if (part !== 'agents-md') expect(dropped.system).toContain(marker);
+  }
+  expect(dropped.system).toContain(subagentPrompt('SCOPE-TASK-TEXT'));
+  expect(dropped.system).toContain(FRAME_NOTE);
+  expect(dropped.system).toContain(languageDirective());
+});
+
+test('each dropped part removes exactly its own block', async () => {
+  const w = scopeWorld();
+  for (const part of ['memory', 'agents-list', 'children', 'summary'] as const) {
+    const got = await scopedChild(w, { scope: scopeOf({ name: `drop-${part}`, drop: [part] }), withGrandchild: true });
+    expect(got.system).not.toContain(MARKERS[part]);
+    for (const [other, marker] of Object.entries(MARKERS)) {
+      if (other !== part) expect(got.system).toContain(marker);
+    }
+  }
+});
+
+test('skills: none removes the skill index and withholds the skill tool; listed and preload keep the index', async () => {
+  const w = scopeWorld();
+  const none = await scopedChild(w, { scope: scopeOf({ name: 'none', skills: 'none' }) });
+  expect(none.system).not.toContain(MARKERS.skills);
+  expect(none.withholdTools).toContain(SKILL_TOOL);
+  const listed = await scopedChild(w, { scope: scopeOf({ name: 'listed', skills: 'listed' }) });
+  expect(listed.system).toContain(MARKERS.skills);
+  expect(listed.withholdTools).not.toContain(SKILL_TOOL);
+  const preload = await scopedChild(w, { scope: scopeOf({ name: 'preload', skills: 'preload' }) });
+  expect(preload.system).toContain(MARKERS.skills);
+  expect(preload.withholdTools).not.toContain(SKILL_TOOL);
+});
+
+test('a child with no scope and one under global produce the same prompt byte for byte', async () => {
+  const w = scopeWorld();
+  const plain = await scopedChild(w);
+  const global = await scopedChild(w, { scope: GLOBAL_SCOPE });
+  expect(global.system).toBe(plain.system);
+  expect(global.withholdTools).toEqual(plain.withholdTools);
+  expect(plain.system).toContain(MARKERS['agents-md']);
+  expect(plain.system).toContain(MARKERS.skills);
 });

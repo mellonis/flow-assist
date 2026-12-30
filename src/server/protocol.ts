@@ -705,6 +705,9 @@ export interface StartChildSpec {
   // The auto mode set over the inherited one before the first turn (`--auto`, an agent
   // file's cap); null keeps the parent's.
   autoMode?: import('../assistant/auto.js').AutoMode | null;
+  // The resolved scope the child runs under, picked by the chat that starts it from the
+  // agent file's `scope:`.
+  scope?: import('../assistant/scope-resolve.js').ResolvedScope;
 }
 
 // What starting a child did: the node its later messages and its stop name, or a refusal

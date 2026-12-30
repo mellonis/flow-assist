@@ -224,6 +224,47 @@ test('a built-in scope resolves with no file at all: global allows every tool an
   expect(plan.toolGroups).toBeNull();
 });
 
+test('the scope\'s skills mode decides whether the file\'s skills preload: preload as today, listed and none skip it', () => {
+  const scopes = scopesWith({
+    listed: scopeDoc('include: global\nskills: listed\n'),
+    none: scopeDoc('include: global\nskills: none\n'),
+    withIt: scopeDoc('include: global\nskills: preload\n'),
+  });
+  const alpha = { id: 'alpha', source: 'person', path: '/x/alpha/SKILL.md', hash: 'h' };
+  const withSkills = { ...agent('a', 'd', 'plugin'), skills: ['alpha'] };
+  const run = (scope?: string) => {
+    const calls: string[][] = [];
+    const plan = planFor({ ...withSkills, ...(scope ? { scope } : {}) }, {
+      scopes,
+      preload: (names, agentId) => { calls.push([...names]); return { ok: true, skills: [alpha], text: `PRELOAD-TEXT ${agentId}` }; },
+    });
+    if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+    return { plan, calls };
+  };
+  const plain = run();
+  expect(plain.calls).toEqual([['alpha']]);
+  expect(plain.plan.skills).toEqual([alpha]);
+  expect(plain.plan.note).toBe('@a: skills preloaded — alpha');
+  expect(plain.plan.prompt).toContain('PRELOAD-TEXT a');
+  expect(plain.plan.head).not.toContain('PRELOAD-TEXT');
+  // `global` and an explicit `preload` mode are today's behaviour.
+  for (const name of ['global', 'withIt']) {
+    const kept = run(name);
+    expect(kept.calls).toEqual([['alpha']]);
+    expect(kept.plan.skills).toEqual([alpha]);
+    expect(kept.plan.note).toBe('@a: skills preloaded — alpha');
+    expect(kept.plan.prompt).toContain('PRELOAD-TEXT a');
+  }
+  for (const name of ['listed', 'none']) {
+    const skipped = run(name);
+    expect(skipped.calls).toEqual([]);
+    expect(skipped.plan.skills).toEqual([]);
+    expect(skipped.plan.note).toBe('');
+    expect(skipped.plan.prompt).not.toContain('PRELOAD-TEXT');
+    expect(skipped.plan.head).not.toContain('PRELOAD-TEXT');
+  }
+});
+
 test('the trust question carries the writes of its file — the loudest grant the person is consenting to', () => {
   expect(agentTrustRequest({ ...agent('a', 'd', 'project'), writes: 'allow' }, 'a', 'reads', false).line).toContain('writes: allow');
   expect(agentTrustRequest({ ...agent('b', 'd', 'project'), writes: 'deny' }, 'b', 'reads', false).line).toContain('writes: deny');

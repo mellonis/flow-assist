@@ -6,8 +6,8 @@ import { agentKey, agentTrusted, standingNow, type AgentStanding, type Recorded 
 import { fillPrompt, paramsText } from './agent-file.js';
 import { resolveAgent, type FoundAgent, type FoundAgents } from './agent-find.js';
 import { agentRef, agentToolGroups, leashOf } from './agent-start.js';
-import { resolveScope, scopeChainHashes, scopeChainOf, type ResolvedScope } from './scope-resolve.js';
-import { resolveScopeName, type FoundScopes } from './scope-find.js';
+import { resolveAgentScope, scopeChainHashes, scopeChainOf, type ResolvedScope } from './scope-resolve.js';
+import type { FoundScopes } from './scope-find.js';
 import { roleStart } from './model-roles.js';
 import type { AutoMode } from './auto.js';
 import type { AgentRef, TaskWrites } from './conversation-types.js';
@@ -67,16 +67,10 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   if (agent.scope) {
     const scopes = starter.scopes?.();
     if (!scopes) return { ok: false, message: `subagent: @${id} names scope "${agent.scope}", which is not found here` };
-    const named = resolveScopeName(agent.scope, scopes);
-    if (!named.ok) {
-      return { ok: false, message: named.reason === 'unknown'
-        ? `subagent: @${id} names scope "${agent.scope}", which is not found here`
-        : `subagent: @${id} names scope "${agent.scope}": ${named.message}` };
-    }
-    const resolved = resolveScope(named.scope.id, scopes);
-    if (!resolved.ok) return { ok: false, message: `subagent: @${id} names scope "${agent.scope}": ${resolved.message}` };
+    const resolved = resolveAgentScope(agent.scope, scopes);
+    if (!resolved.ok) return { ok: false, message: `subagent: @${id} ${resolved.message}` };
     scope = resolved.scope;
-    chain = scopeChainHashes(named.scope.id, scopes);
+    chain = scopeChainHashes(agent.scope, scopes);
   }
   // The record covers the agent file and every scope file its chain stands on: a start
   // is trusted only while both are the ones the person started.
@@ -97,7 +91,8 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   const missing = agent.params.filter((p) => !p.optional && !(Object.hasOwn(values, p.name) ? values[p.name]! : '').trim()).map((p) => p.name);
   if (missing.length) return { ok: false, message: `subagent: @${id} needs ${missing.join(', ')}` };
   const extra = call.prompt.trim();
-  const loaded: Preload = agent.skills.length ? (starter.preload ? starter.preload(agent.skills, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
+  const wantsPreload = !scope || scope.skills === 'preload';
+  const loaded: Preload = agent.skills.length && wantsPreload ? (starter.preload ? starter.preload(agent.skills, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { ok: false, message: `subagent: ${loaded.message}` };
   const filled = fillPrompt(agent, values);
   const body = withPreload(filled, loaded.text);

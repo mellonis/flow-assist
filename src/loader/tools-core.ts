@@ -986,7 +986,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const mapped = taskWritesOf(args);
         if (mapped.writes === 'error') throw new Error(`subagent: ${mapped.note}`);
         const writes: TaskWrites = named ? named.writes : mapped.writes;
-        const scheduled = scheduleChild({ kind: 'task', label, prompt: task, by: 'model', writes, ...(started.model ? { model: started.model } : {}), ...(named ? { agent: named.agent, ...(named.toolGroups ? { toolGroups: named.toolGroups } : {}), ...(named.skills.length ? { skills: named.skills, head: named.head } : {}) } : {}) }, ms, {
+        const scheduled = scheduleChild({ kind: 'task', label, prompt: task, by: 'model', writes, ...(started.model ? { model: started.model } : {}), ...(named ? { agent: named.agent, ...(named.toolGroups ? { toolGroups: named.toolGroups } : {}), ...(named.skills.length ? { skills: named.skills, head: named.head } : {}), ...(named.scope ? { scope: named.scope } : {}) } : {}) }, ms, {
           startChild: (spec) => startChild.call(c, spec), slots, showMessage: c.showMessage, pushLog: c.pushLog, notify: c.notify,
         });
         if ('refused' in scheduled) return scheduled.refused;

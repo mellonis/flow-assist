@@ -2,6 +2,7 @@
 // runs, what the chat is told, and what a conversation needs from the host and the chat.
 import { randomBytes } from 'node:crypto';
 import type { PreloadedSkill } from './agent-skills.js';
+import type { ResolvedScope } from './scope-resolve.js';
 import type { AgentOpts, AgentResult, ChatMessage } from './agent.js';
 import type { ChildSlots } from './registry.js';
 import type { JobKilledBy, JobSpec, ShellJob, ShellJobs } from './shell-job.js';
@@ -339,13 +340,15 @@ export type OutcomeInput = Omit<Outcome, 'at'>;
 // `skills`: the skills of the agent file already in `prompt`; the first message carries their ids as a mark, and a `skill-load` line records each. `head`: the prompt without the skills' text, which rides the child's system prompt in place of `prompt` (the bodies are sent once, in the first message).
 // `model`: the model id the child runs, resolved from its role at the start (absent: the
 // conversation's own).
+// `scope`: the resolved scope the child runs under — its prompt parts and skills mode; absent:
+// the conversation's own shape, with no scope.
 export interface AgentRef { id: string; source: 'project' | 'person' | 'plugin'; path: string; hash: string }
 // What a child may change, as a capability: `'allow'` runs each write the auto mode with
 // `shell.autoRun` answers — not `config_set`, an unlisted `web_fetch` or a plugin's
 // `run_command` — and says it in the log, `'ask'` waits for the person's yes on each,
 // `'deny'` declines every write.
 export type TaskWrites = 'allow' | 'ask' | 'deny';
-export interface ChildSpec { kind: 'task' | 'subagent'; label: string; prompt: string; by: 'model' | 'person'; summary?: string; writes?: TaskWrites; agent?: AgentRef; toolGroups?: readonly string[]; skills?: readonly PreloadedSkill[]; head?: string; model?: string }
+export interface ChildSpec { kind: 'task' | 'subagent'; label: string; prompt: string; by: 'model' | 'person'; summary?: string; writes?: TaskWrites; agent?: AgentRef; toolGroups?: readonly string[]; skills?: readonly PreloadedSkill[]; head?: string; model?: string; scope?: ResolvedScope }
 // How a child's run ended, as the tool that started it reports it.
 export interface ChildResult {
   outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed';

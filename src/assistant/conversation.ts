@@ -36,6 +36,8 @@ import { formatDuration } from './duration.js';
 // without a message from the person (`ai.leftMaxWakes` overrides it).
 export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
+import { SKILL_TOOL } from './skill-file.js';
+import type { ResolvedScope } from './scope-resolve.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
 import { resultData, type JournalOwn } from './tool-results.js';
@@ -271,6 +273,9 @@ export class Conversation {
   // tool groups it may use besides the core group (null: every group).
   agent: AgentRef | null = null;
   toolGroups: readonly string[] | null = null;
+  // The resolved scope a child runs under (its dropped prompt parts and skills mode), copied
+  // from its ChildSpec at the start; null — the conversation's own shape, with no scope.
+  scope: ResolvedScope | null = null;
   // Images (src/assistant/images.ts): what each `[Image #N]` of this conversation stands
   // for, and the last N given out. The conversation's, like the plan: saved with the
   // session, emptied by /clear. The TEXT decides what a message sends — the tokens in it
@@ -1633,7 +1638,7 @@ export class Conversation {
       // whose writes are `deny` is offered no write tools as well (`WRITE_TOOLS_WITHHELD`),
       // whatever its groups hold.
       // The tool groups a child may use bind its own turns and the runs its tools start.
-      chatLLM: (m, o) => this.deps.chatLLM(m, { ...o, withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(o?.withholdTools ?? [])])], ...(child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}) }),
+      chatLLM: (m, o) => this.deps.chatLLM(m, { ...o, withholdTools: [...new Set([...turnShape(spec.kind).withholdTools, ...(writes === 'deny' ? WRITE_TOOLS_WITHHELD : []), ...(spec.scope?.skills === 'none' ? [SKILL_TOOL] : []), ...(o?.withholdTools ?? [])])], ...(child.toolGroups ? { allowGroups: o?.allowGroups ? o.allowGroups.filter((g) => child.toolGroups!.includes(g)) : child.toolGroups } : {}) }),
     };
     const child = new Conversation(deps, { kind: spec.kind, policy });
     child.parent = this;
@@ -1653,6 +1658,7 @@ export class Conversation {
     // The allow-list is inherited: a child of a conversation that has one gets it, and the
     // intersection when it names its own.
     child.toolGroups = this.toolGroups && spec.toolGroups ? spec.toolGroups.filter((g) => this.toolGroups!.includes(g)) : (spec.toolGroups ?? this.toolGroups);
+    child.scope = spec.scope ?? null;
     // The summary handed over is the start of the subagent's own: it rides every round's
     // system prompt, and a compaction of a long run folds it into the next one.
     if (spec.kind === 'subagent' && spec.summary) child.summary = spec.summary;
@@ -2919,7 +2925,7 @@ export class Conversation {
       // The tools the next request will CARRY — with tools on demand, the core ones,
       // what was loaded and the index; not every tool there is.
       // The history as it goes out: a stubbed item counts as its stub, not its content.
-      { system: [baseStatic(cfg), this.screensBlock(), projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.memoryBlock(false), plan: planBlock(this.plan.snapshot(), this.plan.promises()), summary: summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
+      { system: [baseStatic(cfg), this.screensBlock(), this.scope?.drop.includes('agents-md') ? '' : projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.scope?.drop.includes('memory') ? '' : this.memoryBlock(false), plan: planBlock(this.plan.snapshot(), this.plan.promises()), summary: this.scope?.drop.includes('summary') ? '' : summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
       this.contextWindow(),
       u ? u.promptTokens + u.completionTokens : undefined,
     );

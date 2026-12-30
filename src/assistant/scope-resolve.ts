@@ -212,6 +212,23 @@ export function resolveScope(id: string, found: FoundScopes, opts: { seen?: read
   return { ok: true, scope: finalize(name, r.state) };
 }
 
+// The scope an agent file's `scope:` names, resolved as of now: the name first (a built-in,
+// the exact name, a plugin's short one), then the include chain into one flat scope. The
+// message is the clause after the `@id` a caller names the start with — a missing finder,
+// an unknown or ambiguous name, a broken file and a cycle each answer their own words.
+export function resolveAgentScope(raw: string, found: FoundScopes | undefined): { ok: true; scope: ResolvedScope } | { ok: false; message: string } {
+  if (!found) return { ok: false, message: `names scope "${raw}", which is not found here` };
+  const named = resolveScopeName(raw, found);
+  if (!named.ok) {
+    return { ok: false, message: named.reason === 'unknown'
+      ? `names scope "${raw}", which is not found here`
+      : `names scope "${raw}": ${named.message}` };
+  }
+  const resolved = resolveScope(named.scope.id, found);
+  if (!resolved.ok) return { ok: false, message: `names scope "${raw}": ${resolved.message}` };
+  return { ok: true, scope: resolved.scope };
+}
+
 // The chain an agent file's `scope:` resolves through now: the hashes its trust record
 // covers beside the agent file's own. [] when the file names no scope or no scopes were
 // found.

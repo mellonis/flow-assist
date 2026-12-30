@@ -1313,6 +1313,7 @@ export class LocalBrainClient implements BrainClient {
           ...(spec.skills ? { skills: spec.skills as never } : {}),
           ...(spec.head ? { head: spec.head } : {}),
           ...(spec.model ? { model: spec.model } : {}),
+          ...(spec.scope ? { scope: spec.scope } : {}),
         },
         0,
         {
