@@ -1,0 +1,156 @@
+import { expect, test } from 'bun:test';
+import { parseScopeFile, scopeNameOf, DROP_PARTS, SCOPE_KEYS } from '../scope-file.ts';
+
+const P = '/x/scopes/local.md';
+const errorsOf = (text: string, file = P) => {
+  const r = parseScopeFile(file, text);
+  if (r.ok) throw new Error('parsed');
+  return r.errors;
+};
+
+test('a full valid scope file carries every key', () => {
+  const r = parseScopeFile(P, `---
+description: a small local scope
+include: global, base
+exclude: close_tab, agents-md
+tools: read_file, search, notes:card
+skills: preload
+drop: agents-md, memory
+model: fast
+auto: reads
+writes: ask
+---
+`, { kind: 'project' });
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope).toMatchObject({
+    name: 'local',
+    description: 'a small local scope',
+    include: ['global', 'base'],
+    exclude: ['close_tab', 'agents-md'],
+    tools: ['read_file', 'search', 'notes:card'],
+    skills: 'preload',
+    drop: ['agents-md', 'memory'],
+    model: 'fast',
+    auto: 'reads',
+    writes: 'ask',
+    path: P,
+    source: { kind: 'project' },
+  });
+  expect(r.scope.hash).toMatch(/^[0-9a-f]{64}$/);
+});
+
+test('a minimal scope omits every optional key', () => {
+  const r = parseScopeFile(P, '---\ninclude: global\n---\n');
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope).toMatchObject({ name: 'local', include: ['global'], exclude: [], tools: null, skills: null, drop: null });
+  expect(r.scope.model).toBeUndefined();
+  expect(r.scope.auto).toBeNull();
+  expect(r.scope.writes).toBeNull();
+});
+
+test('an unknown key names the keys there are', () => {
+  const e = errorsOf('---\nrole: x\n---\n');
+  expect(e).toHaveLength(1);
+  expect(e[0]!.line).toBe(2);
+  expect(e[0]!.message).toContain('unknown key "role"');
+  expect(e[0]!.message).toContain('the keys are');
+  for (const k of SCOPE_KEYS) expect(e[0]!.message).toContain(k);
+});
+
+test('a duplicate key names the first line', () => {
+  const e = errorsOf('---\ninclude: global\ntools: a\ninclude: bare\n---\n');
+  expect(e[0]!.line).toBe(4);
+  expect(e[0]!.message).toContain('duplicate key "include"');
+  expect(e[0]!.message).toContain('line 2');
+});
+
+test('an unclosed or missing header is refused', () => {
+  expect(errorsOf('include: global\n---\n')[0]!.message).toContain('does not start with a header');
+  expect(errorsOf('---\ninclude: global\n')[0]!.message).toContain('not closed');
+});
+
+test('a bad skills mode names the three', () => {
+  const e = errorsOf('---\nskills: maybe\n---\n');
+  expect(e[0]!.message).toContain('skills is «maybe»');
+  expect(e[0]!.message).toContain('none, listed or preload');
+});
+
+test('drop takes `all` or a comma list of the parts', () => {
+  const all = parseScopeFile(P, '---\ndrop: all\n---\n');
+  expect(all.ok && all.scope.drop).toBe('all');
+  const list = parseScopeFile(P, '---\ndrop: agents-md, children\n---\n');
+  expect(list.ok && list.scope.drop).toEqual(['agents-md', 'children']);
+  const bad = errorsOf('---\ndrop: agents-md, nope\n---\n');
+  expect(bad[0]!.message).toContain('drop is «nope»');
+  expect(bad[0]!.message).toContain('all');
+  for (const p of DROP_PARTS) expect(bad[0]!.message).toContain(p);
+});
+
+test('a scope file name is letters, digits and - only', () => {
+  const e = errorsOf('---\ninclude: global\n---\n', '/x/scopes/bad_name.md');
+  expect(e[0]!.message).toContain('is not a scope name');
+  expect(scopeNameOf('/x/scopes/a/b.md')).toBe('b');
+  expect(scopeNameOf('/x/scopes/local.md')).toBe('local');
+  expect(scopeNameOf('/x/scopes/local.txt')).toBeNull();
+});
+
+test('include takes a plain name or plugin/name and refuses a repeat', () => {
+  const ok = parseScopeFile(P, '---\ninclude: base, repo/notes\n---\n');
+  expect(ok.ok).toBe(true);
+  if (!ok.ok) return;
+  expect(ok.scope.include).toEqual(['base', 'repo/notes']);
+  const twice = errorsOf('---\ninclude: base, base\n---\n');
+  expect(twice[0]!.message).toContain('included twice');
+  const bad = errorsOf('---\ninclude: a b\n---\n');
+  expect(bad[0]!.message).toContain('malformed scope name');
+});
+
+test('exclude takes a tool name or a prompt part', () => {
+  const ok = parseScopeFile(P, '---\nexclude: close_tab, memory\n---\n');
+  expect(ok.ok).toBe(true);
+  const bad = errorsOf('---\nexclude: repo/read_file\n---\n');
+  expect(bad[0]!.message).toContain('malformed exclude');
+});
+
+test('tools take a tool name as the model sees it — bare or plugin:name, never a slash', () => {
+  const ok = parseScopeFile(P, '---\ntools: read_file, todo\n---\n');
+  expect(ok.ok).toBe(true);
+  if (!ok.ok) return;
+  expect(ok.scope.tools).toEqual(['read_file', 'todo']);
+  const bad = errorsOf('---\ntools: repo/read_file\n---\n');
+  expect(bad[0]!.message).toContain('malformed tool name');
+});
+
+test('a tools value that is empty or only spaces is an empty list, not an error', () => {
+  const empty = parseScopeFile(P, '---\ntools:\n---\n');
+  expect(empty.ok).toBe(true);
+  if (!empty.ok) return;
+  expect(empty.scope.tools).toEqual([]);
+  const spaces = parseScopeFile(P, '---\ntools:    \n---\n');
+  expect(spaces.ok).toBe(true);
+});
+
+test('model takes a class or a provider ref; an empty one is an error', () => {
+  const cls = parseScopeFile(P, '---\nmodel: fast\n---\n');
+  expect(cls.ok && cls.scope.model).toBe('fast');
+  const ref = parseScopeFile(P, '---\nmodel: ollama/llama3\n---\n');
+  expect(ref.ok && ref.scope.model).toBe('ollama/llama3');
+  const empty = errorsOf('---\nmodel:\n---\n');
+  expect(empty[0]!.message).toContain('model is empty');
+});
+
+test('auto and writes take their three values and nothing else', () => {
+  const ok = parseScopeFile(P, '---\nauto: all\nwrites: deny\n---\n');
+  expect(ok.ok && ok.scope.auto).toBe('all');
+  expect(ok.ok && ok.scope.writes).toBe('deny');
+  expect(errorsOf('---\nauto: maybe\n---\n')[0]!.message).toContain('auto is «maybe»');
+  expect(errorsOf('---\nwrites: maybe\n---\n')[0]!.message).toContain('writes is «maybe»');
+});
+
+test('a malformed line names its line', () => {
+  const e = errorsOf('---\nnot a key value line\n---\n');
+  expect(e[0]!.line).toBe(2);
+  expect(e[0]!.message).toContain('expected "key: value"');
+});
