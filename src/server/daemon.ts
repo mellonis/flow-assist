@@ -42,6 +42,7 @@ import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.js';
+import { migrateSchedulesRegistry, registryMigrationDue } from '../assistant/schedule-migrate.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
@@ -1934,6 +1935,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     }).catch((e) => {
       console.error(redactSecrets(`pipelineRecover: ${e instanceof Error ? e.message : String(e)}`));
     });
+    // The one-time migration out of the old schedules registry runs before the first tick:
+    // the entries it writes are the ones the tick reads. It runs only while no mark exists
+    // and the registry file is there; a refused pass says so and leaves the mark unwritten.
+    if (registryMigrationDue()) {
+      const migrated = migrateSchedulesRegistry(Date.now());
+      if (!migrated.ok) console.error(redactSecrets(`schedules: migration: ${migrated.message}`));
+      else if (migrated.entries > 0) console.error(`schedules: migrated ${migrated.entries} entry(ies) from the registry, ${migrated.definitions} definition(s)`);
+    }
     runScheduleTick();
     scheduleTimer = setInterval(runScheduleTick, SCHEDULE_TICK_MS);
     (scheduleTimer as unknown as { unref?(): void }).unref?.();

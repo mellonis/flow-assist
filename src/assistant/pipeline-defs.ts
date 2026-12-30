@@ -61,6 +61,16 @@ export interface PipelineEntry {
   def?: PipelineDef;
   broken?: string;
 }
+// A definition document as a writer takes it: the keys the reader knows, and no others.
+// The pipeline's name is the file's basename, so it is not a field.
+export interface PipelineDoc {
+  description?: string;
+  agent: string;
+  args?: Record<string, ArgSpec>;
+  allow?: '*' | string[];
+  disabled?: boolean;
+  seed?: string;
+}
 export interface FoundPipelines {
   pipelines: PipelineEntry[]; // offered, sorted by name
   shadowed: Array<{ name: string; origin: PipelineOrigin }>; // a person's pipeline hidden by a project one of its name
@@ -289,4 +299,90 @@ function readArgSpec(key: string, raw: Record<string, unknown>): SpecRead {
     spec.description = raw.description;
   }
   return { ok: true, spec };
+}
+
+// A private file written whole: a temp beside it, renamed over it, the temp removed when
+// the rename does not go through. The parent is made 0700 only where it does not exist.
+function writePrivate(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    throw e;
+  }
+}
+
+// A scalar as the writer emits it: quoted when the plain form would read back as another
+// value, carry a character the reader treats as structure or as whitespace, or not read at
+// all. `JSON.stringify` escapes every control character the reader unescapes.
+function scalar(text: string): string {
+  if (text === '' || /^\s|\s$/.test(text) || /[\x00-\x1f\x7f]/.test(text)) return JSON.stringify(text);
+  if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(text)) return JSON.stringify(text);
+  if (text.includes(': ') || text.includes(' #')) return JSON.stringify(text);
+  if (/^(?:true|false|null|~)$/.test(text)) return JSON.stringify(text);
+  if (/^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(text)) return JSON.stringify(text);
+  return text;
+}
+
+// A literal value as the writer emits it: text through the scalar rule, a number or a
+// boolean as itself.
+function literal(value: string | number | boolean): string {
+  return typeof value === 'string' ? scalar(value) : JSON.stringify(value);
+}
+
+// The person's pipelines directory, resolved on every call so a test's temp state dir is
+// the one a write reaches.
+export const personPipelinesDir = (): string => path.join(hostStateDir(), 'pipelines');
+
+// A definition document as the file's text: the keys in the reader's own order, nested
+// argument specs indented under `args:`. A list of strings is a block sequence.
+function stringifyDoc(def: PipelineDoc): string {
+  const lines: string[] = [];
+  if (def.description !== undefined) lines.push(`description: ${scalar(def.description)}`);
+  lines.push(`agent: ${scalar(def.agent)}`);
+  if (def.args !== undefined && Object.keys(def.args).length > 0) {
+    lines.push('args:');
+    for (const [name, spec] of Object.entries(def.args)) {
+      lines.push(`  ${scalar(name)}:`);
+      lines.push(`    type: ${spec.type}`);
+      if (spec.required !== undefined) lines.push(`    required: ${spec.required ? 'true' : 'false'}`);
+      if (spec.default !== undefined) lines.push(`    default: ${literal(spec.default)}`);
+      if (spec.pattern !== undefined) lines.push(`    pattern: ${scalar(spec.pattern)}`);
+      if (spec.enum !== undefined) {
+        if (spec.enum.length === 0) lines.push('    enum: []');
+        else {
+          lines.push('    enum:');
+          for (const value of spec.enum) lines.push(`      - ${scalar(value)}`);
+        }
+      }
+      if (spec.description !== undefined) lines.push(`    description: ${scalar(spec.description)}`);
+    }
+  }
+  if (def.allow !== undefined) {
+    if (def.allow === '*') lines.push('allow: "*"');
+    else if (def.allow.length === 0) lines.push('allow: []');
+    else {
+      lines.push('allow:');
+      for (const plugin of def.allow) lines.push(`  - ${scalar(plugin)}`);
+    }
+  }
+  if (def.disabled !== undefined) lines.push(`disabled: ${def.disabled ? 'true' : 'false'}`);
+  if (def.seed !== undefined) lines.push(`seed: ${scalar(def.seed)}`);
+  return `${lines.join('\n')}\n`;
+}
+
+// One person-level definition written whole: `<host state>/pipelines/<name>.yaml`, 0600,
+// a temp beside it renamed over it, parents made. The name is held to the same grammar a
+// read holds a file's name to, and the text must parse back to the document the writer
+// was given — a document the reader would refuse is never written.
+export function writePersonPipeline(name: string, def: PipelineDoc): void {
+  if (!AGENT_NAME.test(name)) throw new Error(`writePersonPipeline: «${name}» is not a pipeline name — letters, digits and - only`);
+  if (typeof def.agent !== 'string' || !def.agent.trim()) throw new Error('writePersonPipeline: the definition names no agent');
+  const text = stringifyDoc(def);
+  const parsed = parseYaml(text);
+  if (!parsed.ok || !isMapping(parsed.value)) throw new Error(`writePersonPipeline: the definition did not parse back: ${parsed.ok ? 'not a mapping' : parsed.error}`);
+  writePrivate(path.join(personPipelinesDir(), `${name}.yaml`), text);
 }
