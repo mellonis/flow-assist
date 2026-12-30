@@ -196,7 +196,7 @@ test('the screen changing does not start a new session: the conversation continu
   expect(title(frame)).toContain('Flow Assist (scripted)');
   expect(title(frame)).not.toContain('·');
   expect(frame).not.toContain('Issue ABC-1'); // the strip is closed: the count alone
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settle(4);
   expect(ui.backend.lastFrame).toContain('Issue ABC-1');
   expect(ui.backend.lastFrame).toContain('About the board.');
@@ -218,7 +218,7 @@ test("the head strip lists the items' labels, each cut to its row", async () => 
   expect(title(ui.backend.lastFrame)).toContain('Flow Assist (scripted)');
   expect(title(ui.backend.lastFrame)).not.toContain('·');
   expect(ui.backend.lastFrame).toContain('▸ 2 screens');
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settle(4);
   expect(ui.backend.lastFrame).toContain('Board: Frontend');
   expect(ui.backend.lastFrame).toContain('Issue ABC-1');
@@ -289,7 +289,7 @@ test('a legacy chatSubject plugin still names its subject — in the title and a
   await ui.press('F');
   expect(title(ui.backend.lastFrame)).toContain('Flow Assist (scripted)');
   expect(title(ui.backend.lastFrame)).not.toContain('DOC-7');
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settle(4);
   expect(ui.backend.lastFrame).toContain('DOC-7');
   await ui.type('hi');

@@ -449,9 +449,9 @@ async function headStripScenario() {
     has: ['▸ info', '▸ 2 screens'],
     not: ['· on screen', 'Board: Frontend'],
   });
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true });
   await settle(4);
-  ui.frame('i — the head strip open: the two screens and the details', {
+  ui.frame('Ctrl+G — the head strip open: the two screens and the details', {
     has: ['▾ info', '· on screen', 'Board: Frontend', 'Board: Backend', '⏎', '· model'],
   });
   ui.app.unmount();

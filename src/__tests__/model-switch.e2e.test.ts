@@ -67,7 +67,7 @@ const ask = async (model: ScriptedModel, ui: UI, text: string) => {
 const noteOnce = async (ui: UI, text: string) => {
   if (text.startsWith('model: ')) {
     const detail = `· model  ${text.slice('model: '.length)}`;
-    if (!ui.backend.lastFrame.includes('· on screen')) await ui.press('i');
+    if (!ui.backend.lastFrame.includes('· on screen')) ui.backend.press({ name: 'g', ctrl: true }); await settle();
     await settleUntil(() => said(ui, detail) === 1);
     expect(said(ui, detail)).toBe(1);
     return;
@@ -447,7 +447,7 @@ test('a shape model with no default level is asked for its effort too', async ()
   expect(detailFg(ui, 'default (the model\'s own)', 'no thinking field')).toBe(hostColour('dark', 'chat', 'ok'));
   await ui.press('return'); // the reset row — the model's own
   await noteOnce(ui, 'effort: default');
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settleUntil(() => said(ui, '· model  shape-model') === 1);
   expect(said(ui, '· model  shape-model')).toBe(1);
   // No level is named anywhere, so the mark names the model alone — no `·`.

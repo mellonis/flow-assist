@@ -329,9 +329,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // one summary line. The chord is claimed only while the panel has rows (the chat's
     // handler): with nothing named there it is the person's. A hint names it from its
     // binding (`host.keyCap`), and `config.keys.attachPanel` moves it as `details` does.
-    // `headInfo` (`i`) folds the head strip: the rows on screen and the session's details.
-    // It acts on an empty field and no open modal, and its hint names the binding
-    // (`host.keyCap`), never a literal key.
+    // `headInfo` (Ctrl+G) folds the head strip: the rows on screen and the session's details.
+    // A chord, not a letter: a plain letter is typed into the field first. It acts on an
+    // empty field and no open modal, and its hint names the binding (`host.keyCap`).
     // The `diff*` actions are the `/diff` viewer's keyboard, over its own panel while
     // the field is empty (the chat's handler decides both — and its diff block runs
     // before `toEnd`, so `end` over a drawn panel goes to the walk's last row).
@@ -346,7 +346,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
-      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], headInfo: 'i', toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
+      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], headInfo: 'ctrl+g', toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
       btwFork: 'ctrl+f', btwCopy: 'c',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
@@ -5450,8 +5450,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // to ^r, which every hint written before it named.
               if (isKey(host.keys.details ?? [], key)) { flipAllFolds(); return true; }
               // `headInfo` — folds the head strip in place: the screens on screen and the
-              // session's details. An empty field and no open modal, like the keys above;
-              // with a draft the key is the editor's.
+              // session's details. A chord (a letter would be typed into the field), acted on
+              // an empty field and no open modal like the keys above.
               if (isKey(host.keys.headInfo ?? [], key) && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()) {
                 setHeadOpen((v) => !v);
                 host.notify();
@@ -5676,7 +5676,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (snap.project) add('project', tildePath(snap.project));
             add('shell', noted.get('shell') ?? (cwdNow() !== undefined ? tildePath(cwdNow()!) : undefined));
             add('Project instructions', noted.get('Project instructions'));
-            add('memory', noted.get('memory'));
             return out;
           })();
           const headScreens: ChatHeadScreen[] = (() => {

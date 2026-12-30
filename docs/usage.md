@@ -11,14 +11,15 @@ variable is on [config.md](config.md).
 
 At the top of the chat's conversation sits one quiet head strip that says where the
 session is — the project and the shell's directory, and for a resumed session its title
-and last time — with `▸ info` and, when the plugins report a screen, `▸ N screens`. `i`
-(`config set keys.headInfo <key>` moves it) or a click on that row unfolds the strip in
-place: `· on screen` lists what the plugins' `chatContext` reports, the current screen
-marked `▸` and each focusable row led by `⏎` (a click opens that screen — focuses the
-canvas or opens the plugin's screen; a refusal shows as a toast), and `· <label>  <value>`
-rows give the model, the project, the shell, the project's instructions and what
-`/clear` kept from the host's notes. Those notes leave the transcript once the strip
-holds them; the conversation and its journal still keep them. A chat box too short to
+and last time — with `▸ info` and, when the plugins report a screen, `▸ N screens`.
+`ctrl+g` (`config set keys.headInfo <key>` moves it) or a click on that row unfolds the
+strip in place: `· on screen` lists what the plugins' `chatContext` reports, the current
+screen marked `▸` and each focusable row led by `⏎` (a click opens that screen — focuses
+the canvas or opens the plugin's screen; a refusal shows as a toast), and
+`· <label>  <value>` rows give the model, the project, the shell and the project's
+instructions from the host's notes. Those notes leave the transcript once the strip holds
+them; the conversation and its journal still keep them. The `/clear` note stays a
+transcript row: it answers your command. A chat box too short to
 keep three transcript rows leaves the strip closed, and an open strip caps its screen
 rows to fit.
 

@@ -52,10 +52,11 @@ export function whereNote(project: string | null, shell: string | null, title = 
 }
 
 // The notes whose text belongs in the chat's head strip rather than the transcript:
-// the model in force, the project's instructions, the shell's directory and what
-// `/clear` kept. A note's prefix names the detail it is; the rest is the value, cut to
-// one short line. Newest wins per label, and the rows themselves stay in the
-// conversation and the journal.
+// the model in force, the project's instructions and the shell's directory. A note's
+// prefix names the detail it is; the rest is the value, cut to one short line. Newest
+// wins per label, and the rows themselves stay in the conversation and the journal.
+// The `/clear` note is NOT one of them: it answers the person's own command, and the
+// transcript keeps it.
 export interface HeadDetail { label: string; value: string }
 export interface HeadNotes<T> { visible: T[]; details: HeadDetail[] }
 export const HEAD_DETAIL_VALUE_MAX = 120;
@@ -63,7 +64,6 @@ const HEAD_NOTE_PREFIXES: ReadonlyArray<{ prefix: string; label: string }> = [
   { prefix: 'model: ', label: 'model' },
   { prefix: 'Project instructions: ', label: 'Project instructions' },
   { prefix: 'now in ', label: 'shell' },
-  { prefix: 'Conversation cleared.', label: 'memory' },
 ];
 export function headNotesOf<T extends { role?: unknown; content?: unknown }>(rows: readonly T[]): HeadNotes<T> {
   const visible: T[] = [];

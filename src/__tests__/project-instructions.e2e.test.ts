@@ -66,13 +66,13 @@ test('cd into a project: the next request carries its AGENTS.md, the chat says s
   // rounds and not a transcript row.
   const frame = ui.backend.lastFrame;
   expect(frame).not.toContain('Project instructions:');
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settle(4);
   const open = ui.backend.lastFrame;
   expect(open).toContain(`· Project instructions  ${shown(path.join(proj, 'AGENTS.md'))}`);
   expect(open.indexOf('· Project instructions')).toBeLessThan(open.indexOf('In the project.'));
   expect(open.split('· Project instructions').length - 1).toBe(1);
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
 
   // The hint row follows the move: in shell mode it starts with the project.
   await ui.type('!');
@@ -99,7 +99,7 @@ test('!cd moves into a project too; at the root, with no file there, no section 
   await ui.type('!cd proj');
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes(`shell ${shown(proj)}`));
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settleUntil(() => ui.backend.lastFrame.includes('· Project instructions'));
   expect(ui.backend.lastFrame).toContain(`· Project instructions  ${shown(path.join(proj, 'AGENTS.md'))}`);
   model.script([{ text: 'ok' }]);
@@ -152,7 +152,7 @@ test('a restored session is back in its project: the section is sent, and the no
     await b.type('/resume 1');
     await b.press('return');
     await settle(6);
-    await b.press('i');
+    b.backend.press({ name: 'g', ctrl: true }); await settle();
     await settleUntil(() => b.backend.lastFrame.includes('· Project instructions'));
     expect(b.backend.lastFrame.split('· Project instructions').length - 1).toBe(1);
     await b.type(`still there ${i}?`);
@@ -173,7 +173,7 @@ test('/clear goes back to the root and says which instructions the fresh convers
   const model = new ScriptedModel();
   const ui = await bootApp(model, 160, 32, undefined, { shell: { roots: [root] } });
   await ui.press('F');
-  await ui.press('i');
+  ui.backend.press({ name: 'g', ctrl: true }); await settle();
   await settleUntil(() => ui.backend.lastFrame.includes('· Project instructions'));
   expect(ui.backend.lastFrame).toContain(`· Project instructions  ${shown(path.join(root, 'AGENTS.md'))}`);
   await ui.type('/clear');
@@ -207,7 +207,7 @@ test('a restored session reads its directory anew: a file written since it was s
   await b.press('F');
   await b.type('/resume 1'); // the restored session brings its shell's directory back
   await b.press('return');
-  await b.press('i');
+  b.backend.press({ name: 'g', ctrl: true }); await settle();
   await settleUntil(() => b.backend.lastFrame.includes('· Project instructions'));
   expect(b.backend.lastFrame).toContain(`· Project instructions  ${shown(path.join(proj, 'AGENTS.md'))}`);
   b.app.unmount();

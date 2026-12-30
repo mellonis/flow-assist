@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { HEAD_DETAIL_VALUE_MAX, headNotesOf, whereNote } from '../session-text.js';
 
-// The four notes that say where the session is leave the transcript for the head
-// strip's details: the newest value per label, the other notes and every message
-// still drawn.
+// The notes that say where the session is leave the transcript for the head strip's
+// details: the newest value per label, the other notes and every message still drawn.
+// The `/clear` note is not one of them — it answers the person's command.
 test('headNotesOf splits the host where-notes into details, newest per label, and leaves the rest visible', () => {
   const rows = [
     { role: 'user', content: 'hello' },
@@ -20,9 +20,13 @@ test('headNotesOf splits the host where-notes into details, newest per label, an
     { label: 'model', value: 'new-model' },
     { label: 'Project instructions', value: '~/app/AGENTS.md' },
     { label: 'shell', value: '/work/app' },
-    { label: 'memory', value: '2 memories are kept — /memory shows and removes.' },
   ]);
-  expect(visible.map((r) => r.content)).toEqual(['hello', 'some other note', 'hi']);
+  expect(visible.map((r) => r.content)).toEqual([
+    'hello',
+    'Conversation cleared. 2 memories are kept — /memory shows and removes.',
+    'some other note',
+    'hi',
+  ]);
 });
 
 test('headNotesOf cuts a long value on a code-point boundary and keeps whereNote as it is', () => {

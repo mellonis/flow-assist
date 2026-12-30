@@ -8,10 +8,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **A sticky head strip above the chat (#191).** The where-line (`"title" · last 16:36 ·
   ~/project`) is one row pinned above the transcript instead of a note row glued to the
   first `·` line; the notes that only carried facts — `model:`, `Project instructions:`,
-  `now in`, `Conversation cleared.` — stop being transcript rows and live under it. A click
-  on the row, or the `i` key (`keys.headInfo`), unfolds the strip: an `on screen` group
-  listing what the plugins' `chatContext` reports now, the current one marked, then the
-  details (model, project, shell, instructions, memory). A click on an `on screen` row
+  `now in` — stop being transcript rows and live under it (the `/clear` note stays a row:
+  it answers a command). A click on the row, or Ctrl+G (`keys.headInfo` — a chord, since a
+  letter would be typed into the field), unfolds the strip: an `on screen` group listing
+  what the plugins' `chatContext` reports now, the current one marked, then the details
+  (model, project, shell, instructions). A click on an `on screen` row
   focuses that screen — a canvas (`canvas:show` with its id) or a plugin's declared
   screen — through the host's screens service. A `chatContext` item may now carry an
   optional `focus: { screen, params }` handle (additive, `HOST_API` stays 4; the canvas
