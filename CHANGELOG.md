@@ -3,6 +3,65 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## 0.4.1 — 2026-12-31
+
+Four fixes around scopes and child starts, found while wiring the plainlog plugin's own
+scope into a person's agent file; `HOST_API` stays 4 and `WIRE_V` stays 2.
+
+- **A brain-only plugin's `scopes` and `agents` are offered to the client (#196).** The TUI
+  never loads a `brainOnly` plugin's module, and its plugin list left such a plugin out
+  altogether — so `/scope` did not list its scope and `/subagent @<name>` answered `names
+  scope "…", which is not found here` for an agent file whose `scope:` named it, though
+  the daemon's own prompt build resolved it. `brainOnlyPluginsOf`
+  (`src/assistant/agent-plugins.ts`) reads the plugin's manifest from the directory its
+  link leads to and offers it to the client's scope and agent finders under the rule a
+  loaded plugin follows: enabled, trusted, not turned off in this run, compatible with
+  this host. A plugin the person has not trusted, has turned off, or that does not
+  declare `brainOnly` is not offered this way.
+
+- **A child start carries preloaded skills again (#197).** `startChild` validated the
+  skills with the `/skill` body check, which demands a `framed` body — a field
+  `StartChildSpec.skills` never had — so every start under a scope with `skills-list:` or
+  an agent file with `skills:` was refused with `startChild: skills must carry id, source,
+  path, hash and framed`. The check now reads the four fields the wire names (`id`,
+  `source`, `path`, `hash`, plus the optional `scope` that named the skill) and names
+  those in its refusal; `/skill`'s own body still requires `framed`. The `startChild`
+  spec validation is `startChildSpec` (`src/server/daemon.ts`), exported so it is tested
+  without a socket.
+
+- **A run whose scope drops `agents-md` says no `Project instructions:` note (#198).**
+  The note is pushed whenever the shell reads its directory and says the project's
+  instructions are in the prompt; a scope that drops `agents-md` leaves them out, so the
+  note told the person the opposite of what the model read. `refreshProject`
+  (`src/assistant/conversation.ts`) skips the note while the resolved scope drops
+  `agents-md` — on a fresh start, on `cd` and for a child that inherits the scope alike.
+
+- **A scope whose allow-list leaves out `skill` states no skills index (#199).** The
+  index of every skill the host knows was put in the prompt under `skills: listed` or
+  `preload` even when the scope's `tools` did not include `skill`, so the model read
+  dozens of skills it had no tool to load. `skillsLoadable`
+  (`src/assistant/conversation-turn.ts`) now asks whether the scope's allow-list carries
+  the `skill` tool (or `*` keeps it), beside the skills mode and the shape's withheld
+  tools; the index block and the skills-changed note both follow it. A preloaded skill is
+  still in the first message.
+
+- **The sleeping cap counts only children the model started.** A child the person
+  started with `/subagent` never filled the 8-child sleeping cap, and the person's own
+  start is no longer refused by it: the cap bounds what the model spawns on its own, so
+  a chat with a dozen resting person-started subagents still lets the model start a task,
+  and a resting child of the person never stands in its way. A working child fills none
+  of the cap either, as before.
+
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.4.1` publishes
+  first, `@flow-assist/remote@0.4.1` second; the GitHub release carries the four
+  cross-compiled binaries and the bundled plugins' tarballs. Bundled plugins gitlab, mcp,
+  ops and repo ship 0.4.1.
+
+`docs/plugins.md` (a brain-only plugin's `agents`, `scopes` and on-disk `skills` reach the
+client's finders)
+and `docs/usage.md` (the index under a narrowed `tools:` list; no `Project instructions:`
+line under a scope that drops `agents-md`) state the behaviour.
+
 ## 0.4.0 — 2026-12-31
 
 - **MCP extensions, the host's half (#195): two plugin seams, served skills, the frozen
