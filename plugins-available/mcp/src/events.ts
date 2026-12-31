@@ -6,7 +6,6 @@ import { McpError, type McpClient } from './client.ts';
 import { cursorKey, cursorPath, readCursor, writeCursor } from './cursors.ts';
 import type { ServerSpec } from './index.ts';
 import { isHeaderMismatch, toolParams, type ParamSpec } from './params.ts';
-import { RETRY } from './servers.ts';
 import { SKILL_SEGMENT } from './skills.ts';
 import type { Timers } from './timers.ts';
 
@@ -95,14 +94,15 @@ export type StartEventsDeps = {
   stateDir?: () => string | undefined;
   log: (line: string) => void;
   push: (event: { kind: string; payload: unknown }) => void;
-  getSpec: () => ServerSpec;
+  // The backoff a transport failure follows (`RETRY` in servers.ts), passed in so this
+  // module reaches no further than the client and the pure helpers.
+  retry: { delays: readonly number[]; every: number };
 };
 
 type Loop = {
   sub: EventSubscription;
   // Set when the server offers the subscription and the event type holds together.
   accepted: boolean;
-  file?: string;
   cursor: string | null;
   // The `x-mcp-header` annotations the event's `inputSchema` mirrors into headers.
   params: ParamSpec[];
@@ -119,7 +119,7 @@ type Loop = {
 // no timer and no cursor file — because no path is ever built from that key. `stop` ends
 // every loop and clears its timers; the stored cursors stay on disk for the next run.
 export function startEvents(deps: StartEventsDeps): { stop(): void } {
-  const { server, client, subs, types, timers, stateDir, log, push } = deps;
+  const { server, client, subs, types, timers, stateDir, log, push, retry } = deps;
   if (!SKILL_SEGMENT.test(server)) {
     log(`${server}: events not polled — the server's name is not a valid skill-id segment`);
     return { stop() {} };
@@ -168,7 +168,7 @@ export function startEvents(deps: StartEventsDeps): { stop(): void } {
   // A transport failure: the line, not the server's answer. It backs off on the server's
   // retry schedule and polls again from the same cursor.
   function backoff(loop: Loop): void {
-    const delay = loop.backoff < RETRY.delays.length ? RETRY.delays[loop.backoff]! : RETRY.every;
+    const delay = loop.backoff < retry.delays.length ? retry.delays[loop.backoff]! : retry.every;
     loop.backoff++;
     arm(loop, delay);
   }
@@ -216,11 +216,15 @@ export function startEvents(deps: StartEventsDeps): { stop(): void } {
     const r = isRecord(result) ? result : {};
     for (const event of Array.isArray(r.events) ? r.events : []) {
       const eventId = isRecord(event) && typeof event.eventId === 'string' ? event.eventId : undefined;
-      push({ kind: loop.sub.rule, payload: { captures: capturesOf(event), ...(eventId !== undefined ? { eventId } : {}) } });
+      // A host bus that refuses one event loses that event, never the subscription: the
+      // rest of the answer is read, the cursor kept and the next poll armed.
+      try { push({ kind: loop.sub.rule, payload: { captures: capturesOf(event), ...(eventId !== undefined ? { eventId } : {}) } }); } catch { /* refused */ }
     }
+    // An answer's cursor is the poll's new starting point, even when it is `null`: the
+    // file says `null` too, so a restart starts where this poll left off.
     const cursor = typeof r.cursor === 'string' ? r.cursor : null;
     loop.cursor = cursor;
-    if (cursor !== null) write(loop, cursor);
+    write(loop, cursor);
     loop.backoff = 0;
     loop.mismatch = false;
     if (r.truncated === true && !loop.truncated) {
@@ -250,10 +254,8 @@ export function startEvents(deps: StartEventsDeps): { stop(): void } {
       const checked = toolParams(type?.inputSchema);
       loop.params = checked.ok ? checked.params : [];
       const dir = dirNow();
-      if (dir) {
-        loop.file = fileOf(loop.sub, dir);
-        loop.cursor = readCursor(loop.file) ?? null;
-      } else if (!noDirSaid) {
+      if (dir) loop.cursor = readCursor(fileOf(loop.sub, dir)) ?? null;
+      else if (!noDirSaid) {
         noDirSaid = true;
         log(`${server}: events — no plugin state directory, cursors are not kept`);
       }

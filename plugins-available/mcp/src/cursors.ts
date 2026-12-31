@@ -2,7 +2,7 @@
 // path its file lives at, and reading and writing it. A cursor is the server's own
 // opaque string — never read or compared here — so the file holds nothing else.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SKILL_SEGMENT } from './skills.ts';
 
@@ -47,8 +47,11 @@ export function readCursor(file: string): string | null | undefined {
   return typeof parsed.cursor === 'string' ? parsed.cursor : undefined;
 }
 
-// Writes `{ cursor }` at `file`, making the directories on the way.
+// Writes `{ cursor }` at `file`, making the directories on the way. The text goes to a
+// file beside it and is renamed over it, so a reader never sees half a file.
 export function writeCursor(file: string, cursor: string | null): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ cursor }));
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ cursor }));
+  renameSync(tmp, file);
 }

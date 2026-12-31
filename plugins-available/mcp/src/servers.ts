@@ -254,6 +254,30 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
     }
   };
 
+  // The event loops a connection that supports events runs for the person's
+  // subscriptions: whatever loops an earlier connection left are stopped first, the loops
+  // start only when the connection supports events and the server has subscriptions, and
+  // the event types are read once inside `startEvents`. The handle lives on the entry, so
+  // letting go of the server takes the timers with it.
+  const startEventsFor = (e: Entry, client: McpClient, supported: readonly ExtensionName[]): void => {
+    e.events?.stop();
+    e.events = undefined;
+    if (!supported.includes('events') || !e.spec.events) return;
+    const subs = subscriptionsOf(e.spec);
+    if (!subs.length) return;
+    e.events = startEvents({
+      server: e.name,
+      client,
+      subs,
+      types: async () => goodEventTypes(await client.listEvents(), (line) => note(`${e.name}: ${line}`)),
+      timers,
+      stateDir: deps.stateDir,
+      log: note,
+      push: deps.push ?? (() => {}),
+      retry: schedule,
+    });
+  };
+
   // Is the server there? One question at a time per server. A 404 to a legacy ping is a
   // session the server forgot: a new one is started (the client drops its session id),
   // and the call is made again. A modern connection has no session, so a 404 there is
@@ -276,6 +300,9 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
               e.skillList = await listSkillsFor(e, client, recorded);
               if (recorded.includes('skills')) e.skillCount = e.skillList.length;
               else delete e.skillCount;
+              // The new connection's events: loops an earlier connection ran are stopped,
+              // and a connection that supports events starts its own from a fresh listing.
+              startEventsFor(e, client, recorded);
             }
             return gen === e.gen ? 'retry' : 'dropped';
           } catch (again) { lost(e, gen, again); return 'dropped'; }
@@ -351,25 +378,7 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       // stays, its tools work, and the line is said once per connect.
       if (ext.events && !recorded.includes('events'))
         note(`${e.name}: events unavailable — ${info.era === 'legacy' ? 'the server is legacy' : `the server does not advertise ${EXT.events}`}`);
-      // The person's subscriptions, on a modern connection that supports events: the
-      // event types are read once per connect (in `startEvents`), each subscription the
-      // server offers is polled on its own timer, and the handle lives on the entry so
-      // letting go of the server takes the timers with it.
-      if (recorded.includes('events') && e.spec.events) {
-        const subs = subscriptionsOf(e.spec);
-        if (subs.length)
-          e.events = startEvents({
-            server: e.name,
-            client,
-            subs,
-            types: async () => goodEventTypes(await client.listEvents(), (line) => note(`${e.name}: ${line}`)),
-            timers,
-            stateDir: deps.stateDir,
-            log: note,
-            push: deps.push ?? (() => {}),
-            getSpec: () => e.spec,
-          });
-      }
+      startEventsFor(e, client, recorded);
     } catch (err) {
       if (gen !== e.gen) return;
       // A server started as a command that did not make it through the handshake is

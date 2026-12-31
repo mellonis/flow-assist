@@ -664,6 +664,46 @@ describe('the events a server offers', () => {
     }
   });
 
+  // A legacy 404 starts a new connection, and the new connection is probed again: a
+  // server that came up modern with events gets its event loops checked and started.
+  test('a legacy 404 re-connect that lands on a modern server with events starts its loops', async () => {
+    let forgotten = false;
+    const polls: Array<{ name: string; cursor: string | null }> = [];
+    const fetch: Fetcher = async (_u, init) => {
+      const body = JSON.parse(String(init.body));
+      const sid = (init.headers as Record<string, string>)['mcp-session-id'] ?? null;
+      if (body.method !== 'initialize' && body.method !== 'server/discover' && forgotten && sid === 'S1') return new Response('unknown session', { status: 404 });
+      if (body.id === undefined) return new Response(null, { status: 202 });
+      if (body.method === 'server/discover') {
+        if (!forgotten) return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [PROTOCOL_MODERN], capabilities: { tools: {}, extensions: { [EXT.events]: {} } } } });
+      }
+      if (body.method === 'initialize') return Response.json({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'Wiki' }, capabilities: {} } }, { headers: { 'mcp-session-id': 'S1' } });
+      if (body.method === 'tools/list') return Response.json({ jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'search' }] } });
+      if (body.method === 'events/list') return Response.json({ jsonrpc: '2.0', id: body.id, result: { events: s.box.types } });
+      if (body.method === 'events/poll') {
+        polls.push({ name: body.params.name, cursor: body.params.cursor });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { events: [] } });
+      }
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: 'ok' }] } });
+    };
+    const s = { box: { types: [{ name: 'issue.updated', delivery: ['poll'] }] as unknown[] } };
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'tracker', spec }], { fetch, schedule, timers: t.timers, extensions: ext });
+    await m.start();
+    expect(m.list()[0]).toMatchObject({ state: 'connected', era: 'legacy' });
+    expect(t.count()).toBe(0);
+    forgotten = true;
+    await m.groups()[0]!.exec('tracker:search', {});
+    await Bun.sleep(20);
+    expect(m.list()[0]).toMatchObject({ state: 'connected', era: 'modern', extensions: ['events'] });
+    await Bun.sleep(2);
+    await t.advance(0);
+    await Bun.sleep(5);
+    expect(polls).toEqual([{ name: 'issue.updated', cursor: null }]);
+    m.stop();
+  });
+
   test('a reconnect reads events/list again and starts the loops fresh', async () => {
     const s = eventsServer();
     const t = fakeTimers();

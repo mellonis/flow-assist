@@ -2,7 +2,7 @@
 // subscription check, the event types' annotations, the captures, and the poll loop's
 // timers, errors and pushes — plus the server key that is not polled at all.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -90,7 +90,7 @@ function depsFor(client: McpClient, t: ReturnType<typeof fakeTimers>, over: Part
     timers: t.timers,
     log: (line: string) => lines.push(line),
     push: (event: { kind: string; payload: unknown }) => pushed.push(event),
-    getSpec: () => spec,
+    retry: RETRY,
     ...over,
   };
   return { deps, lines, pushed };
@@ -135,6 +135,9 @@ describe('the cursor key and its files', () => {
     expect(readCursor(file)).toBeUndefined();
     writeFileSync(file, JSON.stringify({ cursor: 5 }));
     expect(readCursor(file)).toBeUndefined();
+    // The write goes through a temporary file beside it and leaves none behind.
+    writeCursor(file, 'c2');
+    expect(readdirSync(join(dir, 'events', 'tracker'))).toEqual(['k1.json']);
   });
 });
 
@@ -226,6 +229,51 @@ describe('the poll loop', () => {
     expect(s.box.polls[1]!.params.cursor).toBe('c1');
     expect(readCursor(file)).toBe('c2');
     h2.stop();
+  });
+
+  test('an answer without a cursor clears the stored one and the next poll sends null', async () => {
+    const s = eventServer();
+    s.box.answer = (n) => (n === 0 ? { result: { events: [] } } : { result: { events: [], cursor: 'c2' } });
+    const client = await modernClient(s.fetch);
+    const t = fakeTimers();
+    const dir = tempDir();
+    const file = cursorPath(dir, 'tracker', cursorKey('issue.updated', { repo: 'flow-assist' }));
+    writeCursor(file, 'c-old');
+    const { deps } = depsFor(client, t, { stateDir: () => dir });
+    const h = startEvents(deps);
+    await tick(t);
+    expect(s.box.polls[0]!.params.cursor).toBe('c-old');
+    expect(readCursor(file)).toBeNull();
+    await tick(t, 1000);
+    expect(s.box.polls[1]!.params.cursor).toBeNull();
+    expect(readCursor(file)).toBe('c2');
+    h.stop();
+  });
+
+  test('a push that throws loses that event and leaves the subscription polling', async () => {
+    const s = eventServer();
+    s.box.answer = (n) => (n === 0
+      ? { result: { events: [{ eventId: 'e-1', data: { repo: 'a' } }, { eventId: 'e-2', data: { repo: 'b' } }], cursor: 'c1' } }
+      : { result: { events: [], cursor: 'c2' } });
+    const client = await modernClient(s.fetch);
+    const t = fakeTimers();
+    const dir = tempDir();
+    const file = cursorPath(dir, 'tracker', cursorKey('issue.updated', { repo: 'flow-assist' }));
+    const refusals: string[] = [];
+    const { deps } = depsFor(client, t, {
+      stateDir: () => dir,
+      push: (event) => { refusals.push(String((event.payload as { eventId?: string }).eventId)); throw new Error('the host bus refused it'); },
+    });
+    const h = startEvents(deps);
+    await tick(t);
+    expect(refusals).toEqual(['e-1', 'e-2']);
+    expect(readCursor(file)).toBe('c1');
+    expect(t.delays()).toEqual([1000]);
+    await tick(t, 1000);
+    expect(s.box.polls).toHaveLength(2);
+    expect(s.box.polls[1]!.params.cursor).toBe('c1');
+    expect(readCursor(file)).toBe('c2');
+    h.stop();
   });
 
   test('nextPollMs sets the next wait raised to a 1000 ms floor, and an omitted one waits 1000 ms', async () => {
