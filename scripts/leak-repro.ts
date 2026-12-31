@@ -15,6 +15,12 @@
 //   --no-journal-walk  the measurement's carrier switch: the journal walk reads its file
 //                    on every call and keeps no rows (FLOW_ASSIST_LEAK_NO_JOURNAL_WALK),
 //                    so a run beside one without it attributes retention to the walk
+//   --children N     the typed turn starts N background workers (a scripted `subagent`
+//                    call each); 0 — the plain run
+//   --child-calls N  commands of `--payload` bytes each worker runs before it rests (2)
+//
+// LEAK_REPRO_LOG_SNAPSHOTS=1 in the driver's environment logs the size of each snapshot
+// push the daemon sends the wire client (every 50 pushes and the largest so far).
 //
 // Isolation: every child runs with `XDG_CONFIG_HOME` pointed at a fresh directory of the
 // run, so the config, the daemon socket, the sessions and the journals are the run's own
@@ -167,8 +173,13 @@ type Step = { text: string } | { tool: string; args: unknown };
 class StubModel {
   private rounds: Step[][] = [];
   private server: ReturnType<typeof Bun.serve> | null = null;
-  readonly requests: Array<{ messages: unknown[] }> = [];
+  // One entry per model request, the count of messages it carried: what the driver reads
+  // of a request. The bodies themselves are not kept (a heavy run's sum to gigabytes).
+  readonly requests: Array<{ messageCount: number }> = [];
   url = '';
+  // A per-request chooser: when set it answers the round for a request instead of the
+  // flat queue, which is what lets a parent and its workers take different rounds.
+  choose: ((body: { messages: Array<{ role?: string; content?: unknown; tool_calls?: unknown }> }) => Step[]) | null = null;
 
   constructor(private readonly log: (line: string) => void) {}
 
@@ -196,9 +207,11 @@ class StubModel {
       return Response.json({ data: [{ id: 'scripted', object: 'model', max_model_len: 200_000 }] });
     }
     const body = (await req.json()) as { messages: unknown[]; stream?: boolean };
-    this.requests.push(body);
+    // Only what the harness reads is kept — the driver's own heap must not hold every
+    // request's whole history (a heavy run's bodies sum to gigabytes).
+    this.requests.push({ messageCount: body.messages.length });
     this.log(`[model] request ${this.requests.length}: ${body.messages.length} messages`);
-    const round = this.rounds.shift() ?? [{ text: 'The work is done.' }];
+    const round = (this.choose?.(body) ?? this.rounds.shift()) ?? [{ text: 'The work is done.' }];
     const deltas: Array<Record<string, unknown>> = [];
     let calls = 0;
     for (const step of round) {
@@ -595,10 +608,10 @@ function analyze(before: Snapshot, after: Snapshot): string {
 
 // ─── the run ─────────────────────────────────────────────────────────────────
 
-interface Options { turns: number; calls: number; payload: number; tag: string; keep: boolean; noJournalWalk: boolean }
+interface Options { turns: number; calls: number; payload: number; tag: string; keep: boolean; noJournalWalk: boolean; children: number; childCalls: number }
 
 function parseOptions(argv: string[]): Options {
-  const opts: Options = { turns: 2, calls: 20, payload: 300_000, tag: 'run', keep: false, noJournalWalk: false };
+  const opts: Options = { turns: 2, calls: 20, payload: 300_000, tag: 'run', keep: false, noJournalWalk: false, children: 0, childCalls: 2 };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     const value = (): string => {
@@ -613,6 +626,10 @@ function parseOptions(argv: string[]): Options {
     else if (arg === '--keep') opts.keep = true;
     // The one-carrier switch: the journal walk keeps no rows (FLOW_ASSIST_LEAK_NO_JOURNAL_WALK).
     else if (arg === '--no-journal-walk') opts.noJournalWalk = true;
+    // The child burst: the typed turn starts this many background workers, each one
+    // running `--child-calls` commands of `--payload` bytes before it rests.
+    else if (arg === '--children') opts.children = Number(value());
+    else if (arg === '--child-calls') opts.childCalls = Number(value());
     else throw new Error(`unknown option: ${arg}`);
   }
   if (!(opts.turns >= 1) || !(opts.calls >= 1) || !(opts.payload >= 1)) throw new Error('turns, calls and payload must be positive');
@@ -636,7 +653,10 @@ async function run(opts: Options): Promise<void> {
   // driver answers any confirm that still parks, as the person would.
   const configPath = path.join(stateDir, 'config.json');
   fs.writeFileSync(configPath, JSON.stringify({
-    ai: { baseUrl: '', model: 'scripted', toolLoading: 'all' },
+    ai: {
+      providers: { stub: { default: true, wire: 'openai', baseUrl: '', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', contextWindow: 200000 } } } },
+      toolLoading: 'all',
+    },
     sessions: { dir: sessionsDir },
     shell: { roots: [rootDir], autoRun: true },
     memory: { file: path.join(runRoot, 'memory.json') },
@@ -645,10 +665,13 @@ async function run(opts: Options): Promise<void> {
   }, null, 2));
 
   const model = new StubModel(log).start();
-  const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { ai: { baseUrl: string } };
-  config.ai.baseUrl = model.url;
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { ai: { providers: { stub: { baseUrl: string } } } };
+  config.ai.providers.stub.baseUrl = model.url;
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 
+  // A run started from a model's shell carries the model-shell marker; a measured child
+  // that kept it would speak as a model and be refused the person's own `send`.
+  delete (process.env as Record<string, string | undefined>).FLOW_ASSIST_MODEL_SHELL;
   const childEnv: Record<string, string> = {
     ...(process.env as Record<string, string>),
     NODE_ENV: 'production',
@@ -714,6 +737,17 @@ async function run(opts: Options): Promise<void> {
     // The driver's own wire client: it sends as the chat does, answers the y/ns as the
     // person does, and hears the turn's end through the daemon's events.
     client = new SocketBrainClient(path.join(stateDir, 'flow-assist.sock'));
+    if (process.env.LEAK_REPRO_LOG_SNAPSHOTS === '1') {
+      // The snapshot push carries every child's rows: its size is the allocation the
+      // client is handed on every change, so the run says how big one is.
+      const proto = Object.getPrototypeOf(client) as { heard: (line: string) => void };
+      const orig = proto.heard;
+      let n = 0; let max = 0;
+      proto.heard = function (line: string) {
+        if (line.includes('"push":"snapshot"')) { n++; if (line.length > max) max = line.length; if (n % 50 === 0) log(`[snapshot] ${n} pushes, max ${(max / 1048576).toFixed(1)} MB`); }
+        return orig.call(this, line);
+      };
+    }
     const ends: string[] = [];
     client.events((ev: BrainEvent) => { if (ev.type === 'turn-end') ends.push(new Date().toISOString()); });
 
@@ -734,6 +768,24 @@ async function run(opts: Options): Promise<void> {
       rounds.push([{ text: `Read ${opts.calls} passes of the log and recorded ${label}. Done.` }]);
     }
     model.script(rounds);
+    if (opts.children > 0) {
+      // A worker's system prompt says it is a background worker; the parent's does not.
+      const isWorker = (body: { messages: Array<{ role?: string; content?: unknown }> }): boolean =>
+        String(body.messages?.[0]?.content ?? '').startsWith('You are a background worker');
+      const countCalls = (body: { messages: Array<{ role?: string; content?: unknown; tool_calls?: unknown }> }, name: string): number =>
+        body.messages.reduce((n, m) => n + (Array.isArray(m.tool_calls) ? (m.tool_calls as Array<{ function?: { name?: string } }>).filter((t) => t.function?.name === name).length : 0), 0);
+      model.choose = (body) => {
+        if (isWorker(body)) {
+          const done = body.messages.filter((m) => m.role === 'tool').length;
+          return done < opts.childCalls ? [{ tool: 'run_command', args: { command: job } }] : [{ text: 'Worker done.' }];
+        }
+        const started = countCalls(body, 'subagent');
+        if (started < opts.children) return [{ tool: 'subagent', args: { task: `burst child ${started + 1}`, label: `burst-${started + 1}` } }];
+        const ran = countCalls(body, 'run_command');
+        if (ran < opts.calls) return [{ tool: 'run_command', args: { command: job } }];
+        return [{ text: `Started ${opts.children} workers and read ${opts.calls} passes. Done.` }];
+      };
+    }
 
     // ── before ──
     // 2 s for the boot to settle (the chat attaches, the first screen is drawn), then the
@@ -778,6 +830,13 @@ async function run(opts: Options): Promise<void> {
           if (c.ask?.kind === 'confirm') {
             log(`answering confirm in ${c.id}: ${c.ask.body.slice(0, 80)}`);
             await client!.answerConfirm(c.id, true).catch(() => undefined);
+          }
+          // A worker's y/n rides the watch's children, scoped to its node.
+          for (const child of (c.snap?.children ?? []) as Array<{ node: string; ask?: { kind: string; body: string; identity?: { askId?: string }; request?: { identity?: { askId?: string } } } }>) {
+            if (child.ask?.kind !== 'confirm') continue;
+            const askId = child.ask.identity?.askId ?? child.ask.request?.identity?.askId;
+            log(`answering child confirm in ${c.id}/${child.node}: ${child.ask.body.slice(0, 60)}`);
+            await client!.answerConfirm(c.id, true, { node: child.node, ...(askId ? { askId } : {}) }).catch(() => undefined);
           }
         }
         await sleep(250);
