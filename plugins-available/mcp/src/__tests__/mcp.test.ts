@@ -479,6 +479,18 @@ describe('x-mcp-header', () => {
     const call = s.calls.filter((x) => x.body.method === 'tools/call')[0]!;
     expect(paramKeys(call.headers)).toEqual([]);
   });
+
+  // The retry is a modern concern: a legacy call carrying a -32020 is that call's error.
+  test('a legacy call is not retried on -32020', async () => {
+    const s = fakeServer({ tools: [schemaTool], mismatches: [-32020] });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+    await c.connect();
+    await c.listTools();
+    const err = await c.callTool('get_issue', { path: 'a.ts' }).catch((e: McpError) => e);
+    expect((err as McpError).code).toBe(-32020);
+    expect(s.calls.filter((x) => x.body.method === 'tools/call')).toHaveLength(1);
+    expect(s.calls.filter((x) => x.body.method === 'tools/list')).toHaveLength(1);
+  });
 });
 
 describe('the tool group', () => {

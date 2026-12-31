@@ -3,8 +3,6 @@
 // This module is the annotation walk and its constraints, the header value encoding and
 // the header map a call sends: pure, no I/O, also used for an event's `inputSchema`.
 
-import { McpError } from './client.ts';
-
 // One annotated property: the header's own name (the annotation's value, without the
 // `Mcp-Param-` prefix) and the path of property names leading to the argument's value
 // (`repo.id` → `['repo', 'id']`).
@@ -16,10 +14,11 @@ const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const CONTROL = /[\u0000-\u001F\u007F]/;
 // The largest integer a JSON argument mirrors exactly.
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
-// An annotation under one of these has no single argument value to mirror: an array's
-// items are many values, a map's values are keyed by the argument itself, a combinator
-// picks one of several shapes. The walk never goes through them.
-const NO_SINGLE_VALUE = ['items', 'additionalProperties', 'oneOf', 'anyOf', 'allOf', '$ref'] as const;
+// The walk goes through `properties` alone — `$ref` targets are not followed. An
+// annotation under one of these has no single argument value to mirror: an array's items
+// are many values, a map's values are keyed by the argument itself, a combinator picks
+// one of several shapes. The walk never goes through them.
+const NO_SINGLE_VALUE = ['items', 'additionalProperties', 'oneOf', 'anyOf', 'allOf'] as const;
 // A value that begins with the encoding's own wrapper is encoded too, so a server can
 // tell a literal `=?base64?…?=` string from an encoded one.
 const SENTINEL = '=?base64?';
@@ -38,6 +37,16 @@ function holdsHeader(v: unknown): boolean {
 const typeName = (t: unknown): string =>
   t === undefined ? 'none' : typeof t === 'string' ? t : JSON.stringify(t) ?? String(t);
 
+// The single accepted type a `type` mirrors, or undefined when it names none of them. A
+// nullable type array (`['string', 'null']`) mirrors its one non-'null' member.
+function mirroredType(t: unknown): 'string' | 'integer' | 'boolean' | undefined {
+  const accepted = (v: unknown): v is 'string' | 'integer' | 'boolean' => v === 'string' || v === 'integer' || v === 'boolean';
+  if (accepted(t)) return t;
+  if (!Array.isArray(t)) return undefined;
+  const nonNull = t.filter((v) => v !== 'null');
+  return nonNull.length === 1 && accepted(nonNull[0]) ? nonNull[0] : undefined;
+}
+
 type Checked = { ok: true; spec: ParamSpec } | { ok: false; reason: string };
 
 // One property's annotation against the constraints SEP-2243/SEP-3415 put on it. `seen`
@@ -51,9 +60,9 @@ function checkAnnotation(prop: Record<string, unknown>, path: string[], seen: Ma
   const lower = raw.toLowerCase();
   const other = seen.get(lower);
   if (other !== undefined) return { ok: false, reason: `duplicate of «${other}»` };
-  const type = prop.type;
-  if (type !== 'string' && type !== 'integer' && type !== 'boolean')
-    return { ok: false, reason: `type ${typeName(type)} is not mirrored; only string, integer and boolean are` };
+  const type = mirroredType(prop.type);
+  if (type === undefined)
+    return { ok: false, reason: `type ${typeName(prop.type)} is not mirrored; only string, integer and boolean are` };
   if (type === 'integer') {
     for (const bound of [prop.minimum, prop.maximum]) {
       if (typeof bound === 'number' && Math.abs(bound) > MAX_SAFE)
@@ -66,6 +75,9 @@ function checkAnnotation(prop: Record<string, unknown>, path: string[], seen: Ma
 
 // The annotated properties of one `inputSchema`, or the first reason the schema breaks
 // the annotation's constraints. A schema with no annotation is `{ ok: true, params: [] }`.
+// Only `properties` is walked: the root schema describes the whole arguments object, not
+// a property, so an `x-mcp-header` written there is ignored, and `$ref` targets are not
+// followed.
 export function toolParams(schema: Record<string, unknown> | undefined): { ok: true; params: ParamSpec[] } | { ok: false; reason: string } {
   const params: ParamSpec[] = [];
   if (!isRecord(schema)) return { ok: true, params };
@@ -119,8 +131,10 @@ export function paramHeaders(params: readonly ParamSpec[], args: Record<string, 
   return headers;
 }
 
-// Whether an error is the server's HeaderMismatch: a JSON-RPC error with the code both
-// SEPs agree on (`-32020`) or the earlier `-32001` it replaced.
+// Whether an error is the server's HeaderMismatch: an `Error` with the JSON-RPC code —
+// both -32020 (the code the SEPs agree on) and -32001, which some servers still send.
 export function isHeaderMismatch(err: unknown): boolean {
-  return err instanceof McpError && (err.code === -32020 || err.code === -32001);
+  if (!(err instanceof Error)) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === -32020 || code === -32001;
 }

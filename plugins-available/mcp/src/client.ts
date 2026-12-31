@@ -391,7 +391,7 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
       try {
         return ((await request('tools/call', params, callTimeoutMs, headers())) ?? {}) as McpCallResult;
       } catch (e) {
-        if (!isHeaderMismatch(e)) throw e;
+        if (era !== 'modern' || !isHeaderMismatch(e)) throw e;
         await listTools();
         return ((await request('tools/call', params, callTimeoutMs, headers())) ?? {}) as McpCallResult;
       }

@@ -59,6 +59,36 @@ describe('toolParams', () => {
     expect(reasonOf(both('x', 'X-Id'))).toBeNull();
   });
 
+  // A nullable type array mirrors its one non-'null' member; an array naming no single
+  // accepted type, and a property with no `type` at all, are refused.
+  test('a nullable type array mirrors its non-null type; a missing type or a multi-type array is refused', () => {
+    const withType = (type: unknown) => ({ type: 'object', properties: { p: { type, 'x-mcp-header': 'X' } } });
+    expect(reasonOf(withType(['string', 'null']))).toBeNull();
+    expect(reasonOf(withType(['integer', 'null']))).toBeNull();
+    expect(reasonOf(withType(['boolean', 'null']))).toBeNull();
+    expect(reasonOf(withType(['string']))).toBeNull();
+    expect(reasonOf(withType(['integer', 'null', 'x']))).toBe('type ["integer","null","x"] is not mirrored; only string, integer and boolean are');
+    expect(reasonOf(withType(['string', 'number']))).toBe('type ["string","number"] is not mirrored; only string, integer and boolean are');
+    expect(reasonOf(withType(['number', 'null']))).toBe('type ["number","null"] is not mirrored; only string, integer and boolean are');
+    expect(reasonOf(withType(['null']))).toBe('type ["null"] is not mirrored; only string, integer and boolean are');
+    expect(reasonOf(withType(undefined))).toBe('type none is not mirrored; only string, integer and boolean are');
+    expect(reasonOf(withType(null))).toBe('type null is not mirrored; only string, integer and boolean are');
+    // The range check follows the mirrored type through the array too.
+    expect(reasonOf({ type: 'object', properties: { p: { type: ['integer', 'null'], 'x-mcp-header': 'i', maximum: 1e18 } } })).toBe('an unsafe integer range');
+    expect(reasonOf({ type: 'object', properties: { p: { type: ['string', 'null'], 'x-mcp-header': 's', maximum: 1e18 } } })).toBeNull();
+  });
+
+  // Only `properties` is walked: a `properties` that is not an object, a property entry
+  // that is not an object, and an annotation on the root schema itself name nothing.
+  test('a non-object properties, a non-object property entry and a root annotation carry no params and no refusal', () => {
+    expect(toolParams({ type: 'object', properties: [] })).toEqual({ ok: true, params: [] });
+    expect(toolParams({ type: 'object', properties: 'x' })).toEqual({ ok: true, params: [] });
+    expect(toolParams({ type: 'object', properties: { p: 'string', q: null } })).toEqual({ ok: true, params: [] });
+    expect(toolParams({ type: 'object', 'x-mcp-header': 'Root', properties: { p: { type: 'string' } } })).toEqual({ ok: true, params: [] });
+    // A `$ref` target is not followed: an annotation only reachable through it is not seen.
+    expect(toolParams({ type: 'object', properties: { p: { $ref: '#/defs/x' } }, $defs: { x: { type: 'object', properties: { q: { type: 'string', 'x-mcp-header': 'Q' } } } } })).toEqual({ ok: true, params: [] });
+  });
+
   test('an annotation inside an array, a map or a schema combinator is refused', () => {
     const inside = 'inside an array or a schema combinator';
     const annotated = { type: 'string', 'x-mcp-header': 'X' };
