@@ -36,14 +36,15 @@ nothing here overrides it.
   `auto`, `model`, `writes`, `on-ask` — nothing else
   («§ Agent files» — «§ The file»).
 - Scope files: `description` (optional), `include`, `exclude`, `tools`, `skills`,
-  `drop`, `model`, `auto`, `writes` («§ Scopes» — «§ The file»).
+  `skills-list`, `drop`, `model`, `auto`, `writes` («§ Scopes» — «§ The file»).
 - A skill's `SKILL.md`: `description` (required), `name` (optional, must equal
   the directory's name); any other key is read and ignored
   («§ Skills» — «§ The file»).
 
 `skills` is the one key that reads differently in the two: on an agent file it
-names skills; on a scope it is the mode — `none`, `listed` or `preload`
-(«§ Scopes» — «§ Skills mode»).
+names skills; on a scope it is the mode — `none`, `listed` or `preload` — and the
+scope's `skills-list` is the key that names skills
+(«§ Scopes» — «§ Skills mode», «§ Scopes» — «§ The file»).
 
 ## The rules the model breaks first
 
@@ -64,9 +65,10 @@ names skills; on a scope it is the mode — `none`, `listed` or `preload`
   of the line, or any is `name=value` before the positional ones
   («§ Agent files» — «§ Arguments»).
 - **A skill is cited by its id** — its name, or `<plugin>/<name>` for a plugin's —
-  in an agent file's `skills:`. A start that names a missing, ambiguous or
-  untrusted skill fails and nothing starts
-  («§ Skills» — «§ Agent files and skills»).
+  in an agent file's `skills:`; a scope's `skills-list:` takes `<plugin>/<name>`
+  only, the slash required. A start that names a missing, ambiguous or untrusted
+  skill fails and nothing starts
+  («§ Skills» — «§ Agent files and skills», «§ Scopes» — «§ The file»).
 - **`model:` on an agent file is a role** (`fast`, `deep`), never a model id; a
   scope's `model:` is a model ref — a class or `<provider>/<id>` — and stands in
   place of the file's («§ Agent files» — «§ Which model it runs»,

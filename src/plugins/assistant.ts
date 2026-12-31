@@ -4422,7 +4422,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                         if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
                         setField('');
                         let yes: boolean | null;
-                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(recorded))); }
+                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(recorded), scope)); }
                         catch (e) { setField(typed); refused(e); return; }
                         if (yes === null) { setField(typed); host.notify(); return; }
                         if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }

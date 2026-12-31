@@ -5,6 +5,21 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Scopes name the skills they preload (`skills-list:`).** A scope file gains `skills-list:` —
+  comma-separated `<plugin>/<name>` skills (the slash required) that the scope preloads. The
+  names union along the include chain while `skills:` stays the mode — `none`, `listed` or
+  `preload`, last-wins — with a `skills-list:` alone implying `preload` and `skills: none` or
+  `skills: listed` beside it in one file a parse error. Under `preload` a run loads the agent
+  file's own `skills:` names first and then the scope's, framing a skill both name once and
+  naming a scope-named skill `(scope <name>)` in the preloaded note, the start note and a
+  missing, untrusted or oversized refusal; under `none` or `listed` nothing is preloaded and a
+  one-line note says the skills list was ignored. `/scope` lists a scope's
+  `· preload: a/b, c/d` names or its `· skills: none|listed` mode beside names it does not
+  preload; the trust y/n lists the file's skills then the scope's with `(scope <name>)`, saying
+  they are not loaded when the mode preloads none. `docs/usage.md` and `docs/plugins.md` state
+  the key; an older host refuses it as an unknown key and does not offer the scope. `HOST_API`
+  stays 4, `Session.version` stays 1, no wire change.
+
 - **The socket wire is dialect 2 (`@flow-assist/wire` 2.0.0).** The pipeline, schedule and
   trigger shapes are the ones the daemon speaks — `PipelineSource` carries a plugin's own
   call (`{ kind: 'plugin', plugin }`), `ScheduleSpec`/`ScheduleRow` are the schedule file's

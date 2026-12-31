@@ -883,6 +883,12 @@ The keys a scope states:
   unless the list names it, and a call to any other tool answers `Unknown tool: <name>`.
 - `skills` is the mode the run's skills arrive in: `none`, `listed` or `preload` (see Skills
   mode, below).
+- `skills-list` names the skills the scope preloads, comma-separated, each `<plugin>/<name>`
+  with a required slash — a plugin's skill only (a project or person skill has a plain id and
+  belongs in the agent file's `skills:`). The names union along the include chain and are
+  preloaded under the `preload` mode; under `none` or `listed` they are kept but not preloaded,
+  and the start notes that they were ignored. `skills-list:` alone implies `preload`;
+  `skills: none` or `skills: listed` beside it in one file is an error.
 - `drop` names the prompt parts the run is not given: `agents-md` (the project's
   instructions), `memory` (the memory block), `agents-list` (the agent files the assistant
   may start), `children` (what runs below the conversation), `summary` (the compacted
@@ -936,6 +942,7 @@ tools: [read_file, search]
 - `exclude` names tool names and prompt parts to remove after the union (see below).
 - `tools` names the tools the run uses, as the model sees them.
 - `skills` is `none`, `listed` or `preload`.
+- `skills-list` names the skills the scope preloads, each `<plugin>/<name>`.
 - `drop` is a comma-separated list of prompt parts, or `all`.
 - `model` is a class name or `<provider>/<id>`.
 - `auto` is `ask`, `reads` or `all`; `writes` is `allow`, `ask` or `deny`.
@@ -947,10 +954,14 @@ tools: [read_file, search]
 `include` is multiple inheritance, walked in the order written and ending with the file
 itself. `tools` and `drop` are sets: the union of the chain and the file's own, then every
 `exclude` in the chain removes from it — a tool a parent brought in and a tool the file
-itself lists alike, and an item that names nothing is no error. `skills`, `model`, `auto` and
-`writes` are last-wins: the last scope in the chain that states one, the file itself last, so
-the order of `include` decides them. A cycle in `include` is an error naming the chain
-(`include cycle: a → b → a`).
+itself lists alike, and an item that names nothing is no error. `skills-list` is a union like
+them: the chain's names, includes first and then the file's own, no duplicates — the same
+name in a parent and a child is one entry, and a name twice in one file's list is an error.
+`skills`, `model`, `auto` and `writes` are last-wins: the last scope in the chain that states
+one, the file itself last, so the order of `include` decides them. A stated `skills:` beats
+the mode a `skills-list:` implies — `include: bare` states `skills: none`, so a file that
+includes `bare` and wants its list preloaded states `skills: preload` beside it. A cycle in
+`include` is an error naming the chain (`include cycle: a → b → a`).
 
 Two scopes are built in:
 
@@ -967,8 +978,11 @@ line on a scope that includes `global` joins that every-tool set rather than nar
 
 - **`none`** drops the skills index from the prompt and the `skill` tool with it.
 - **`listed`** keeps the index — what there is to load — and loads nothing ahead of time.
-- **`preload`** shows the index and loads the agent file's own `skills:` names into its
-  first message (see Agent files and skills); `global` states it.
+- **`preload`** shows the index and loads the agent file's own `skills:` names first, then the
+  scope's `skills-list:` names, into its first message (see Agent files and skills); `global`
+  states it. A chain that names skills and states no `skills:` resolves to `preload`.
+- Under `none` or `listed` a scope's `skills-list:` names are not preloaded and the start
+  notes that the list was ignored: the scope still says what it would carry.
 
 ### The model a scope names
 
@@ -998,7 +1012,9 @@ plugin's agents do, and has no record of its own.
 
 - `/scope` alone lists the built-ins and the scopes found: each one's name, description and
   source (`project`, `person`, `plugin <name>`, `built-in`), a shadowed one marked, the
-  pending choice marked `pending`, and every broken file with its errors.
+  pending choice marked `pending`, what a scope's skills resolve to when it names any
+  (`· preload: a/b, c/d` under `preload`, `· skills: none` or `· skills: listed` beside names
+  it does not preload), and every broken file with its errors.
 - `/scope <name>` sets the scope for the next `/subagent @<name>` start in this conversation,
   in place of the agent file's own `scope:`. It is one-shot: the start uses it and clears it,
   and a chat turn or a tool round neither uses nor clears it. A name no place offers is
@@ -1105,10 +1121,16 @@ y/n and its fence of `shell.roots`, and a skill's directory gives it no exceptio
 ### Agent files and skills
 
 An agent file's `skills:` key names skills (comma-separated, a plugin's as `<plugin>/<name>`)
-that are loaded into the agent's first message when it starts, after its prompt. Each must be
-one the assistant may load, as above: a start that names a missing, ambiguous or untrusted skill
-fails, saying which and what to run, and nothing starts. The bodies together, framed, are limited to
-64 K characters. The agent keeps the `skill` tool. The start note and the journal list the skills.
+that are loaded into the agent's first message when it starts, after its prompt. A scope's
+`skills-list:` names skills the same way, each `<plugin>/<name>`; under the scope's `preload`
+mode the run loads the file's names first and then the scope's, a skill both name is framed
+once, and a scope-named skill carries `(scope <name>)` in the start's note and in a refusal.
+Under `none` or `listed` nothing is preloaded, and the start says the skills list was ignored.
+Each must be one the assistant may load, as above: a start that names a missing, ambiguous or
+untrusted skill fails, saying which and what to run, and nothing starts. The bodies together,
+framed, are limited to 64 K characters. The agent keeps the `skill` tool. The start note and the
+journal list the skills. A pipeline run preloads no skills at all — neither the file's `skills:`
+nor a scope's `skills-list:` reaches its first message.
 
 ## The hint row, and the `? keys` dialog
 

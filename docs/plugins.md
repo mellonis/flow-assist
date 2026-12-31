@@ -97,6 +97,13 @@ is not offered. The files are found only while the plugin is installed, enabled 
 trusted, and they need no trust of their own: trusting a plugin trusts its scopes, and a
 plugin linked to a development checkout changes its scopes without a new trust.
 
+A plugin's scope file may name the skills it preloads with `skills-list: notes/ticket`
+(comma-separated, each `<plugin>/<name>` with a required slash): under the scope's `preload`
+mode the host loads them into the run's first message, and an agent file using the scope
+needs no `skills:` of its own. An older host that does not know the key refuses the file as
+`unknown key "skills-list"` naming the keys it accepts, so the scope is not offered; a plugin
+has no way to check that the host understands it — it sees only `host.hostApi`, which stays 4.
+
 A plugin never controls composition: a person's scope includes a plugin's scope only
 explicitly, by name (`include: [notes/base]`). `scopes` is additive — `hostApi` stays 4, an
 older host ignores the field, and a plugin that relies on it may check that the host offers
