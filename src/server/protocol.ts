@@ -519,6 +519,8 @@ export type PluginEvent = Extract<BrainEvent, { type: 'pluginEvent' }>;
 // ─── the door ───────────────────────────────────────────────────────────────
 
 // A skill's framed body, as `/skill` sends it: plain data the model reads as the message.
+// `source` is the skill's kind (`project`, `person`, `plugin`), or `mcp:<server>` for a
+// skill a plugin serves — the same string the journal's `skill-load` line keeps.
 export interface SkillSend {
   id: string;
   source: string;

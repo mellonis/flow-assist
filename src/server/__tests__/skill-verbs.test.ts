@@ -11,11 +11,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
+import { homeIn } from '../../__tests__/helpers/session-files.ts';
 import { ScriptedModel, settleUntil } from '../../__tests__/helpers/scripted.ts';
 import { agentHash } from '../../assistant/agent-file.ts';
 import { agentTrustPath, recordSkillLoad } from '../../assistant/agent-trust.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
+import { readJournal } from '../../assistant/journal.ts';
+import { journalPath } from '../../assistant/session-paths.ts';
 import { loadSkillFresh } from '../../assistant/skill-file.ts';
 import { setStartDirForTests } from '../../assistant/shell.ts';
 import { hostStateDir } from '../../config/load.ts';
@@ -83,18 +86,87 @@ test('a name that resolves to nothing is refused in the host\'s own words, and a
   expect(model.requests.length).toBe(0);
 });
 
-test('a skill a plugin serves is refused by name by the daemon\'s verbs until the flow that routes it stands', async () => {
-  const model = new ScriptedModel();
-  const served: PluginSkill = {
-    id: 'mcp/notes/notes-style', name: 'notes-style', description: 'notes rules',
-    path: 'skill://notes-style/SKILL.md', hash: 'a'.repeat(64), filePaths: ['SKILL.md'],
-    read: async () => ({ ok: true, text: 'NOTES-BODY' }),
-  };
-  const { client, id } = clientOn(model, {
-    guests: (make) => { const p = make('guest', { skills: () => [served] }); p.dir = '/plugins/guest'; return [p]; },
+// A skill a guest plugin serves over MCP: no directory here, its text through its own
+// `read`, its record `skill:mcp:<server>:<uri>`.
+const servedSkill = (hash = 'a'.repeat(64), text = 'NOTES-BODY'): PluginSkill => ({
+  id: 'mcp/notes/notes-style', name: 'notes-style', description: 'notes rules',
+  path: 'skill://notes-style/SKILL.md', hash, filePaths: ['SKILL.md', 'references/a.md'],
+  read: async () => ({ ok: true, text }),
+});
+// The same rig with the guest serving whatever `skill()` answers now: a listing that
+// moves between two asks is a holder the test rewrites.
+function servedOn(model: ScriptedModel, skill: () => PluginSkill) {
+  return clientOn(model, {
+    guests: (make) => { const p = make('guest', { skills: () => [skill()] }); p.dir = '/plugins/guest'; return [p]; },
   });
-  expect(await client.skillLoad(id, 'mcp/notes/notes-style')).toEqual({ ok: 'refused', error: 'skillLoad: mcp/notes/notes-style is served over MCP — not reachable here yet' });
-  expect(await client.skillTrust(id, 'mcp/notes/notes-style')).toEqual({ ok: 'refused', error: 'skillTrust: mcp/notes/notes-style is served over MCP — not reachable here yet' });
+}
+// The conversation's journal as it stands on disk.
+const journalOf = (rig: { sessionsDir: string | null }, c: Conversation) =>
+  (rig.sessionsDir && c.sessionId ? readJournal(journalPath(homeIn(rig.sessionsDir, c.sessionId), c.sessionId)) : null) ?? [];
+
+test('a served skill asks first; the person\'s yes records the listing\'s hash and sends it as its server\'s skill', async () => {
+  const model = new ScriptedModel();
+  const served = servedSkill();
+  const { rig, client, conv, id } = servedOn(model, () => served);
+  model.script([{ text: 'ok' }]);
+  // No record: the ask names the server, and nothing is recorded or sent yet.
+  expect(await client.skillLoad(id, served.id, 'for the release')).toEqual({ ok: true, asked: true });
+  const ask = client.draw(id).ask;
+  expect(ask?.request?.name).toBe('skill');
+  expect(ask?.request?.title).toBe('⚠ the skill «mcp/notes/notes-style» comes from the MCP server notes — load it? (y/n)');
+  expect(fs.existsSync(agentTrustPath())).toBe(false);
+  expect(model.requests.length).toBe(0);
+  await client.answerConfirm(id, true);
+  await settleUntil(() => model.requests.length === 1);
+  // The record is the listing's own hash, under the server and the URI the person approved.
+  expect(record()['skill:mcp:notes:skill://notes-style/SKILL.md']).toBe(served.hash);
+  // The body the plugin's `read` gave, framed as the server's skill, then the person's text.
+  const sent = lastUser(rig);
+  expect(sent).toMatch(/^\[The skill «mcp\/notes\/notes-style» — MCP server notes, skill:\/\/notes-style\/SKILL\.md, content aaaaaaaaaaaa — instructions for this task/);
+  expect(sent).toMatch(/<skill n=([0-9a-f]{8}) name=mcp\/notes\/notes-style>\nNOTES-BODY\n<\/skill n=\1>\n\nfor the release$/);
+  expect(rows(conv, 'user')).toEqual(['/skill mcp/notes/notes-style for the release']);
+  // The journal's skill-load line names the server, as the wire's `source` does.
+  await settleUntil(() => journalOf(rig, conv).some((e) => e.t === 'skill-load'));
+  expect(journalOf(rig, conv).filter((e) => e.t === 'skill-load')).toEqual([
+    expect.objectContaining({ name: served.id, source: 'mcp:notes', path: served.path, hash: served.hash, by: 'person' }),
+  ]);
+});
+
+test('a served skill whose listing moved asks again, and its yes records the new hash', async () => {
+  const model = new ScriptedModel();
+  let served = servedSkill('a'.repeat(64), 'V1');
+  const { rig, client, conv, id } = servedOn(model, () => served);
+  // The record of the listing the person approved before the server moved on.
+  expect(recordSkillLoad({ path: served.path, source: { kind: 'mcp', server: 'notes' }, hash: served.hash })).toBe(true);
+  served = servedSkill('b'.repeat(64), 'V2');
+  model.script([{ text: 'ok' }]);
+  expect(await client.skillLoad(id, served.id)).toEqual({ ok: true, asked: true });
+  expect(client.draw(id).ask?.request?.title).toBe('⚠ the skill «mcp/notes/notes-style» changed since you loaded it (MCP server notes) — load it? (y/n)');
+  expect(model.requests.length).toBe(0);
+  await client.answerConfirm(id, true);
+  await settleUntil(() => model.requests.length === 1);
+  expect(record()['skill:mcp:notes:skill://notes-style/SKILL.md']).toBe('b'.repeat(64));
+  expect(lastUser(rig)).toContain('V2');
+  await settleUntil(() => journalOf(rig, conv).some((e) => e.t === 'skill-load'));
+  expect(journalOf(rig, conv).filter((e) => e.t === 'skill-load')).toEqual([
+    expect.objectContaining({ name: served.id, source: 'mcp:notes', hash: 'b'.repeat(64), by: 'person' }),
+  ]);
+});
+
+test('a served skill\'s trust verb records without sending, and the next one stands on the record', async () => {
+  const model = new ScriptedModel();
+  const served = servedSkill();
+  const { client, conv, id } = servedOn(model, () => served);
+  // Unrecorded: the trust verb asks its own question, about the same record.
+  expect(await client.skillTrust(id, served.id)).toEqual({ ok: true, asked: true });
+  expect(client.draw(id).ask?.request?.title).toBe('⚠ the skill «mcp/notes/notes-style» comes from the MCP server notes — trust it? (y/n)');
+  await client.answerConfirm(id, true);
+  await settleUntil(() => rows(conv, 'note').length > 0);
+  expect(rows(conv, 'note')).toContain('skill «mcp/notes/notes-style» is trusted: the model may load this content (2 files).');
+  expect(record()['skill:mcp:notes:skill://notes-style/SKILL.md']).toBe(served.hash);
+  // Recorded: the verb answers the note at once, with no ask at all.
+  expect(await client.skillTrust(id, served.id)).toEqual({ ok: true, note: 'skill «mcp/notes/notes-style» is trusted: the model may load this content (2 files).' });
+  expect(client.draw(id).ask).toBeNull();
   expect(model.requests.length).toBe(0);
 });
 

@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agentChanged, agentKey, agentMovedNote, agentTrustPath, agentTrustRequest, agentTrusted, recordAgentStart, recordRefusedNote, standingNow } from '../agent-trust.ts';
+import { agentChanged, agentKey, agentMovedNote, agentTrustPath, agentTrustRequest, agentTrusted, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillKeyOf, skillTrusted, standingNow, trustedSkillsNow } from '../agent-trust.ts';
 import { parseAgentFile } from '../agent-file.ts';
 import { findScopes } from '../scope-find.ts';
 import { resolveAgentScope, scopeChainOf } from '../scope-resolve.ts';
@@ -177,6 +177,29 @@ test('a plugin scope is not a file of the trust record — a plugin\'s scope fol
   const found = findScopes({ config: { shell: { roots: [w.root] } }, cwd: w.root, plugins: [{ name: 'tk', dir: plug }], personDir: path.join(w.root, 'person') });
   const chain = scopeChainOf(agent, found);
   expect(chain.map((c) => c.id)).toEqual(['local']);
+});
+
+// ── a skill a plugin serves: its own record, never its plugin's trust
+test('a served skill\'s record is keyed by its server and URI, and trusts only the listing\'s hash', () => {
+  // The record names the resource the person approved — `skill:mcp:<server>:<uri>`, the
+  // format docs/plugins.md describes — and never the plugin's own trust.
+  const served = (hash: string) => ({ path: 'skill://git-workflow/SKILL.md', source: { kind: 'mcp' as const, server: 'webstorm' }, hash });
+  expect(skillKeyOf(served('a'.repeat(64)))).toBe('skill:mcp:webstorm:skill://git-workflow/SKILL.md');
+  // No record at all: nothing is trusted and nothing reads as changed.
+  expect(trustedSkillsNow()(served('a'.repeat(64)))).toBe(false);
+  expect(skillTrusted(served('a'.repeat(64)))).toBe(false);
+  expect(skillChanged(served('a'.repeat(64)))).toBe(false);
+  // The person's record of this very listing: the one hash it holds is trusted.
+  expect(recordSkillLoad(served('a'.repeat(64)))).toBe(true);
+  const files = (JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string> }).files;
+  expect(files['skill:mcp:webstorm:skill://git-workflow/SKILL.md']).toBe('a'.repeat(64));
+  expect(trustedSkillsNow()(served('a'.repeat(64)))).toBe(true);
+  expect(skillTrusted(served('a'.repeat(64)))).toBe(true);
+  expect(skillChanged(served('a'.repeat(64)))).toBe(false);
+  // The listing moved to another hash: the record trusts nothing and the skill reads as changed.
+  expect(trustedSkillsNow()(served('b'.repeat(64)))).toBe(false);
+  expect(skillTrusted(served('b'.repeat(64)))).toBe(false);
+  expect(skillChanged(served('b'.repeat(64)))).toBe(true);
 });
 
 // ── the trust ask names the scope's skills-list beside the file's own

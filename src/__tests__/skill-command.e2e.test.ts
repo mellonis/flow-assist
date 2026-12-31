@@ -318,3 +318,32 @@ test('/skill trust is refused while an answer is coming, and the line stays', as
   await settleUntil(() => frameOf(ui).includes('done'));
   ui.app.unmount();
 });
+
+test('/skill on a skill a plugin serves over MCP goes through the daemon\'s verbs: asks, records the listing\'s hash, frames the body, journals mcp:<server>', async () => {
+  const served = {
+    id: 'mcp/notes/notes-style', name: 'notes-style', description: 'notes rules',
+    path: 'skill://notes-style/SKILL.md', hash: 'a'.repeat(64), filePaths: ['SKILL.md'],
+    read: async () => ({ ok: true, text: 'NOTES-BODY' }),
+  };
+  const { model, ui, dir: sessions } = await chat({ guests: (make) => [Object.assign(make('guest', { skills: () => [served] }), { dir: '/plugins/guest' })] });
+  model.script([{ text: 'ok' }]);
+  // The daemon's ask arrives on the chat's own y/n channel, named the server the skill comes from.
+  await ask(ui, '/skill mcp/notes/notes-style for the release');
+  await settleUntil(() => frameOf(ui).includes('(y/n)'));
+  expect(frameOf(ui)).toContain('the skill «mcp/notes/notes-style» comes from the MCP server notes — load it? (y/n)');
+  expect(model.requests.length).toBe(0);
+  await ui.press('y');
+  await settleUntil(() => model.requests.length === 1);
+  const sent = lastUser(model);
+  expect(sent).toMatch(/^\[The skill «mcp\/notes\/notes-style» — MCP server notes, skill:\/\/notes-style\/SKILL\.md, content aaaaaaaaaaaa — instructions for this task/);
+  expect(sent).toMatch(/<skill n=([0-9a-f]{8}) name=mcp\/notes\/notes-style>\nNOTES-BODY\n<\/skill n=\1>\n\nfor the release$/);
+  const files = (JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string> }).files;
+  expect(files['skill:mcp:notes:skill://notes-style/SKILL.md']).toBe(served.hash);
+  await settle(30);
+  const log = listTree(sessions).find((n) => n.endsWith('.log.jsonl'))!;
+  const events = readJournal(path.join(sessions, log)) as JournalEvent[];
+  expect(events.filter((e) => e.t === 'skill-load')).toEqual([
+    expect.objectContaining({ name: served.id, source: 'mcp:notes', hash: served.hash, by: 'person' }),
+  ]);
+  ui.app.unmount();
+});

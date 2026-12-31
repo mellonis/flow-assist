@@ -75,7 +75,7 @@ import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPa
 import { quietWorkRow, workRows, workTabLabel, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
 import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, RunRow, SessionRow, WriteOutcome } from '../server/protocol.js';
+import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, RunRow, SessionRow, SkillLoadOutcome, WriteOutcome } from '../server/protocol.js';
 import type { PromiseItem, TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
@@ -93,7 +93,7 @@ import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, par
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
-import { isServedSkill, resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
+import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { DiskLoadedSkill, LoadedAgents, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
@@ -4488,17 +4488,34 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const hit = resolveSkill(line.name, found);
                   if (!hit.ok) { setError(`/skill ${line.name}: ${hit.message}`); host.notify(); return; }
                   const trust = line.kind === 'trust';
-                  // A served skill reads through the plugin's own hand, never a directory
-                  // here: the local flow refuses it by name until the daemon's verbs route it.
-                  if (isServedSkill(hit.skill)) { setError(`${trust ? 'skillTrust' : 'skillLoad'}: ${hit.skill.id} is served over MCP — not reachable here yet`); host.notify(); return; }
-                  const listed = hit.skill as DiskLoadedSkill;
+                  const listed = hit.skill;
                   const id = listed.id;
                   if (snap.pendingConfirm || snap.pendingQuestion) { setError(skillOpenQuestion); host.notify(); return; }
                   if (snap.busy) { setError(skillBusy); host.notify(); return; }
+                  // A skill a plugin serves over MCP reads through the plugin's own hand,
+                  // never a directory here: the daemon's verbs own the record, the ask and
+                  // the frame, and the person's line goes to them as it stands.
+                  if (listed.source.kind === 'mcp') {
+                    let out: SkillLoadOutcome;
+                    try { out = trust ? await client.skillTrust(convId(), id) : await client.skillLoad(convId(), id, line.text); }
+                    catch (e) { setError(`/skill ${id}: ${redactSecrets((e as Error).message)}`); host.notify(); return; }
+                    // A refusal keeps the line as typed, as every other refusal here does.
+                    if (out.ok === 'refused') { setError(redactSecrets(out.error)); host.notify(); return; }
+                    if ('note' in out) void target().note(out.note);
+                    setField('');
+                    loadedDrop();
+                    host.notify();
+                    return;
+                  }
+                  // A disk skill below: its directory is read again, and the flow is the
+                  // local one (a served skill never reaches it). The row is the list's own —
+                  // `resolveSkill` answers the row it matched, whose `standing` the list
+                  // stamped — and its type widens that field away.
+                  const disk = listed as DiskLoadedSkill;
                   const typed = `/${cmd.trim()}`;
                   const read = () => {
-                    const r = rereadSkill(listed);
-                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as DiskLoadedSkill } : { ok: false as const, message: r.message };
+                    const r = rereadSkill(disk);
+                    return r.ok ? { ok: true as const, skill: { ...disk, ...r.skill } as DiskLoadedSkill } : { ok: false as const, message: r.message };
                   };
                   const first = read();
                   if (!first.ok) { setError(`/skill ${id}: ${first.message}`); host.notify(); return; }

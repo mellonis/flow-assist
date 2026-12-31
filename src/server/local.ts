@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../assistant/brain.js';
-import { loadedListOf, type DiskLoadedSkill } from '../assistant/loaded-list.js';
+import { loadedListOf } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
 import { findScopes } from '../assistant/scope-find.js';
@@ -19,10 +19,9 @@ import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv 
 import { findPipelines, personPipelinesDir, removePersonPipeline, writePersonPipeline, type PipelineEntry } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
 import { AGENT_NAME, type AgentSource } from '../assistant/agent-file.js';
-import { isServedSkill, resolveSkill } from '../assistant/skill-find.js';
-import { rereadSkill } from '../assistant/skill-file.js';
-import { frameSkill } from '../assistant/skill-model.js';
-import { SKILL_DEFAULT_TEXT, skillBusy, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillTrustedNote, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
+import { resolveSkill } from '../assistant/skill-find.js';
+import { frameSkill, readSkillBody } from '../assistant/skill-model.js';
+import { SKILL_DEFAULT_TEXT, skillBusy, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillSourceWire, skillTrustedNote, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
 import { agentStarterOf } from '../assistant/conversation-turn.js';
 import { liveStatus } from '../assistant/registry.js';
 import { isStubbed } from '../assistant/recall.js';
@@ -592,7 +591,9 @@ export class LocalBrainClient implements BrainClient {
   // notes land as rows where the chat says them (`note` journals, the send journals: an
   // answer path's own journal is inherited, never a line of a verb's own). The
   // trust-record write, the read after the person's yes and `frameSkill` stand here; a
-  // face is shown the ask and told what the verb did.
+  // face is shown the ask and told what the verb did. A skill a plugin serves over MCP
+  // runs the same flow: its text comes through the plugin's own `read`, its record is its
+  // own (`skill:mcp:<server>:<uri>`), and the journal's `source` is `mcp:<server>`.
   async skillLoad(id: string, name: string, text = ''): Promise<SkillLoadOutcome> {
     return this.skillFlow('skillLoad', id, name, text, false);
   }
@@ -611,41 +612,41 @@ export class LocalBrainClient implements BrainClient {
     // given. A name that resolves to nothing is refused in the finder's own words.
     const hit = resolveSkill(name, loadedListOf(c).skills);
     if (!hit.ok) return { ok: 'refused', error: hit.message };
-    // A served skill reads through the plugin's own hand, never a directory here: the
-    // verbs refuse it by name until the flow that routes to the plugin stands.
-    if (isServedSkill(hit.skill)) return { ok: 'refused', error: `${verb}: ${hit.skill.id} is served over MCP — not reachable here yet` };
-    const listed = hit.skill as DiskLoadedSkill;
-    const key = listed.id;
+    const key = hit.skill.id;
     const snap = c.getSnapshot();
     if (snap.pendingConfirm || snap.pendingQuestion) return { ok: 'refused', error: skillOpenQuestion };
     if (snap.busy) return { ok: 'refused', error: skillBusy };
-    // The bytes as they stand NOW: a read that fails refuses in its first error's own
+    // The content as it stands NOW: a disk skill's bytes are read again, a served skill
+    // through its plugin's own `read`. A read that fails refuses in its first error's own
     // message, and what is recorded and sent is what this read found.
-    const first = rereadSkill(listed);
+    const first = await readSkillBody(hit.skill);
     if (!first.ok) return { ok: 'refused', error: first.message };
-    const found: DiskLoadedSkill = { ...listed, ...first.skill, source: listed.source };
+    // The body is the read's own (`first.body`); the row keeps the standing the list
+    // stamped on it, which `readSkillBody` passes through.
+    const found = first.skill as LoadedSkill;
     // What stands once the content is recorded (or follows its plugin): the trust note, or
     // the framed body beside the person's text as one message. `afterAsk` says a failure
     // is spoken where the flow already speaks — a row — never in a reply that left with
     // the ask.
-    const land = async (skill: DiskLoadedSkill, afterAsk: boolean): Promise<SkillLoadOutcome> => {
+    const land = async (skill: LoadedSkill, body: string, afterAsk: boolean): Promise<SkillLoadOutcome> => {
       if (trust) {
         const note = skill.source.kind === 'plugin' ? skillPluginTrustNote(key) : skillTrustedNote(key, skill.files);
         await this.note(id, note);
         return { ok: true, note };
       }
-      const framed = `${frameSkill(skill, skill.body)}\n\n${text || SKILL_DEFAULT_TEXT}`;
+      const framed = `${frameSkill(skill, body)}\n\n${text || SKILL_DEFAULT_TEXT}`;
       const sent = await this.send(id, skillTyped(key, text), {
-        skill: { id: key, source: skill.source.kind, path: skill.path, hash: skill.hash, framed },
+        skill: { id: key, source: skillSourceWire(skill.source), path: skill.path, hash: skill.hash, framed },
       });
       if (sent) return { ok: true, sent: true };
       if (afterAsk) await this.note(id, skillSendFailed);
       return { ok: 'refused', error: skillSendFailed };
     };
-    // A project skill asks first unless the record holds its directory's hash as it is
-    // read now; the person's own file is recorded without a question; a plugin's follows
-    // its plugin and has no record.
-    const asks = found.source.kind === 'project' && (found.standing !== 'recorded' || !skillTrusted(found));
+    // A project skill — and one a plugin serves over MCP, whose own record is the only
+    // trust it has — asks first unless the record holds the content's hash as it is read
+    // now; the person's own file is recorded without a question; a plugin's follows its
+    // plugin and has no record.
+    const asks = (found.source.kind === 'project' || found.source.kind === 'mcp') && (found.standing !== 'recorded' || !skillTrusted(found));
     if (asks) {
       // The y/n the chat's own flows open — `askConfirm` with `name: 'skill'`, the wire's
       // `AskConfirmRequest` channel. The reply says it went out at once; the person's
@@ -656,13 +657,13 @@ export class LocalBrainClient implements BrainClient {
           // line back, and a face keeps its own.
           if (yes === null) return;
           if (!yes) { await this.note(id, skillNotTrustedNote(key, trust)); return; }
-          // The bytes are read AGAIN after the yes; what is recorded and sent must hash as
-          // the content the person was asked about.
-          const again = rereadSkill(found);
+          // The content is read AGAIN after the yes; what is recorded and sent must hash
+          // as the content the person was asked about.
+          const again = await readSkillBody(found);
           if (!again.ok || again.skill.hash !== found.hash) { await this.note(id, skillMovedNote(key, trust)); return; }
-          const fresh: DiskLoadedSkill = { ...found, ...again.skill, source: found.source };
+          const fresh = again.skill as LoadedSkill;
           if (!recordSkillLoad(fresh)) { await this.note(id, recordRefusedNote(`skill «${key}»`)); return; }
-          await land(fresh, true);
+          await land(fresh, again.body, true);
         })
         .catch(() => { /* a flow whose ask died with its conversation says nothing more */ });
       return { ok: true, asked: true };
@@ -677,7 +678,7 @@ export class LocalBrainClient implements BrainClient {
       if (!recorded && trust) return { ok: 'refused', error: recordRefusedNote(`skill «${key}»`) };
     }
     try {
-      return await land(found, false);
+      return await land(found, first.body, false);
     } catch (e) {
       return { ok: 'refused', error: e instanceof Error ? e.message : String(e) };
     }
