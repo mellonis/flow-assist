@@ -3354,3 +3354,47 @@ test('a launch fills its agent file\'s parameters across the socket', async () =
   const asked = () => JSON.stringify(model.requests.at(-1)?.messages ?? []);
   await until(() => asked().includes('Work the ticket ABC-7 at version 2.3.0.'));
 }, 30_000);
+
+// The wire declares a launch with no project, a plugin-call source, its pipeline name and a
+// rehearsal flag: the socket's parser accepts them and the run's row carries what the spec
+// named. A plugin's call runs only a file the person's record accepts, so the record is
+// written first; with no project the run starts in the shell's default directory and its
+// session belongs to no project.
+test('a launch over the socket takes no project, a plugin source, its pipeline and a rehearsal', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'rehearsed the work' } }], [{ text: 'Done.' }]);
+  const daemon = startDaemon(model);
+  const agents = path.join(daemon.stateDir, 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'wire-spec.md'), '---\ndescription: wire spec pipeline\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
+  const client = connect(daemon);
+  await listening(daemon);
+  const { id } = await client.newSession();
+  expect(await client.agentTrust(id, 'wire-spec')).toEqual({ ok: true });
+
+  const out = await client.pipelineLaunch({ agentFile: 'wire-spec', dedupeKey: 'wire-spec-1', source: { kind: 'plugin', plugin: 'wire-feed' }, pipeline: 'wire-tidy', dryRun: true });
+  if ('refused' in out) throw new Error(out.refused);
+
+  await until(() => model.requests.length >= 1, 20_000);
+  const asked = JSON.stringify(model.requests[0]?.messages ?? []);
+  expect(asked).toContain('a plugin call from wire-feed');
+  expect(asked).toContain('This is a rehearsal: make no writes and change nothing.');
+
+  const rowOf = async () => (await client.pipelineRuns('plugin:wire-feed')).rows.find((r) => r.dedupeKey === 'wire-spec-1');
+  await until(async () => (await rowOf()) !== undefined, 20_000);
+  expect(await rowOf()).toMatchObject({ sourceKey: 'plugin:wire-feed', dedupeKey: 'wire-spec-1', pipeline: 'wire-tidy', dryRun: true, verdict: 'outcome', outcomeStatus: 'done' });
+
+  const saved = (): Record<string, unknown> | undefined => {
+    for (const file of sessionFiles(daemon.sessions)) {
+      try {
+        const s = JSON.parse(fs.readFileSync(path.join(daemon.sessions, file), 'utf8')) as Record<string, unknown>;
+        if (s.id === out.sessionId) return s;
+      } catch { /* mid-write */ }
+    }
+    return undefined;
+  };
+  await until(() => saved()?.outcome !== undefined, 20_000);
+  expect(saved()!.project ?? null).toBeNull();
+  expect(saved()!.shellCwd ?? null).toBeNull();
+}, 30_000);

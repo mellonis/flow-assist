@@ -611,7 +611,8 @@ const PipelineFact = z.looseObject({
 // What every launch door lands.
 const PipelineLaunchSpec = z.looseObject({
   agentFile: z.string(),
-  project: z.string(),
+  // The project the run starts in; absent — the run has no project.
+  project: z.string().optional(),
   dedupeKey: z.string(),
   source: PipelineSource,
   // The agent file's parameters by name: what a door knows and the file declares. A name
@@ -628,7 +629,7 @@ const PipelineLaunchSpec = z.looseObject({
   // A rehearsal: the launch message frames the rehearsal fact and tells the model to
   // change nothing, and the ledger row is marked `dryRun: true`.
   dryRun: z.boolean().optional(),
-}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, the source with its seed, and the parameters the door fills.' });
+}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its optional project, the work key, the source with its seed, and the parameters the door fills.' });
 
 // A trigger for a chain that is already live: the key and source the launch claimed, with
 // the facts the source supplies now. It delivers to the run; it never starts one.

@@ -111,6 +111,10 @@ const requests: Record<string, Record<string, unknown>> = {
   // A launch that names its pipeline, and a rehearsal: the pipeline's name rides the claim
   // and the ledger row, `dryRun` marks a run that writes nothing.
   'pipelineLaunch/named': { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'schedule', id: 'sch-1' }, pipeline: 'nightly-tidy', dryRun: true, caughtUp: true, params: { scope: 'all' } } },
+  // A plugin's own call is a launch source beside its event lanes.
+  'pipelineLaunch/plugin': { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', dedupeKey: 'plugin:feed:7', source: { kind: 'plugin', plugin: 'feed' }, pipeline: 'nightly-tidy', dryRun: true } },
+  // A launch with no project: the run starts in the shell's default directory.
+  'pipelineLaunch/no-project': { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', dedupeKey: 'manual-1', source: { kind: 'person' } } },
   pipelineTrigger: { n: 97, op: 'pipelineTrigger', spec: { dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'event', plugin: 'feed', key: 'item-7' }, facts: [{ label: 'item', text: 'changed' }] } },
   // A plugin's own call is a source of its own beside its event lanes.
   'pipelineTrigger/plugin': { n: 97, op: 'pipelineTrigger', spec: { dedupeKey: 'plugin:feed:7', source: { kind: 'plugin', plugin: 'feed' } } },

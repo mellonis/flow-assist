@@ -698,14 +698,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
     // A pipeline's launch: the agent file, the project, the work's own key and the source
     // that asked for it. A field of the wrong kind is refused by name, never handed to the
-    // brain as half a spec. The source is the caller's CLAIM — a person, a schedule slot
-    // or a plugin's event; a same-user process can forge it, and the run's rows carry
-    // `origin: pipeline` so no reader takes them for the person's words.
+    // brain as half a spec. The source is the caller's CLAIM — a person, a schedule slot, a
+    // plugin's event or a plugin's own call; a same-user process can forge it, and the
+    // run's rows carry `origin: pipeline` so no reader takes them for the person's words.
+    // The project is optional: absent, the run starts in the shell's default directory.
     const pipelineSpec = (raw: unknown): PipelineLaunchSpec | string => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'pipelineLaunch: the spec is required';
       const s = raw as Record<string, unknown>;
       if (typeof s.agentFile !== 'string' || !s.agentFile.trim()) return 'pipelineLaunch: an agent file is required';
-      if (typeof s.project !== 'string' || !s.project.trim()) return 'pipelineLaunch: bad project — a project directory is required';
+      if (s.project !== undefined && (typeof s.project !== 'string' || !s.project.trim())) return 'pipelineLaunch: bad project — a project directory must be text';
       if (typeof s.dedupeKey !== 'string' || !s.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
       const rawSource = s.source;
       if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource)) return 'pipelineLaunch: a source is required';
@@ -714,8 +715,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (source.kind === 'person') kind = { kind: 'person' };
       else if (source.kind === 'schedule' && typeof source.id === 'string' && source.id.trim()) kind = { kind: 'schedule', id: source.id };
       else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
-      else return 'pipelineLaunch: source must be person, a schedule with an id, or an event with a plugin and a key';
-      const spec: PipelineLaunchSpec = { agentFile: s.agentFile, project: s.project, dedupeKey: s.dedupeKey, source: kind };
+      else if (source.kind === 'plugin' && typeof source.plugin === 'string' && source.plugin.trim()) kind = { kind: 'plugin', plugin: source.plugin };
+      else return 'pipelineLaunch: source must be person, a schedule with an id, an event with a plugin and a key, or a plugin call with a plugin';
+      const spec: PipelineLaunchSpec = { agentFile: s.agentFile, dedupeKey: s.dedupeKey, source: kind };
+      if (s.project !== undefined) spec.project = s.project as string;
+      if (s.pipeline !== undefined) {
+        if (typeof s.pipeline !== 'string' || !s.pipeline.trim()) return 'pipelineLaunch: pipeline must be non-empty text';
+        spec.pipeline = s.pipeline;
+      }
+      if (s.dryRun !== undefined) {
+        if (typeof s.dryRun !== 'boolean') return 'pipelineLaunch: dryRun must be true or false';
+        spec.dryRun = s.dryRun;
+      }
       if (s.params !== undefined) {
         if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params)) return 'pipelineLaunch: params must be an object of names and text values';
         const params: Record<string, string> = {};
@@ -760,7 +771,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (source.kind === 'person') kind = { kind: 'person' };
       else if (source.kind === 'schedule' && typeof source.id === 'string' && source.id.trim()) kind = { kind: 'schedule', id: source.id };
       else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
-      else return 'pipelineTrigger: source must be person, a schedule with an id, or an event with a plugin and a key';
+      else if (source.kind === 'plugin' && typeof source.plugin === 'string' && source.plugin.trim()) kind = { kind: 'plugin', plugin: source.plugin };
+      else return 'pipelineTrigger: source must be person, a schedule with an id, an event with a plugin and a key, or a plugin call with a plugin';
       const spec: PipelineTriggerSpec = { dedupeKey: s.dedupeKey, source: kind };
       if (s.facts !== undefined) {
         if (!Array.isArray(s.facts)) return 'pipelineTrigger: facts must be a list';

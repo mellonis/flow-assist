@@ -3827,7 +3827,7 @@
     },
     "PipelineLaunchSpec": {
       "additionalProperties": {},
-      "description": "A pipeline launch: the agent file, its project, the work key, the source with its seed, and the parameters the door fills.",
+      "description": "A pipeline launch: the agent file, its optional project, the work key, the source with its seed, and the parameters the door fills.",
       "properties": {
         "agentFile": {
           "type": "string"
@@ -3871,7 +3871,6 @@
       },
       "required": [
         "agentFile",
-        "project",
         "dedupeKey",
         "source"
       ],
