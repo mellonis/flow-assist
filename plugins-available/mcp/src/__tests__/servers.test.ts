@@ -554,3 +554,134 @@ describe('the skills a server serves', () => {
     expect('skillCount' in m.list()[0]!).toBe(false);
   });
 });
+
+// Events a server offers (SEP-3415): the event types are listed on connect, the loops
+// start only after that list answered, a server dropped, disabled or removed takes its
+// event timers with it, and a reconnect checks the list again.
+describe('the events a server offers', () => {
+  const ext = { skills: true, tasks: true, events: true };
+  const spec = { url: 'http://x', events: { issue_updated: { name: 'issue.updated', arguments: { repo: 'flow-assist' } } } };
+
+  // A modern MCP server that advertises events: `events/list` answers `box.types` and
+  // `events/poll` answers `box.answer`; `box.callStatus` makes a `tools/call` fail with
+  // that HTTP status.
+  function eventsServer() {
+    const box = {
+      calls: [] as string[],
+      types: [{ name: 'issue.updated', delivery: ['poll'], inputSchema: { type: 'object', properties: { repo: { type: 'string', 'x-mcp-header': 'Repo' } } } }] as unknown[],
+      polls: [] as Array<{ params: { name: string; arguments: Record<string, unknown>; cursor: string | null }; headers: Record<string, string> }>,
+      answer: (_n: number): { result: Record<string, unknown> } => ({ result: { events: [] } }),
+      callStatus: undefined as number | undefined,
+    };
+    const fetch: Fetcher = async (_url, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string; params?: Record<string, unknown> };
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      box.calls.push(body.method);
+      if (body.id === undefined) return new Response(null, { status: 202 });
+      if (body.method === 'server/discover')
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [PROTOCOL_MODERN], capabilities: { tools: {}, extensions: { [EXT.events]: {} } } } });
+      if (body.method === 'tools/list') return Response.json({ jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'find' }] } });
+      if (body.method === 'events/list') return Response.json({ jsonrpc: '2.0', id: body.id, result: { events: box.types } });
+      if (body.method === 'events/poll') {
+        box.polls.push({ params: body.params as { name: string; arguments: Record<string, unknown>; cursor: string | null }, headers });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: box.answer(box.polls.length - 1).result });
+      }
+      if (body.method === 'tools/call') {
+        if (box.callStatus !== undefined) return new Response('down', { status: box.callStatus });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: 'ok' }] } });
+      }
+      return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: `Method not found: ${body.method}` } });
+    };
+    return { box, fetch };
+  }
+
+  const settle = async () => { await Bun.sleep(2); };
+
+  test('a connect with events lists the event types and starts polling only after the list answered', async () => {
+    const s = eventsServer();
+    const seen: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const fetch: Fetcher = async (url, init) => {
+      const body = JSON.parse(String(init.body)) as { method: string };
+      seen.push(body.method);
+      if (body.method === 'events/list') await gate;
+      return s.fetch(url, init);
+    };
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'tracker', spec }], { fetch, schedule, timers: t.timers, extensions: ext });
+    await m.start();
+    await settle();
+    expect(seen).toContain('events/list');
+    expect(m.list()[0]!.state).toBe('connected');
+    await t.advance(0);
+    await Bun.sleep(5);
+    expect(seen).not.toContain('events/poll');
+    release();
+    await Bun.sleep(10);
+    expect(seen).toContain('events/poll');
+    expect(seen.indexOf('events/list')).toBeLessThan(seen.indexOf('events/poll'));
+    expect(s.box.polls[0]!.params).toMatchObject({ name: 'issue.updated', arguments: { repo: 'flow-assist' }, cursor: null });
+    expect(s.box.polls[0]!.headers['Mcp-Param-Repo']).toBe('flow-assist');
+    m.stop();
+  });
+
+  test('a dropped, disabled or removed server stops its event timers', async () => {
+    // A lost line: the group goes, the server is retried on the schedule, and the event
+    // timer is gone with it.
+    {
+      const s = eventsServer();
+      const t = fakeTimers();
+      const m = createServerManager([{ name: 'tracker', spec }], { fetch: s.fetch, schedule, timers: t.timers, extensions: ext });
+      await m.start();
+      await Bun.sleep(2);
+      await t.advance(0);
+      await Bun.sleep(5);
+      expect(s.box.polls).toHaveLength(1);
+      expect(t.delays()).toEqual([1000]);
+      s.box.callStatus = 503;
+      await m.groups()[0]!.exec('tracker:find', {});
+      expect(m.groups()).toEqual([]);
+      expect(t.delays()).toEqual([5_000]);
+      m.stop();
+    }
+    // Disabled and removed: nothing is left pending at all.
+    for (const what of ['disabled', 'removed'] as const) {
+      const s = eventsServer();
+      const t = fakeTimers();
+      const m = createServerManager([{ name: 'tracker', spec }], { fetch: s.fetch, schedule, timers: t.timers, extensions: ext });
+      await m.start();
+      await Bun.sleep(2);
+      await t.advance(0);
+      await Bun.sleep(5);
+      expect(t.count()).toBe(1);
+      if (what === 'disabled') { expect(m.disable('tracker')).toBe(true); expect(t.count()).toBe(0); }
+      else { expect(m.remove('tracker')).toBe(true); expect(t.count()).toBe(0); }
+      await Bun.sleep(5);
+      await t.advance(1000);
+      expect(s.box.polls).toHaveLength(1);
+      m.stop();
+    }
+  });
+
+  test('a reconnect reads events/list again and starts the loops fresh', async () => {
+    const s = eventsServer();
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'tracker', spec }], { fetch: s.fetch, schedule, timers: t.timers, extensions: ext });
+    await m.start();
+    await Bun.sleep(2);
+    await t.advance(0);
+    await Bun.sleep(5);
+    expect(s.box.polls).toHaveLength(1);
+    expect(s.box.calls.filter((c) => c === 'events/list')).toHaveLength(1);
+    await m.restart('tracker');
+    await Bun.sleep(2);
+    expect(s.box.calls.filter((c) => c === 'events/list')).toHaveLength(2);
+    await t.advance(0);
+    await Bun.sleep(5);
+    expect(s.box.polls).toHaveLength(2);
+    expect(s.box.polls[1]!.params.cursor).toBeNull();
+    expect(t.delays()).toEqual([1000]);
+    m.stop();
+  });
+});

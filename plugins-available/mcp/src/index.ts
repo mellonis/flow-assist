@@ -507,6 +507,11 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
     extensions: ext,
     // The manager's own lines join the plugin's log, under its one prefix.
     onLog: log,
+    // The host's per-plugin state directory, where the event cursors live, and the host's
+    // plugin events, where an event a server pushes fires the person's trigger rules.
+    // Both are absent on an older host: no cursor file, and nothing is pushed.
+    stateDir: () => services?.pluginStateDir?.(),
+    push: (event) => services?.pushPluginEvent?.(event),
     // A restart or an enable declares the server's tools again, so it reads the entry
     // as the config has it now — a cap set since start applies then, as the docs say.
     reread: (name) => {

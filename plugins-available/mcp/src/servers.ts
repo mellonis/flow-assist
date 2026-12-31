@@ -23,6 +23,7 @@ import { McpError, createMcpClient as createHttp, type ConnectInfo, type Fetcher
 import { createStdioClient } from './stdio.ts';
 import { DEFAULT_EXTENSIONS, EXT, supportedExtensions, type Era, type ExtensionName, type McpExtensions } from './extensions.ts';
 import { inSeconds, specProblem, toolGroup, unknownReadOnly, type ServerSpec } from './index.ts';
+import { goodEventTypes, startEvents, subscriptionsOf } from './events.ts';
 import { bindSkill, listSkills as listServerSkills, type PluginSkill } from './skills.ts';
 import { realTimers, type Timers } from './timers.ts';
 export { realTimers };
@@ -74,6 +75,8 @@ type Entry = ServerView & {
   group?: Group;
   // The skills the last `skills/list` offered, each bound to this connection's client.
   skillList: PluginSkill[];
+  // The event loops this connection runs, if it serves the person's subscriptions.
+  events?: { stop(): void };
   // `/command mcp remove` took it out of the run: a call from a turn that saw its tools is told
   // so, never that it came back.
   removed?: true;
@@ -104,6 +107,11 @@ export type ManagerDeps = {
   // it before they connect, so a setting changed since build applies on that attempt;
   // absent (an older host), the entry the manager was built with stands.
   reread?: (name: string) => ServerSpec | undefined;
+  // Where the event cursors live — the host's per-plugin directory. Absent (an older
+  // host, or none given) leaves no cursor file and starts every subscription from now.
+  stateDir?: () => string | undefined;
+  // Where an event a server pushes goes — the host's plugin events. Absent drops them.
+  push?: (event: { kind: string; payload: unknown }) => void;
 };
 
 const expand = (s: string, env: Record<string, string | undefined>) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => env[v] ?? '');
@@ -149,6 +157,8 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   // Lets go of whatever the server holds now: its timer, its client, its group.
   const letGo = (e: Entry) => {
     if (e.timer !== undefined) { timers.clear(e.timer); e.timer = undefined; }
+    e.events?.stop();
+    e.events = undefined;
     e.nextAt = undefined;
     const client = e.client;
     e.client = undefined;
@@ -341,6 +351,25 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       // stays, its tools work, and the line is said once per connect.
       if (ext.events && !recorded.includes('events'))
         note(`${e.name}: events unavailable — ${info.era === 'legacy' ? 'the server is legacy' : `the server does not advertise ${EXT.events}`}`);
+      // The person's subscriptions, on a modern connection that supports events: the
+      // event types are read once per connect (in `startEvents`), each subscription the
+      // server offers is polled on its own timer, and the handle lives on the entry so
+      // letting go of the server takes the timers with it.
+      if (recorded.includes('events') && e.spec.events) {
+        const subs = subscriptionsOf(e.spec);
+        if (subs.length)
+          e.events = startEvents({
+            server: e.name,
+            client,
+            subs,
+            types: async () => goodEventTypes(await client.listEvents(), (line) => note(`${e.name}: ${line}`)),
+            timers,
+            stateDir: deps.stateDir,
+            log: note,
+            push: deps.push ?? (() => {}),
+            getSpec: () => e.spec,
+          });
+      }
     } catch (err) {
       if (gen !== e.gen) return;
       // A server started as a command that did not make it through the handshake is
@@ -372,7 +401,7 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       return [...entries.values()].flatMap((e) => (e.state === 'connected' && e.group ? [e.group] : []));
     },
     list(): ServerView[] {
-      return [...entries.values()].map(({ spec: _s, gen: _g, attempt: _a, timer: _t, client: _c, group: _gr, skillList: _sl, checking: _ch, ...view }) => ({ ...view }));
+      return [...entries.values()].map(({ spec: _s, gen: _g, attempt: _a, timer: _t, client: _c, group: _gr, skillList: _sl, events: _ev, checking: _ch, ...view }) => ({ ...view }));
     },
     // The skills of the servers connected now, in the order they are configured.
     skills(): PluginSkill[] {

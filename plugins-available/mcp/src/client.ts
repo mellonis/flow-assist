@@ -446,6 +446,27 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     listTools,
     listSkills,
     readResource,
+    // The event types a server offering events lists, page by page with the same
+    // 50-page bound as the tool list. The entries are validated by `events.ts`.
+    async listEvents(): Promise<unknown[]> {
+      const events: unknown[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 50; page++) {
+        const r = (await request('events/list', cursor ? { cursor } : {}, connectTimeoutMs)) as { events?: unknown[]; nextCursor?: string };
+        for (const event of r?.events ?? []) events.push(event);
+        cursor = r?.nextCursor;
+        if (!cursor) break;
+      }
+      return events;
+    },
+    // One `events/poll` for a subscription: its event name routes the modern request
+    // (`Mcp-Name`), and the event's `x-mcp-header` annotations mirror the arguments into
+    // `Mcp-Param-*` headers as a tool's call sends them. The caller rebuilds the header
+    // plan on a HeaderMismatch.
+    async pollEvents(name: string, args: Record<string, unknown>, cursor: string | null, params: readonly ParamSpec[]): Promise<unknown> {
+      const headers = era === 'modern' ? paramHeaders(params, args) : {};
+      return request('events/poll', { name, arguments: args, cursor }, callTimeoutMs, headers);
+    },
     // Whether the server is there, within `connectTimeoutMs`: the legacy era's `ping`,
     // the modern era's `server/discover` (any RPC proves a modern server is there). An
     // answer is a JSON-RPC result or a JSON-RPC error (a server without the method still
