@@ -706,7 +706,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'pipelineLaunch: the spec is required';
       const s = raw as Record<string, unknown>;
       if (typeof s.agentFile !== 'string' || !s.agentFile.trim()) return 'pipelineLaunch: an agent file is required';
-      if (s.project !== undefined && (typeof s.project !== 'string' || !s.project.trim())) return 'pipelineLaunch: bad project — a project directory must be text';
+      if (s.project !== undefined && (typeof s.project !== 'string' || !s.project.trim())) return 'pipelineLaunch: a project must be a directory path';
       if (typeof s.dedupeKey !== 'string' || !s.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
       const rawSource = s.source;
       if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource)) return 'pipelineLaunch: a source is required';
@@ -1144,9 +1144,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'pipelineLaunch': {
             // A pipeline: a headless session on the brain, driven to its declared outcome.
-            // The source is the caller's claim (a person, a schedule, a plugin's event);
-            // the run's own legs carry `origin: pipeline`, and a schedule's or an event's
-            // launch may only use an agent file the person's record accepts.
+            // The source is the caller's claim (a person, a schedule, a plugin's event, a
+            // plugin's own call); the run's own legs carry `origin: pipeline`, and a
+            // launch that is not the person's own may only use an agent file the person's
+            // record accepts.
             const spec = pipelineSpec(req.spec);
             if (typeof spec === 'string') { refuse(peer, n, spec); return; }
             const launched = await hub!.pipelineLaunch(spec);

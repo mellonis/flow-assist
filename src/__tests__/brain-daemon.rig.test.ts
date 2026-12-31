@@ -3398,3 +3398,36 @@ test('a launch over the socket takes no project, a plugin source, its pipeline a
   expect(saved()!.project ?? null).toBeNull();
   expect(saved()!.shellCwd ?? null).toBeNull();
 }, 30_000);
+
+// A trigger names its source on the wire as a launch does, and a plugin's own call is one
+// of them: the daemon's parser takes it, the brain delivers it into the run that holds
+// the key, and the model reads the trigger under the plugin's call. The run is held
+// mid-turn so the chain is live when the trigger arrives.
+test('a trigger over the socket takes a plugin call for the live run that holds its key', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ tool: 'datetime', args: {} }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'read the trigger' } }], [{ text: 'Done.' }]).holdNext();
+  const daemon = startDaemon(model);
+  const agents = path.join(daemon.stateDir, 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'wire-feed.md'), '---\ndescription: wire feed pipeline\nauto: reads\nwrites: ask\n---\nWatch the feed and report what changed.\n');
+  const client = connect(daemon);
+  await listening(daemon);
+  const { id } = await client.newSession();
+  expect(await client.agentTrust(id, 'wire-feed')).toEqual({ ok: true });
+
+  const out = await client.pipelineLaunch({ agentFile: 'wire-feed', dedupeKey: 'wire-feed-1', source: { kind: 'plugin', plugin: 'wire-feed' } });
+  if ('refused' in out) throw new Error(out.refused);
+  await until(() => model.requests.length >= 1, 20_000);
+
+  // The run is working on its held turn: the answer is the delivery the brain makes, not
+  // a refusal of the source's kind.
+  const delivered = await client.pipelineTrigger({ dedupeKey: 'wire-feed-1', source: { kind: 'plugin', plugin: 'wire-feed' }, facts: [{ label: 'the item', text: 'the feed item changed' }] });
+  expect(delivered).toEqual({ ok: true, deliveredTo: 'run', deferrals: 0 });
+
+  model.release();
+  const asked = () => JSON.stringify(model.requests.at(-1)?.messages ?? []);
+  await until(() => asked().includes('The work is needed again'), 20_000);
+  expect(asked()).toContain('[Pipeline trigger: a plugin call from wire-feed');
+  expect(asked()).toContain('the feed item changed');
+}, 30_000);
