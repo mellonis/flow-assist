@@ -295,16 +295,21 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
             // answer's: a server may have moved to another era or dropped an extension,
             // and its skills are listed again against the new connection.
             const info = await client.connect();
-            if (gen === e.gen) {
-              const recorded = record(e, info);
-              e.skillList = await listSkillsFor(e, client, recorded);
-              if (recorded.includes('skills')) e.skillCount = e.skillList.length;
-              else delete e.skillCount;
-              // The new connection's events: loops an earlier connection ran are stopped,
-              // and a connection that supports events starts its own from a fresh listing.
-              startEventsFor(e, client, recorded);
-            }
-            return gen === e.gen ? 'retry' : 'dropped';
+            if (gen !== e.gen) return 'dropped';
+            const recorded = record(e, info);
+            const skills = await listSkillsFor(e, client, recorded);
+            // The listing is awaited, so a disable or a restart may land meanwhile: the
+            // generation is checked again, as `connect()` checks its own await, so this
+            // attempt never writes into an entry a later one owns or starts event loops on
+            // a client it closed.
+            if (gen !== e.gen) return 'dropped';
+            e.skillList = skills;
+            if (recorded.includes('skills')) e.skillCount = skills.length;
+            else delete e.skillCount;
+            // The new connection's events: loops an earlier connection ran are stopped,
+            // and a connection that supports events starts its own from a fresh listing.
+            startEventsFor(e, client, recorded);
+            return 'retry';
           } catch (again) { lost(e, gen, again); return 'dropped'; }
         }
         lost(e, gen, err);

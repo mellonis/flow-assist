@@ -254,7 +254,7 @@ describe('the server row', () => {
   });
 
   test('a server that is failed or disabled draws no version and no extension', () => {
-    const spoke = { era: 'modern', protocolVersion: '2026-07-28', extensions: ['skills', 'tasks'] } as const;
+    const spoke: Partial<ServerView> = { era: 'modern', protocolVersion: '2026-07-28', extensions: ['skills', 'tasks'] };
     expect(serverRow(view({ ...spoke, state: 'failed', reason: 'HTTP 502' }), 0).detail).toBe('http · failed — HTTP 502');
     expect(serverRow(view({ ...spoke, state: 'disabled' }), 0).detail).toBe('http · disabled');
     expect(serverRow(view({ ...spoke, state: 'connecting' }), 0).detail).toBe('http · connecting…');
