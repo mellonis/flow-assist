@@ -78,8 +78,25 @@ const COST: Record<string, [number, number]> = {
   'src/__tests__/serve-stop.e2e.test.ts': [1.1, 73],
   'src/__tests__/shell-background.rig.test.ts': [14.5, 98],
   'src/__tests__/shell-person.e2e.test.ts': [22.56, 2533],
+  'src/__tests__/skill-command.e2e.test.ts': [6.64, 610],
+  'src/__tests__/skills-agents.e2e.test.ts': [2.61, 353],
+  'src/__tests__/skills-agents.rig.test.ts': [0.45, 98],
+  'src/__tests__/skills-model.rig.test.ts': [0.87, 94],
+  'src/__tests__/skills-person.rig.test.ts': [0.28, 81],
   'src/__tests__/signal-exit.e2e.test.ts': [0.51, 130],
   'src/__tests__/stream-cadence.e2e.test.ts': [1.2, 195],
+  'src/__tests__/subagent-agent-model.rig.test.ts': [0.81, 116],
+  'src/__tests__/subagent-agent-start.e2e.test.ts': [9.15, 603],
+  'src/__tests__/subagent-agent-trust.e2e.test.ts': [3.73, 345],
+  'src/__tests__/subagent-agents.e2e.test.ts': [1.62, 276],
+  'src/__tests__/subagent-ask.e2e.test.ts': [13.92, 509],
+  'src/__tests__/subagent-ask.rig.test.ts': [0.57, 113],
+  'src/__tests__/subagent-close.e2e.test.ts': [3.06, 286],
+  'src/__tests__/subagent-inbox.rig.test.ts': [1.1, 98],
+  'src/__tests__/subagent-journal.rig.test.ts': [0.61, 84],
+  'src/__tests__/subagent-keys.e2e.test.ts': [5.24, 314],
+  'src/__tests__/subagent-leave.e2e.test.ts': [1.27, 220],
+  'src/__tests__/subagent-left.rig.test.ts': [0.32, 80],
   'src/__tests__/subagent-requests-keys.e2e.test.ts': [19.3, 613],
   'src/__tests__/subagent-scroll.e2e.test.ts': [0.8, 222],
   'src/__tests__/subagent-watch.e2e.test.ts': [38.2, 703],
@@ -100,7 +117,7 @@ const COST: Record<string, [number, number]> = {
 // what the runner spawned) and failed by name.
 const PLAN_S = 150;
 const PLAN_MB = 1200;
-const PLAN_FILES = 30;
+const PLAN_FILES = 20;
 const HOG_MB = 1000;
 const BOUND_MS = 240_000;
 const BOUND_MB = 2000;
@@ -152,8 +169,10 @@ function planShards(files: string[]): Shard[] {
   };
   for (const f of rest) {
     const [s, mb] = cost(f);
-    // Wall time adds up across a shard's files; peak RSS does not — a shard's
-    // peak rides the heaviest file in it, not the sum of their peaks.
+    // Wall time and the heap grow with the files a shard holds: a shard's planned
+    // peak is the heaviest file in it, but one process keeps its module registry
+    // over every file, so the files it holds set the shard's real peak — PLAN_FILES
+    // caps that count.
     if (mb >= HOG_MB) {
       flush();
       seq += 1;
