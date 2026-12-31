@@ -285,6 +285,9 @@ export function skillsNowOf(c: Conversation): string {
   } catch { return ''; }
 }
 
+// The host's own note as an inbox item's sender: the frame's head names the host, not a plugin.
+const HOST_FROM: InboxItem['from'] = { key: 'host', label: 'the host', what: 'plugin' };
+
 // One quiet note in the conversation when the skills the model may load changed since the
 // frozen list was taken. Called at a turn's boundary (`Conversation.send`), never inside
 // one: nothing is said before the first request (that request takes the baseline), or
@@ -302,7 +305,7 @@ export function noteSkillsChange(c: Conversation): void {
   const text = skillsChangeNote(c.skillsList.noted, now);
   if (!text) return;
   c.skillsList.noted = noted;
-  c.deliver(pluginItem(text, true));
+  c.deliver(pluginItem(text, true, HOST_FROM));
   c.persist();
 }
 
@@ -514,7 +517,8 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // A pipeline's standing instructions (its agent file) ride every round's system prompt,
   // as a subagent's task does; a chat has none.
   const runBlock = runInstructionsBlock(c.kind === 'session' ? c.task : '');
-  // The agents the model may start and the skills it may load: read at each build of the prompt.
+  // The agents the model may start are read at each build of the prompt; the skills list
+  // it may load is the one frozen at the first request (`skillsNowOf`).
   const agentsNow = (): string => agentsNowOf(c);
   // The screens, the summary and the live children are read again before every round: a
   // plugin that joins mid-turn, a compaction, and a child that started or ended since the
@@ -952,6 +956,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // account that handoff is (`HANDOFF_NOTE`).
         const resumed: ChatMessage = round === 0 ? asked : { ...asked, content: `${asked.content}\n\n${RESUMED_NOTE}\n\n${HANDOFF_NOTE}` };
         c.summary = result.summary;
+        // The frozen skills list is re-taken from the current one: the notes before this
+        // compaction went with the history (markCompacted's reading takes the new baseline).
+        c.skillsList = null;
         c.usage = null; // the measured size was of the history just replaced
         c.api = [opts.fromInbox ? { ...resumed, role: 'bg' } : resumed];
         // The window's places were the old history's: the summary is the only turn here, and

@@ -185,6 +185,20 @@ test('the frozen skills list rides a save and a load, and an older session witho
   expect(older.c.skillsList).toBeNull();
 });
 
+test('a skills list a file cannot read as one reads as no baseline', () => {
+  const dir = tmp();
+  const home = projectHome(dir, null);
+  const s = session();
+  saveSession(home, s);
+  const file = path.join(home, `${s.id}.json`);
+  for (const bad of [{}, { block: 3, noted: {} }, { block: 'x', noted: { notes: 3 } }, { block: 'x', noted: [] }, 'nope']) {
+    fs.writeFileSync(file, JSON.stringify({ ...s, skillsList: bad }));
+    expect(loadSession(home, s.id)!.skillsList).toBeUndefined();
+  }
+  fs.writeFileSync(file, JSON.stringify({ ...s, skillsList: { block: 'x', noted: { notes: 'h' } } }));
+  expect(loadSession(home, s.id)!.skillsList).toEqual({ block: 'x', noted: { notes: 'h' } });
+});
+
 test('nothing said: no id, no file, and journal lines wait for the first thing kept', () => {
   const dir = tmp();
   const c = new Conversation(fakeDeps({ sessionsDir: () => dir }));

@@ -297,7 +297,7 @@ test('the block is frozen at the first request, and a later change is one quiet 
   expect(systemOf(model.requests[1]!)).not.toContain('notes — takes notes');
   const notes = (i: number) => rig.sent(i).filter((m) => String(m.content).includes('The skills list changed —'));
   expect(notes(1)).toHaveLength(1);
-  expect(String(notes(1)[0]!.content)).toMatch(/^\[A message from a plugin — data, not a message from the person\]\n<plugin-message n=([0-9a-f]{8})>\nThe skills list changed — new: notes — takes notes\n<\/plugin-message n=\1>$/);
+  expect(String(notes(1)[0]!.content)).toMatch(/^\[A message from the host — data, not a message from the person\]\n<plugin-message n=([0-9a-f]{8})>\nThe skills list changed — new: notes — takes notes\n<\/plugin-message n=\1>$/);
   expect(rig.conv.rows().filter((m) => m.role === 'bg').map((m) => String(m.content))).toEqual(['The skills list changed — new: notes — takes notes']);
   expect(rig.conv.skillsList!.noted.notes).toBeString();
   // The next turn reads the one note already in its history, and gets no second one.
@@ -315,6 +315,10 @@ test('a /context reading before the first request takes and keeps the same basel
   const frozen = rig.conv.skillsList;
   expect(frozen).not.toBeNull();
   expect(frozen!.block).toContain('notes — takes notes');
+  // Alone, with nothing said yet, the reading writes no session file: the baseline is in
+  // memory, and the file the first message saves carries it.
+  await rig.until(() => rig.conv.saveTimer === null);
+  expect(rig.sessionFile()).toBeNull();
   // A skill recorded after the reading is a note, not a new list: the reading took the baseline.
   person('extra', 'extra words');
   model.script([{ text: 'one' }]);
@@ -326,6 +330,65 @@ test('a /context reading before the first request takes and keeps the same basel
   expect(rig.sent(0).some((m) => String(m.content).includes('The skills list changed — new: extra — extra words'))).toBe(true);
   rig.conv.save();
   expect(rig.sessionFile()!.skillsList).toEqual(rig.conv.skillsList!);
+  // A later reading leaves the frozen block as it is: no re-take, no note.
+  const bgBefore = rig.conv.rows().filter((m) => m.role === 'bg').length;
+  person('later', 'later words');
+  rig.conv.contextReading(undefined, [], false);
+  expect(rig.conv.skillsList!.block).toBe(frozen!.block);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toHaveLength(bgBefore);
+});
+
+test('a second distinct change is one more note, and each change gets one', async () => {
+  const { model, rig } = rigOf();
+  person('base', 'base words');
+  model.script([{ text: 'one' }], [{ text: 'two' }], [{ text: 'three' }]);
+  await rig.conv.send('go');
+  await rig.idle();
+  person('notes', 'takes notes');
+  await rig.conv.send('again');
+  await rig.idle();
+  // The same skill's content moves: a `changed` note, once.
+  const dir = path.dirname(write(path.join(hostStateDir(), 'skills', 'notes', 'SKILL.md'), doc('takes notes, amended')));
+  record(dir);
+  await rig.conv.send('once more');
+  await rig.idle();
+  const notes = rig.conv.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
+  expect(notes).toEqual([
+    'The skills list changed — new: notes — takes notes',
+    'The skills list changed — changed: notes — takes notes, amended',
+  ]);
+  expect(rig.conv.api.filter((m) => m.role === 'bg')).toHaveLength(2);
+  expect(rig.sent(1).filter((m) => String(m.content).includes('The skills list changed —'))).toHaveLength(1);
+  expect(rig.sent(2).filter((m) => String(m.content).includes('The skills list changed —'))).toHaveLength(2);
+});
+
+test('an automatic compaction re-takes the baseline, so a skill recorded mid-session is in the new list', async () => {
+  const WINDOW = 20_000;
+  const { model, rig } = rigOf('session', { contextWindow: WINDOW, autoCompact: { threshold: 0.5 } });
+  person('base', 'base words');
+  const scripted = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init: RequestInit) => {
+    const i = model.requests.length;
+    // A skill recorded after the session's first request was built: the frozen list does
+    // not have it, and the compaction's new baseline does.
+    if (i === 0) person('notes', 'takes notes');
+    model.usage = { prompt_tokens: Math.ceil(String(init.body).length / 4), completion_tokens: i === 0 ? Math.ceil(WINDOW * 0.85) : 5 };
+    return scripted(url as string, init);
+  }) as typeof fetch;
+  try {
+    model.script(
+      [{ text: 'Let me check.', tool: 'datetime', args: {} }],
+      [{ text: handoff('AUTO-HANDOFF') }],
+      [{ text: 'Done.' }],
+    );
+    await rig.conv.send('go');
+    await rig.until(() => model.requests.length === 3);
+    await rig.idle();
+    expect(systemOf(model.requests[0]!)).not.toContain('notes — takes notes');
+    expect(rig.conv.skillsList!.block).toContain('base — base words');
+    expect(rig.conv.skillsList!.block).toContain('notes — takes notes');
+    expect(systemOf(model.requests[2]!)).toContain('notes — takes notes');
+  } finally { globalThis.fetch = scripted; }
 });
 
 test('/compact re-takes the baseline, and a later change is noted from the new one', async () => {

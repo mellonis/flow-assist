@@ -636,6 +636,19 @@ const childrenRead = (v: unknown): SavedChild[] | undefined => {
   const rows = (Array.isArray(v) ? v : []).map(childRead).filter((c): c is SavedChild => c !== null);
   return rows.length ? rows : undefined;
 };
+// The frozen skills list as a file keeps it: a string block and a map of string hashes.
+// Anything else — a hand-edited file — reads as no baseline, which the next request takes fresh.
+const skillsListRead = (v: unknown): FrozenSkills | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as { block?: unknown; noted?: unknown };
+  if (typeof o.block !== 'string' || !o.noted || typeof o.noted !== 'object' || Array.isArray(o.noted)) return undefined;
+  const noted: Record<string, string> = {};
+  for (const [id, hash] of Object.entries(o.noted as Record<string, unknown>)) {
+    if (typeof hash !== 'string') return undefined;
+    noted[id] = hash;
+  }
+  return { block: o.block, noted };
+};
 
 export function loadSession(dir: string, id: string): Session | null {
   try {
@@ -671,6 +684,7 @@ export function loadSession(dir: string, id: string): Session | null {
       // Anything but the two modes that change what asks reads as `ask`, which is the
       // field's absence.
       autoMode: s.autoMode === 'reads' || s.autoMode === 'all' ? s.autoMode : undefined,
+      skillsList: skillsListRead(s.skillsList),
       model: typeof s.model === 'string' && s.model.trim() ? s.model.trim() : undefined,
       // The thinking level a saved session named; anything else — an older file's
       // absence included — reads as undefined, the model's own.
