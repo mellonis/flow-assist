@@ -138,3 +138,34 @@ test('the key is stable across the order of the captures', () => {
   // hashArgs sorts its keys, so the key does not change with insertion order.
   expect(hashArgs({ a: '1', b: '2' })).toBe(hashArgs({ b: '2', a: '1' }));
 });
+
+test('an eventId is kept when it is a non-empty string of at most 200 characters', () => {
+  expect(parseEventPayload({ captures: { a: '1' }, eventId: 'e-1' })).toEqual({
+    ok: true,
+    captures: { a: '1' },
+    dryRun: false,
+    eventId: 'e-1',
+  });
+  const longest = 'x'.repeat(200);
+  expect(parseEventPayload({ captures: {}, eventId: longest })).toEqual({
+    ok: true,
+    captures: {},
+    dryRun: false,
+    eventId: longest,
+  });
+});
+
+test('an eventId that is not a string of at most 200 characters is dropped, never fails the payload', () => {
+  for (const bad of [7, null, '', 'x'.repeat(201), { id: 'e' }, ['e']]) {
+    const parsed = parseEventPayload({ captures: { a: '1' }, eventId: bad });
+    expect(parsed).toEqual({ ok: true, captures: { a: '1' }, dryRun: false, eventIdDropped: true });
+  }
+});
+
+test('the dedupe key grows a trailing eventId, and is the captures key without one', () => {
+  const old = `event:p:r:pipe:${hashArgs({ a: '1' })}`;
+  expect(eventDedupeKey('p', 'r', 'pipe', { a: '1' })).toBe(old);
+  expect(eventDedupeKey('p', 'r', 'pipe', { a: '1' }, 'e-1')).toBe(`${old}:e-1`);
+  // Two ids on the same captures are two claims; one id is its own claim.
+  expect(eventDedupeKey('p', 'r', 'pipe', { a: '1' }, 'e-1')).not.toBe(eventDedupeKey('p', 'r', 'pipe', { a: '1' }, 'e-2'));
+});

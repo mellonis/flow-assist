@@ -3,8 +3,9 @@
 // pipeline bound to the rule once — the captures fill its arguments, a capture no argument
 // declares is dropped, a required one missing stops that pipeline alone, and a claim under
 // `event:<plugin>:<rule>:<pipeline>:<captures>` keeps a repeated event from starting a
-// twin. A run refused before it started releases its claim; a rehearsal reads and writes
-// no claim at all.
+// twin (an event that carries an `eventId` claims with a trailing `:<eventId>`, so two
+// events with the same captures and different ids start two runs). A run refused before it
+// started releases its claim; a rehearsal reads and writes no claim at all.
 import type { PluginAgentSource } from './agent-find.js';
 import { bindArgs } from './pipeline-args.js';
 import { runPipeline, type PipelineCaller, type PipelineDoorEnv } from './pipeline-door.js';
@@ -66,7 +67,12 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
     env.log(`plugin «${plugin}» raised the event «${rule}» with an unreadable payload: ${parsed.message}`);
     return { started: [], skipped: [{ pipeline: rule, reason: `invalid-payload: ${parsed.message}` }] };
   }
-  const { captures, dryRun } = parsed;
+  const { captures, dryRun, eventId } = parsed;
+  // An eventId the payload cannot keep never loses the event: the line says it was dropped
+  // and the event runs without it.
+  if (parsed.eventIdDropped) {
+    env.log(`plugin «${plugin}» raised the event «${rule}» with an eventId that is not a string of at most 200 characters — the event runs without it`);
+  }
   // A binding that is absent, paused or names no pipeline starts nothing: an inert
   // binding waits for a plugin to raise its rule.
   const binding = listTriggers(env.config).find((row) => row.rule === rule);
@@ -107,7 +113,7 @@ export async function fireTrigger(env: TriggerRunHost, event: { plugin: string; 
       skipped.push({ pipeline: name, reason: `invalid-args: ${bound.message}` });
       continue;
     }
-    const dedupeKey = eventDedupeKey(plugin, rule, name, bound.values);
+    const dedupeKey = eventDedupeKey(plugin, rule, name, bound.values, eventId);
     // A rehearsal neither reads nor writes a claim: it is never blocked by a real event's
     // claim, and it never spends one.
     if (!dryRun) {

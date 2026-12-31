@@ -1039,11 +1039,18 @@ nothing — its text joins the conversation you are in, and the assistant follow
 - **Your own**: `~/.config/flow-assist/skills/<name>/SKILL.md`.
 - **A plugin's**: the directories its manifest lists under `skills`, named `<plugin>/<name>`;
   only an enabled, trusted plugin's are found (docs/plugins.md, "Skills").
+- **A plugin's, served**: skills a plugin serves through its `skills` hook, named
+  `mcp/<server>/<skill path>` — the host reads the server from the id's second segment
+  (docs/plugins.md, "Skills a plugin serves"). Only a loaded, enabled and trusted plugin's are
+  found, and the person trusts each served skill on its own.
 
 The name is the directory's name: letters, digits and `-`. A project skill and one of your own
 with the same name: the project's is offered, and `/skill` marks yours as shadowed. A plugin's
-skill is reached by its short name while no other plugin's skill has it. A skill is read each
-time it is needed, so a change takes effect at the next use.
+skill is reached by its short name while no other plugin's skill has it. A served skill is
+named by its whole id (`mcp/<server>/<path…>`), never by a short name; its `path` is a
+resource URI (`skill://…`), not a directory the host reads, and its files are the ones the
+plugin's listing names. A skill is read each time it is needed, so a change takes effect at
+the next use.
 
 ### The file
 
@@ -1080,6 +1087,8 @@ leaves it is an error.
   yours, then your text (`apply this skill` when you write none). The chat shows the line you
   typed.
 - `/skill trust <name>` records a skill without loading it.
+- A served skill's row names its source `MCP server <server>`; loading it reads the text
+  through the plugin that serves it.
 
 `/skill <name>` and `/skill trust <name>` are refused while an answer is running or a
 question waits; the line stays in the field.
@@ -1096,6 +1105,11 @@ told to use, so trust covers the whole directory: every file in it, by content.
 - **Your own skill** is recorded at your first use and asks nothing.
 - A **plugin's skill** follows the plugin, as a plugin's agent does; a plugin linked to a
   development checkout changes its skills without a new trust.
+- A **served skill** asks at your first `/skill <name>` or `/skill trust <name>` as a project
+  skill does, and again when the listing's hash changes: the y/n shows its `MCP server
+  <server>`, its URI and its file count (the plugin holds the bytes, so there is no size). Its
+  record is its own — `skill:mcp:<server>:<uri>`, held against the listing's hash — and
+  trusting the plugin never covers what it serves.
 
 The record is `agents.accepted.json` in the config directory, beside the agent files'. The
 assistant loads only a skill whose current content is recorded, or a trusted plugin's; any other
@@ -1114,6 +1128,12 @@ A skill that cannot be read answers as an untrusted one does.
 A loaded skill is not stubbed or cut as other bulky results are. After `/compact` or an
 automatic compaction the summary names the skills that were loaded, and the assistant loads
 them again before relying on them.
+
+While the conversation's history holds a loaded MCP-served skill, the auto mode is held at
+ask: `all` runs no write and no command, whatever `shell.autoRun` says, and the hint line
+reads `auto: writes (held: mcp skill)`. A subagent started from it is held the same way; the
+skill leaving the history (`/compact`, `/clear`, `/new`) lifts the hold. A loaded disk skill
+holds nothing (docs/safety.md, "Asking less: the auto mode and `shell.autoRun`").
 
 A file beside a skill can be read, not run from the skill's directory: `run_command` keeps its
 y/n and its fence of `shell.roots`, and a skill's directory gives it no exception.
@@ -2286,7 +2306,7 @@ name is a plain word with no `.` or `/` in it, because it is a config path segme
 `…project /path/to/repo` and `…paused true` all reach their keys. `triggers` is yours
 alone: the model can never write it. A plugin raises its event over
 `host.services.pushPluginEvent` — the rule rides the event's `kind` and the captures its
-`payload` as `{ captures, dryRun? }` (docs/plugins.md, "One half telling the other:
+`payload` as `{ captures, dryRun?, eventId? }` (docs/plugins.md, "One half telling the other:
 `pluginEvent`"); a binding for a rule no plugin raises is inert and waits.
 
 The event's captures fill the pipeline's arguments of the same name (`{ version: '2.2.4' }`
@@ -2294,11 +2314,15 @@ fills `args.version`); nothing else from the event is passed, and a capture no a
 declares is dropped with a log line. A required argument the event does not capture means
 that pipeline does not start for this event. Each pipeline in `pipelines` is judged on its
 own — one that does not match does not stop the others. One event fires a pipeline once: an
-event presented again (a reconnect, a catch-up, a repeated post) starts nothing. A
-rehearsal event (`dryRun: true` beside its captures) starts a rehearsal and neither reads
-nor spends that claim. `host.services.pipelines.run(pipeline, args, opts)` is a plugin's
-own call to a named pipeline — its lane `plugin:<name>`, gated by the pipeline's `allow`
-(docs/plugins.md).
+event presented again (a reconnect, a catch-up, a repeated post) starts nothing. An event
+may carry an `eventId` beside its captures — a non-empty string of at most 200 characters
+naming the event itself: the claim then ends with it, so two events with the same captures
+and different ids start two runs while the same id twice starts one. An `eventId` that is
+not such a string is dropped with one log line naming the plugin and the rule, and the event
+runs without it. A rehearsal event (`dryRun: true` beside its captures) starts a rehearsal
+and neither reads nor spends that claim. `host.services.pipelines.run(pipeline, args, opts)`
+is a plugin's own call to a named pipeline — its lane `plugin:<name>`, gated by the
+pipeline's `allow` (docs/plugins.md).
 
 ### Enable and pause
 

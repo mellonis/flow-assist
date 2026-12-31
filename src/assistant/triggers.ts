@@ -41,11 +41,14 @@ export function ruleRefusal(rule: string): string | null {
 }
 
 // One event payload as the bus carries it: an object whose `captures` are the argument
-// values a pipeline may take and whose `dryRun === true` marks a rehearsal. Only those two
-// keys are read — the note text the bus may carry alongside stays display-only, and any
-// other key is ignored. A malformed payload is a message, never a throw.
+// values a pipeline may take, whose `dryRun === true` marks a rehearsal and whose optional
+// `eventId` names the event itself for the dedupe. Only those keys are read — the note text
+// the bus may carry alongside stays display-only, and any other key is ignored. An
+// `eventId` that is not a non-empty string of at most 200 characters is dropped
+// (`eventIdDropped`) and never fails the payload. A malformed payload is a message, never a
+// throw.
 export function parseEventPayload(payload: unknown):
-  | { ok: true; captures: Record<string, unknown>; dryRun: boolean }
+  | { ok: true; captures: Record<string, unknown>; dryRun: boolean; eventId?: string; eventIdDropped?: true }
   | { ok: false; message: string } {
   if (!isPlain(payload)) {
     return { ok: false, message: `the event payload must be an object — got ${kindOf(payload)}` };
@@ -71,15 +74,27 @@ export function parseEventPayload(payload: unknown):
   if (rawDryRun !== undefined && typeof rawDryRun !== 'boolean') {
     return { ok: false, message: `the event payload dryRun must be true or false — got ${kindOf(rawDryRun)}` };
   }
-  return { ok: true, captures, dryRun: rawDryRun === true };
+  const rawEventId = payload.eventId;
+  const eventId = typeof rawEventId === 'string' && rawEventId !== '' && rawEventId.length <= 200 ? rawEventId : undefined;
+  const eventIdDropped = rawEventId !== undefined && eventId === undefined;
+  return {
+    ok: true,
+    captures,
+    dryRun: rawDryRun === true,
+    ...(eventId !== undefined ? { eventId } : {}),
+    ...(eventIdDropped ? { eventIdDropped: true as const } : {}),
+  };
 }
 
 // The claim one fired event holds: the plugin that raised it, the rule, the pipeline bound
 // to it and a hash of the bound capture values. The pipeline is in the key because one
 // rule may name several pipelines, each firing its own run. The hash sorts the capture
-// names, so the order a plugin lists them in never changes the key.
-export function eventDedupeKey(plugin: string, rule: string, pipeline: string, values: Record<string, string>): string {
-  return `event:${plugin}:${rule}:${pipeline}:${hashArgs(values)}`;
+// names, so the order a plugin lists them in never changes the key. An `eventId`, when the
+// event carries one, is a trailing segment: two events with the same captures and different
+// ids hold a claim each, and the same id twice is one claim.
+export function eventDedupeKey(plugin: string, rule: string, pipeline: string, values: Record<string, string>, eventId?: string): string {
+  const base = `event:${plugin}:${rule}:${pipeline}:${hashArgs(values)}`;
+  return eventId === undefined ? base : `${base}:${eventId}`;
 }
 
 // The captures a pipeline's argument spec declares, and only those: a capture no argument

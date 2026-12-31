@@ -376,3 +376,63 @@ test("a binding with no project reads only the person's and the plugins' definit
   expect(out.skipped[0]!.reason).toContain('proj-only');
   expect(readDedupe()).toEqual([]);
 });
+
+test('two events with the same captures and different ids start two runs', async () => {
+  const model = new ScriptedModel();
+  finishes(model, 'trg-event-id', 2);
+  agentFile('trg-event-id', ['version']);
+  pipelineDef('event-id-a', 'trg-event-id', VERSION_ARG);
+  const { rig, client } = brainOn(model, { triggers: { 'release-watcher': { pipelines: ['event-id-a'] } } });
+  trust(rig, 'trg-event-id');
+
+  const first = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' }, eventId: 'e-1' });
+  expect(first).toEqual({ started: ['event-id-a'], skipped: [] });
+  const second = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' }, eventId: 'e-2' });
+  expect(second).toEqual({ started: ['event-id-a'], skipped: [] });
+
+  const claims = readDedupe().filter((r) => r.sourceKey === 'event:notes:release-watcher');
+  expect(claims.map((c) => c.dedupeKey).sort()).toEqual([
+    `${eventKey('notes', 'release-watcher', 'event-id-a', { version: '1.0.0' })}:e-1`,
+    `${eventKey('notes', 'release-watcher', 'event-id-a', { version: '1.0.0' })}:e-2`,
+  ]);
+  expect(new Set(claims.map((c) => c.sessionId)).size).toBe(2);
+  await rig.until(() => readRuns('event:notes:release-watcher').filter((r) => r.verdict !== undefined).length === 2);
+});
+
+test('the same eventId twice starts one run', async () => {
+  const model = new ScriptedModel();
+  finishes(model, 'trg-event-same');
+  agentFile('trg-event-same', ['version']);
+  pipelineDef('event-same-a', 'trg-event-same', VERSION_ARG);
+  const { rig, client } = brainOn(model, { triggers: { 'release-watcher': { pipelines: ['event-same-a'] } } });
+  trust(rig, 'trg-event-same');
+  const key = `${eventKey('notes', 'release-watcher', 'event-same-a', { version: '1.0.0' })}:e-1`;
+
+  const first = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' }, eventId: 'e-1' });
+  expect(first).toEqual({ started: ['event-same-a'], skipped: [] });
+  await rig.until(() => readRuns('event:notes:release-watcher').some((r) => r.dedupeKey === key && r.verdict !== undefined));
+
+  const again = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' }, eventId: 'e-1' });
+  expect(again.started).toEqual([]);
+  expect(again.skipped).toEqual([{ pipeline: 'event-same-a', reason: expect.stringContaining('already started') }]);
+  expect(readDedupe().filter((r) => r.dedupeKey === key)).toHaveLength(1);
+  expect(readRuns('event:notes:release-watcher').filter((r) => r.dedupeKey === key)).toHaveLength(1);
+});
+
+test('an eventId that is not a string is dropped with one log line and the run still starts', async () => {
+  const model = new ScriptedModel();
+  finishes(model, 'trg-event-bad');
+  agentFile('trg-event-bad', ['version']);
+  pipelineDef('event-bad-a', 'trg-event-bad', VERSION_ARG);
+  const { rig, client } = brainOn(model, { triggers: { 'release-watcher': { pipelines: ['event-bad-a'] } } });
+  trust(rig, 'trg-event-bad');
+
+  const out = await client.fireTrigger('notes', 'release-watcher', { captures: { version: '1.0.0' }, eventId: 7 });
+  expect(out).toEqual({ started: ['event-bad-a'], skipped: [] });
+  expect(rig.log.filter((line) => line.includes('eventId'))).toEqual([
+    'plugin «notes» raised the event «release-watcher» with an eventId that is not a string of at most 200 characters — the event runs without it',
+  ]);
+  // The claim is the captures' key without an id.
+  expect(readDedupe().filter((r) => r.dedupeKey === eventKey('notes', 'release-watcher', 'event-bad-a', { version: '1.0.0' }))).toHaveLength(1);
+  await rig.until(() => readRuns('event:notes:release-watcher').some((r) => r.verdict !== undefined));
+});

@@ -5,6 +5,34 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **MCP extensions, the host's half (#195): two plugin seams, served skills, the frozen
+  list, the hold and `eventId`.** A plugin's shape gains an optional `skills` hook
+  (`skills?: () => PluginSkill[]`) that serves skills to the host's registry, and
+  `host.services.pluginStateDir()` answers the plugin's own directory under the host's state
+  directory (`<hostStateDir()>/plugins/<plugin name>`); both are additive, an older host
+  never calls the hook and reads no directory, and `HOST_API` stays 4. A served skill is a
+  skill of the host's registry named `mcp/<server>/<path…>` (three segments or more, the
+  server read from the id's second segment), read through the plugin's `read()`; it is never
+  preloaded and never resolved by a short name, its `/skill` row names its
+  `MCP server <server>`, and its trust record is its own (`skill:mcp:<server>:<uri>`, held
+  against the listing's hash — trusting the plugin never covers what it serves), shown at the
+  y/n with its URI and file count. The daemon's `/skill` flows run a served skill end to end
+  (the chat routes one to the daemon's `skillLoad`/`skillTrust` verbs), and the journal's
+  `source` is `mcp:<server>`. A session's skills list is frozen at its first request and
+  saved with the session (`Session.skillsList`; `Session.version` stays 1): a later change is
+  one quiet, framed note (`The skills list changed — …`) delivered as a background row, never
+  a system-prompt rewrite, and `/compact` or an automatic compaction re-takes the list. While
+  a conversation's history holds a loaded MCP-served skill, the auto mode is held at ask —
+  `all` runs no write or command, whatever `shell.autoRun` says, the badge reads
+  `auto: writes (held: mcp skill)`, a child started from it keeps the hold, and the brain
+  snapshot carries `autoHeld`. A trigger event's payload gains an optional `eventId` (a
+  non-empty string of at most 200 characters): the dedupe key grows a trailing `:<eventId>`,
+  so two events with the same captures and different ids start two runs while the same id
+  twice starts one, and an `eventId` that is not such a string is dropped with one log line
+  naming the plugin and the rule while the event runs without it. No wire change (`WIRE_V`
+  stays 2); docs/plugins.md, docs/usage.md, docs/safety.md and examples/notes state the
+  contract.
+
 - **Always-on memory telemetry for the TUI client and the brain daemon.** Both processes
   append a sample a half minute to `<stateDir>/memory-telemetry.jsonl` — `rss`,
   `heapTotal`, `heapUsed`, `external`, `arrayBuffers`, and one count per registered gauge
