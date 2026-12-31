@@ -3,7 +3,7 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.4.3 — 2026-12-31
 
 A run's task is its first message — never part of the system prompt — and a preloaded skill
 body is in the system prompt, for a session and for a child alike. `HOST_API` stays 4,
