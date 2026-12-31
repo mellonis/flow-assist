@@ -17,9 +17,10 @@ type Discover = 'modern' | 'plain' | 'wrongVersion' | 'mismatch' | 'mismatchOthe
 // A fake server: answers server/discover / initialize / tools/list / tools/call, and any
 // other method with `-32601` as a server that does not know it does; `sse` answers as an
 // event stream with a notification first; `pages` splits the tool list.
-function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover } = {}) {
+function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover; mismatches?: number[]; toolsAfterMismatch?: any[] } = {}) {
   const calls: Call[] = [];
-  const tools = opts.tools ?? [{ name: 'get_file_text', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } } }, annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }];
+  let tools = opts.tools ?? [{ name: 'get_file_text', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } } }, annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }];
+  const mismatches = [...(opts.mismatches ?? [])];
   const fetch: Fetcher = async (url, init) => {
     const body = JSON.parse(String(init.body));
     calls.push({ url, headers: init.headers as Record<string, string>, body });
@@ -53,7 +54,13 @@ function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; sessio
       const at = Number(body.params?.cursor ?? 0);
       const next = at + per < tools.length ? String(at + per) : undefined;
       msg = { jsonrpc: '2.0', id: body.id, result: { tools: tools.slice(at, at + per), ...(next ? { nextCursor: next } : {}) } };
-    } else if (body.method === 'tools/call') msg = { jsonrpc: '2.0', id: body.id, result: opts.callResult ?? { content: [{ type: 'text', text: `called ${body.params.name} with ${JSON.stringify(body.params.arguments)}` }] } };
+    } else if (body.method === 'tools/call') {
+      const code = mismatches.shift();
+      if (code !== undefined) {
+        if (opts.toolsAfterMismatch) tools = opts.toolsAfterMismatch;
+        msg = { jsonrpc: '2.0', id: body.id, error: { code, message: 'Header mismatch' } };
+      } else msg = { jsonrpc: '2.0', id: body.id, result: opts.callResult ?? { content: [{ type: 'text', text: `called ${body.params.name} with ${JSON.stringify(body.params.arguments)}` }] } };
+    }
     else msg = unknown;
     const text = opts.sse
       ? `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\nevent: message\ndata: ${JSON.stringify(msg)}\n\n`
@@ -330,6 +337,147 @@ describe('the two eras', () => {
     legacy.calls.length = 0;
     await l.ping();
     expect(legacy.calls.map((x) => x.body.method)).toEqual(['ping']);
+  });
+});
+
+// `x-mcp-header` annotations: a modern call mirrors an annotated argument into
+// `Mcp-Param-*`; a tool whose annotation breaks leaves the list with one note; a
+// HeaderMismatch re-reads the list once and retries the call once. A legacy connection
+// ignores the annotations.
+describe('x-mcp-header', () => {
+  const schemaTool = {
+    name: 'get_issue',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', 'x-mcp-header': 'Path' },
+        repo: { type: 'object', properties: { id: { type: 'integer', 'x-mcp-header': 'Repo-Id' } } },
+      },
+    },
+  };
+  const plainTool = { name: 'replace_text', description: 'Edit a file' };
+  const badTool = { name: 'broken', inputSchema: { type: 'object', properties: { n: { type: 'number', 'x-mcp-header': 'N' } } } };
+  const paramKeys = (headers: Record<string, string>) => Object.keys(headers).filter((k) => k.toLowerCase().startsWith('mcp-param-'));
+
+  test('a modern call sends Mcp-Param-* beside the modern headers: nested mirrored, absent omitted, no schema none', async () => {
+    const s = fakeServer({ discover: 'modern', tools: [schemaTool, plainTool] });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+    await c.connect();
+    await c.listTools();
+    const call = (i: number) => s.calls.filter((x) => x.body.method === 'tools/call')[i]!;
+    await c.callTool('get_issue', { path: 'a.ts', repo: { id: 7 } });
+    expect(call(0).headers).toMatchObject({
+      'MCP-Protocol-Version': PROTOCOL_MODERN,
+      'Mcp-Method': 'tools/call',
+      'Mcp-Name': 'get_issue',
+      'Mcp-Param-Path': 'a.ts',
+      'Mcp-Param-Repo-Id': '7',
+    });
+    // An absent argument sends no header for it.
+    await c.callTool('get_issue', { path: 'b.ts' });
+    expect(call(1).headers['Mcp-Param-Path']).toBe('b.ts');
+    expect(call(1).headers['Mcp-Param-Repo-Id']).toBeUndefined();
+    // A tool with no schema sends no Mcp-Param-* at all, and still carries Mcp-Name.
+    await c.callTool('replace_text', { text: 'x' });
+    expect(call(2).headers['Mcp-Name']).toBe('replace_text');
+    expect(paramKeys(call(2).headers)).toEqual([]);
+  });
+
+  test('a tool whose annotation breaks is excluded from a modern list, with one note per tool', async () => {
+    const s = fakeServer({ discover: 'modern', tools: [schemaTool, badTool] });
+    const notes: string[] = [];
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch, onNote: (line) => notes.push(line) });
+    await c.connect();
+    expect((await c.listTools()).map((t) => t.name)).toEqual(['get_issue']);
+    expect(notes).toEqual(['tool «broken» excluded — type number is not mirrored; only string, integer and boolean are']);
+    // A second read keeps the tool out and says nothing more.
+    expect((await c.listTools()).map((t) => t.name)).toEqual(['get_issue']);
+    expect(notes).toHaveLength(1);
+  });
+
+  test('the plugin\'s log line carries the server and plugin prefixes', async () => {
+    const s = fakeServer({ discover: 'modern', tools: [schemaTool, badTool] });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((u: string, i: RequestInit) => s.fetch(u, i)) as unknown as typeof globalThis.fetch;
+    try {
+      const shape = (await buildMcpPlugin({
+        make: (_n, s2) => s2,
+        config: { plugins: { mcp: { servers: { webstorm: { url: 'http://x/stream' } } } } },
+      })) as { setup: (api: unknown) => void; ready: Promise<unknown> };
+      await shape.ready;
+      const lines: string[] = [];
+      shape.setup({ ui: {}, host: { services: { pushLog: (m: string) => lines.push(m) } } });
+      expect(lines).toContain('[mcp] webstorm: tool «broken» excluded — type number is not mirrored; only string, integer and boolean are');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  for (const code of [-32020, -32001] as const) {
+    test(`a ${code} on a call re-reads tools/list once and retries with the fresh schema`, async () => {
+      const oldSchema = { name: 'search', inputSchema: { type: 'object', properties: { q: { type: 'string', 'x-mcp-header': 'Query' } } } };
+      const newSchema = {
+        name: 'search',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            q: { type: 'string', 'x-mcp-header': 'Term' },
+            limit: { type: 'integer', 'x-mcp-header': 'Limit' },
+          },
+        },
+      };
+      const s = fakeServer({ discover: 'modern', tools: [oldSchema], mismatches: [code], toolsAfterMismatch: [newSchema] });
+      const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+      await c.connect();
+      await c.listTools();
+      const r = await c.callTool('search', { q: 'x', limit: 3 });
+      expect(resultText(r)).toContain('called search');
+      expect(s.calls.filter((x) => x.body.method === 'tools/list')).toHaveLength(2);
+      const calls = s.calls.filter((x) => x.body.method === 'tools/call');
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.headers['Mcp-Param-Query']).toBe('x');
+      expect(calls[0]!.headers['Mcp-Param-Term']).toBeUndefined();
+      expect(calls[1]!.headers['Mcp-Param-Term']).toBe('x');
+      expect(calls[1]!.headers['Mcp-Param-Limit']).toBe('3');
+      expect(calls[1]!.headers['Mcp-Param-Query']).toBeUndefined();
+    });
+  }
+
+  test('a second mismatch is the error, and no third call goes out', async () => {
+    const schema = { name: 'search', inputSchema: { type: 'object', properties: { q: { type: 'string', 'x-mcp-header': 'Query' } } } };
+    const s = fakeServer({ discover: 'modern', tools: [schema], mismatches: [-32020, -32020] });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+    await c.connect();
+    await c.listTools();
+    const err = await c.callTool('search', { q: 'x' }).catch((e: McpError) => e);
+    expect(err).toBeInstanceOf(McpError);
+    expect((err as McpError).code).toBe(-32020);
+    expect(s.calls.filter((x) => x.body.method === 'tools/call')).toHaveLength(2);
+    expect(s.calls.filter((x) => x.body.method === 'tools/list')).toHaveLength(2);
+  });
+
+  test('an error other than a HeaderMismatch is not retried', async () => {
+    const schema = { name: 'search', inputSchema: { type: 'object', properties: { q: { type: 'string', 'x-mcp-header': 'Query' } } } };
+    const s = fakeServer({ discover: 'modern', tools: [schema], mismatches: [-32602] });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+    await c.connect();
+    await c.listTools();
+    const err = await c.callTool('search', { q: 'x' }).catch((e: McpError) => e);
+    expect((err as McpError).code).toBe(-32602);
+    expect(s.calls.filter((x) => x.body.method === 'tools/call')).toHaveLength(1);
+    expect(s.calls.filter((x) => x.body.method === 'tools/list')).toHaveLength(1);
+  });
+
+  test('a legacy connection ignores the annotations: the tool stays listed, no note, no Mcp-Param-*', async () => {
+    const s = fakeServer({ tools: [schemaTool, badTool] });
+    const notes: string[] = [];
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch, onNote: (line) => notes.push(line) });
+    expect((await c.connect()).era).toBe('legacy');
+    expect((await c.listTools()).map((t) => t.name)).toEqual(['get_issue', 'broken']);
+    expect(notes).toEqual([]);
+    await c.callTool('get_issue', { path: 'a.ts', repo: { id: 7 } });
+    const call = s.calls.filter((x) => x.body.method === 'tools/call')[0]!;
+    expect(paramKeys(call.headers)).toEqual([]);
   });
 });
 

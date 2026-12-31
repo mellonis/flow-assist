@@ -19,6 +19,7 @@
 // `fetch` is injected — the tests run against a fake with no network.
 
 import { DEFAULT_EXTENSIONS, PROTOCOL_LEGACY, PROTOCOL_MODERN, declaredExtensions, type Era, type McpExtensions } from './extensions.ts';
+import { isHeaderMismatch, paramHeaders, toolParams, type ParamSpec } from './params.ts';
 
 // The version a legacy handshake asks for (`PROTOCOL_LEGACY`, the era's own number).
 export const PROTOCOL_VERSION = PROTOCOL_LEGACY;
@@ -211,6 +212,12 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
   // probe says otherwise, the connection speaks the legacy era.
   let era: Era = 'legacy';
   let version = PROTOCOL_VERSION;
+  // What each tool's `inputSchema` mirrors into `Mcp-Param-*`, from the connection's last
+  // `tools/list`; a tool absent from the map sends no parameter headers.
+  let paramSpecs = new Map<string, ParamSpec[]>();
+  // Tools a modern connection has already reported as excluded, so the line is said once
+  // per tool per connection, not on every `listTools`.
+  const excluded = new Set<string>();
 
   const modernMeta = (at: string) => ({
     [META.version]: at,
@@ -227,15 +234,18 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
 
   // One message out, in the shape its era asks for: a modern one carries the `_meta`
   // block in its params and the modern headers; a legacy one is sent as it stands.
-  const send = (method: string, params: unknown, expectResponse: boolean, timeoutMs: number) => {
+  const send = (method: string, params: unknown, expectResponse: boolean, timeoutMs: number, extraHeaders?: Record<string, string>) => {
     const modern = era === 'modern';
     const withMeta = modern ? { ...(isRecord(params) ? params : {}), _meta: modernMeta(version) } : params;
     const message = { jsonrpc: '2.0' as const, ...(expectResponse ? { id: nextId++ } : {}), method, ...(withMeta === undefined ? {} : { params: withMeta }) };
-    return transport.send(message, expectResponse, timeoutMs, modern ? modernHeaders(method, params) : undefined);
+    // On modern the method's headers and the call's own `Mcp-Param-*` travel together; a
+    // legacy request carries no headers at all.
+    const headers = modern ? { ...modernHeaders(method, params), ...(extraHeaders ?? {}) } : undefined;
+    return transport.send(message, expectResponse, timeoutMs, headers);
   };
 
-  async function request(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
-    const raw = await send(method, params, true, timeoutMs);
+  async function request(method: string, params: unknown, timeoutMs: number, extraHeaders?: Record<string, string>): Promise<unknown> {
+    const raw = await send(method, params, true, timeoutMs, extraHeaders);
     const message = raw as { id?: unknown; result?: unknown; error?: { code?: number; message?: string; data?: unknown } } | undefined;
     // A JSON-RPC reply is an object carrying `result` or `error` (its `id` only says
     // which request it answers). Anything else — an `{ id }`-only body, a null error, a
@@ -298,12 +308,45 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     return info;
   };
 
+  // The tool list, page by page. On a legacy connection `x-mcp-header` annotations mean
+  // nothing: every tool is kept and no `Mcp-Param-*` headers are ever sent. On modern a
+  // tool whose annotation breaks the constraints is excluded — it never reaches the
+  // model — with one note naming the tool and the reason, and its `inputSchema` feeds
+  // the `Mcp-Param-*` headers of its calls.
+  async function listTools(): Promise<McpTool[]> {
+    const tools: McpTool[] = [];
+    const specs = new Map<string, ParamSpec[]>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const r = (await request('tools/list', cursor ? { cursor } : {}, connectTimeoutMs)) as { tools?: McpTool[]; nextCursor?: string };
+      for (const tool of r?.tools ?? []) {
+        if (era !== 'modern') { tools.push(tool); continue; }
+        const checked = toolParams(tool.inputSchema);
+        if (checked.ok) {
+          specs.set(tool.name, checked.params);
+          tools.push(tool);
+          continue;
+        }
+        if (!excluded.has(tool.name)) {
+          excluded.add(tool.name);
+          opts.onNote?.(`tool «${tool.name}» excluded — ${checked.reason}`);
+        }
+      }
+      cursor = r?.nextCursor;
+      if (!cursor) break;
+    }
+    paramSpecs = specs;
+    return tools;
+  }
+
   return {
     // One probe, one handshake, one answer: which era this connection speaks, the
     // version it settled on, and what the server said about itself.
     async connect(): Promise<ConnectInfo> {
       era = 'legacy';
       version = PROTOCOL_VERSION;
+      paramSpecs = new Map();
+      excluded.clear();
       const found = await probe();
       if (found.kind === 'modern') return settle('modern', chosenVersion(isRecord(found.result) ? found.result.supportedVersions : undefined), found.result);
       if (found.kind === 'versions') return settle('modern', chosenVersion(found.versions), undefined);
@@ -322,17 +365,7 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     get era(): Era {
       return era;
     },
-    async listTools(): Promise<McpTool[]> {
-      const tools: McpTool[] = [];
-      let cursor: string | undefined;
-      for (let page = 0; page < 50; page++) {
-        const r = (await request('tools/list', cursor ? { cursor } : {}, connectTimeoutMs)) as { tools?: McpTool[]; nextCursor?: string };
-        tools.push(...(r?.tools ?? []));
-        cursor = r?.nextCursor;
-        if (!cursor) break;
-      }
-      return tools;
-    },
+    listTools,
     // Whether the server is there, within `connectTimeoutMs`: the legacy era's `ping`,
     // the modern era's `server/discover` (any RPC proves a modern server is there). An
     // answer is a JSON-RPC result or a JSON-RPC error (a server without the method still
@@ -348,8 +381,20 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
         throw e;
       }
     },
+    // A modern call carries the `Mcp-Param-*` headers its tool's last `inputSchema` asks
+    // for, beside the method's own headers. A HeaderMismatch says the mirror no longer
+    // matches the server's schema: re-read the list once, rebuild the headers and try the
+    // call once more; a second mismatch is the error, and no other error is retried.
     async callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult> {
-      return ((await request('tools/call', { name, arguments: args }, callTimeoutMs)) ?? {}) as McpCallResult;
+      const params = { name, arguments: args };
+      const headers = () => (era === 'modern' ? paramHeaders(paramSpecs.get(name) ?? [], args) : {});
+      try {
+        return ((await request('tools/call', params, callTimeoutMs, headers())) ?? {}) as McpCallResult;
+      } catch (e) {
+        if (!isHeaderMismatch(e)) throw e;
+        await listTools();
+        return ((await request('tools/call', params, callTimeoutMs, headers())) ?? {}) as McpCallResult;
+      }
     },
     close: () => transport.close(),
   };
