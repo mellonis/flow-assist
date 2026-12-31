@@ -20,6 +20,8 @@
 
 import { DEFAULT_EXTENSIONS, PROTOCOL_LEGACY, PROTOCOL_MODERN, declaredExtensions, type Era, type McpExtensions } from './extensions.ts';
 import { isHeaderMismatch, paramHeaders, toolParams, type ParamSpec } from './params.ts';
+import { pollInterval, taskFailed, taskNeedsInput, taskStillWorking, TASK_CANCELLED, TOOL_NEEDS_INPUT, type TaskInfo } from './tasks.ts';
+import { realTimers, type Timers } from './timers.ts';
 
 // The version a legacy handshake asks for (`PROTOCOL_LEGACY`, the era's own number).
 export const PROTOCOL_VERSION = PROTOCOL_LEGACY;
@@ -139,6 +141,8 @@ export interface ProtocolOptions {
   // A line the client has to say about something it met on a connection (a tool whose
   // annotation is bad, say). The caller puts its own prefix on it.
   onNote?: (line: string) => void;
+  // The clock and the timers a task poll waits on; `realTimers` when absent.
+  timers?: Timers;
 }
 
 // What `connect()` settled a connection on: the era, the version it speaks, the server's
@@ -206,6 +210,7 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
   const callTimeoutMs = opts.timeoutMs ?? 60_000;
   const connectTimeoutMs = opts.connectTimeoutMs ?? 1_500;
   const ext = opts.extensions ?? DEFAULT_EXTENSIONS;
+  const timers = opts.timers ?? realTimers;
   const clientInfo = () => ({ name: 'flow-assist', version: opts.clientVersion ?? '0' });
   let nextId = 1;
   // A connection's era is a fact `connect()` establishes; until it does, and whenever the
@@ -339,6 +344,52 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     return tools;
   }
 
+  // What a `tools/call` answer is: a task to poll to its end, an `input_required` refusal,
+  // or the CallToolResult itself. `resultType` is the modern era's; an answer without
+  // one comes back as it is.
+  async function answered(raw: unknown): Promise<McpCallResult> {
+    const r = isRecord(raw) ? raw : {};
+    if (r.resultType === 'input_required') throw new McpError(TOOL_NEEDS_INPUT, { rpc: true });
+    if (r.resultType === 'task') return pollTask(raw as TaskInfo);
+    return (raw ?? {}) as McpCallResult;
+  }
+
+  // Polls a task inside the call that started it, until the task ends or the call's own
+  // budget (`callTimeoutMs`) runs out. Every wait goes through the injected timers.
+  async function pollTask(start: TaskInfo): Promise<McpCallResult> {
+    const deadline = timers.now() + callTimeoutMs;
+    let interval = pollInterval(start.pollIntervalMs);
+    let waitMs = Math.max(0, Math.min(interval, deadline - timers.now()));
+    const wait = (ms: number) => new Promise<void>((resolve) => { timers.set(() => resolve(), ms); });
+    // `tasks/cancel` is a mention, not a promise: the answer to the model is the budget
+    // or the input_required refusal, never the cancel's own words.
+    const cancel = async () => {
+      try { await request('tasks/cancel', { taskId: start.taskId }, callTimeoutMs); } catch { /* gone */ }
+    };
+    const overBudget = async (): Promise<never> => {
+      await cancel();
+      throw new McpError(taskStillWorking(start.taskId, Math.round(callTimeoutMs / 1000)));
+    };
+    for (;;) {
+      if (waitMs > 0) await wait(waitMs);
+      if (timers.now() >= deadline) return overBudget();
+      const answer = (await request('tasks/get', { taskId: start.taskId }, callTimeoutMs)) as TaskInfo | undefined;
+      const status = answer?.status;
+      if (status === 'completed') return (answer?.result ?? {}) as McpCallResult;
+      if (status === 'failed') throw new McpError(taskFailed(answer ?? {}));
+      if (status === 'cancelled') throw new McpError(TASK_CANCELLED);
+      if (status === 'input_required') {
+        await cancel();
+        throw new McpError(taskNeedsInput(start.taskId));
+      }
+      // `working`, or a status this client does not know: re-read the interval and wait.
+      interval = pollInterval(answer?.pollIntervalMs);
+      const left = deadline - timers.now();
+      if (left <= 0) return overBudget();
+      waitMs = Math.min(interval, left);
+    }
+  }
+
   return {
     // One probe, one handshake, one answer: which era this connection speaks, the
     // version it settled on, and what the server said about itself.
@@ -384,17 +435,20 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     // A modern call carries the `Mcp-Param-*` headers its tool's last `inputSchema` asks
     // for, beside the method's own headers. A HeaderMismatch says the mirror no longer
     // matches the server's schema: re-read the list once, rebuild the headers and try the
-    // call once more; a second mismatch is the error, and no other error is retried.
+    // call once more; a second mismatch is the error, and no other error is retried. The
+    // answer may name a task, which is polled to its end inside this call.
     async callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult> {
       const params = { name, arguments: args };
       const headers = () => (era === 'modern' ? paramHeaders(paramSpecs.get(name) ?? [], args) : {});
+      let r: unknown;
       try {
-        return ((await request('tools/call', params, callTimeoutMs, headers())) ?? {}) as McpCallResult;
+        r = await request('tools/call', params, callTimeoutMs, headers());
       } catch (e) {
         if (era !== 'modern' || !isHeaderMismatch(e)) throw e;
         await listTools();
-        return ((await request('tools/call', params, callTimeoutMs, headers())) ?? {}) as McpCallResult;
+        r = await request('tools/call', params, callTimeoutMs, headers());
       }
+      return answered(r);
     },
     close: () => transport.close(),
   };

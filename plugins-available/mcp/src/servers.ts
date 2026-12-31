@@ -23,6 +23,9 @@ import { McpError, createMcpClient as createHttp, type ConnectInfo, type Fetcher
 import { createStdioClient } from './stdio.ts';
 import { DEFAULT_EXTENSIONS, EXT, supportedExtensions, type Era, type ExtensionName, type McpExtensions } from './extensions.ts';
 import { inSeconds, specProblem, toolGroup, unknownReadOnly, type ServerSpec } from './index.ts';
+import { realTimers, type Timers } from './timers.ts';
+export { realTimers };
+export type { Timers };
 
 export type ServerState = 'connecting' | 'connected' | 'failed' | 'disabled';
 
@@ -30,22 +33,6 @@ export type ServerState = 'connecting' | 'connected' | 'failed' | 'disabled';
 // every `every`.
 export type RetrySchedule = { delays: number[]; every: number };
 export const RETRY: RetrySchedule = { delays: [5_000, 15_000, 60_000], every: 300_000 };
-
-// The clock and the timers — injected, so a test runs the schedule without waiting it.
-export type Timers = {
-  now: () => number;
-  set: (fn: () => void, ms: number) => unknown;
-  clear: (handle: unknown) => void;
-};
-export const realTimers: Timers = {
-  now: () => Date.now(),
-  set: (fn, ms) => {
-    const t = setTimeout(fn, ms);
-    (t as { unref?: () => void }).unref?.();
-    return t;
-  },
-  clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
-};
 
 type Group = ReturnType<typeof toolGroup>;
 
@@ -169,8 +156,9 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   const clientFor = (e: Entry, gen: number): McpClient => {
     const { spec, name } = e;
     const timeouts = { timeoutMs: spec.timeoutMs, connectTimeoutMs: spec.connectTimeoutMs };
-    // What the client declares to this server, and where a line about what it met goes.
-    const protocol = { ...timeouts, extensions: ext, onNote: (line: string) => note(`${name}: ${line}`) };
+    // What the client declares to this server, where a line about what it met goes, and
+    // the clock a task poll waits on.
+    const protocol = { ...timeouts, extensions: ext, onNote: (line: string) => note(`${name}: ${line}`), timers };
     if (spec.command !== undefined) {
       return createStdioClient({
         name,

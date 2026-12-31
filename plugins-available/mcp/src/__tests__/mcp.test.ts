@@ -5,6 +5,7 @@ import { McpError, PROTOCOL_VERSION, createMcpClient, mcpName, resultText, type 
 import { EVENTS_BANNER, EXT, PROTOCOL_MODERN } from '../extensions.ts';
 import { allServers, buildMcpPlugin, connectServers, extensionsSuffix, parseServers, specProblem, statusLine, toolGroup, toolName, unknownReadOnly } from '../index.ts';
 import type { ServerView } from '../servers.ts';
+import { fakeTimers } from './fixtures/fake-timers.ts';
 
 type Call = { url: string; headers: Record<string, string>; body: any };
 
@@ -14,13 +15,19 @@ type Call = { url: string; headers: Record<string, string>; body: any };
 // server answers the probe with, on HTTP 400, with its `data.supported`.
 type Discover = 'modern' | 'plain' | 'wrongVersion' | 'mismatch' | 'mismatchOther';
 
+// One scripted answer to `tasks/get`: a `result` or a JSON-RPC `error`.
+type TaskGet = { result?: any; error?: { code: number; message: string } };
+
 // A fake server: answers server/discover / initialize / tools/list / tools/call, and any
 // other method with `-32601` as a server that does not know it does; `sse` answers as an
-// event stream with a notification first; `pages` splits the tool list.
-function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover; mismatches?: number[]; toolsAfterMismatch?: any[] } = {}) {
+// event stream with a notification first; `pages` splits the tool list. `task` makes
+// `tools/call` answer this CreateTaskResult instead of a CallToolResult, `taskGets`
+// scripts successive `tasks/get` answers, and `tasks/cancel` answers `{}`.
+function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover; mismatches?: number[]; toolsAfterMismatch?: any[]; task?: any; taskGets?: TaskGet[] } = {}) {
   const calls: Call[] = [];
   let tools = opts.tools ?? [{ name: 'get_file_text', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } } }, annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }];
   const mismatches = [...(opts.mismatches ?? [])];
+  const taskGets = [...(opts.taskGets ?? [])];
   const fetch: Fetcher = async (url, init) => {
     const body = JSON.parse(String(init.body));
     calls.push({ url, headers: init.headers as Record<string, string>, body });
@@ -59,7 +66,14 @@ function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; sessio
       if (code !== undefined) {
         if (opts.toolsAfterMismatch) tools = opts.toolsAfterMismatch;
         msg = { jsonrpc: '2.0', id: body.id, error: { code, message: 'Header mismatch' } };
-      } else msg = { jsonrpc: '2.0', id: body.id, result: opts.callResult ?? { content: [{ type: 'text', text: `called ${body.params.name} with ${JSON.stringify(body.params.arguments)}` }] } };
+      } else msg = { jsonrpc: '2.0', id: body.id, result: opts.task !== undefined ? opts.task : opts.callResult ?? { content: [{ type: 'text', text: `called ${body.params.name} with ${JSON.stringify(body.params.arguments)}` }] } };
+    } else if (body.method === 'tasks/get') {
+      const next = taskGets.shift();
+      msg = next?.error
+        ? { jsonrpc: '2.0', id: body.id, error: next.error }
+        : { jsonrpc: '2.0', id: body.id, result: next?.result ?? {} };
+    } else if (body.method === 'tasks/cancel') {
+      msg = { jsonrpc: '2.0', id: body.id, result: {} };
     }
     else msg = unknown;
     const text = opts.sse
@@ -919,5 +933,180 @@ describe('the protocol answer', () => {
     const err = await createMcpClient({ url: 'http://x/mcp', fetch: empty }).connect().catch((e: McpError) => e);
     expect(err).toBeInstanceOf(McpError);
     expect((err as McpError).lost).toBe(true);
+  });
+});
+
+// The tasks extension: a modern server answers `tools/call` with a task the client polls
+// inside the call, on the injected clock, until the task reaches its end.
+describe('the tasks extension', () => {
+  type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
+  // Keeps a call's outcome whether it resolves or rejects, so a rejection the fake
+  // timers start is never left unhandled.
+  const outcome = <T>(p: Promise<T>): Promise<Outcome<T>> => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const taskCall = (over: Record<string, unknown> = {}) => ({ resultType: 'task', taskId: 'T-1', status: 'working', createdAt: '2026-01-01T00:00:00Z', lastUpdatedAt: '2026-01-01T00:00:00Z', ttlMs: 60_000, pollIntervalMs: 1, ...over });
+  const methods = (s: { calls: Call[] }, method: string) => s.calls.filter((x) => x.body.method === method);
+  const errorOf = (out: Outcome<unknown>): Error => {
+    if (out.ok) throw new Error('expected the call to fail');
+    return out.error as Error;
+  };
+
+  test('a task is polled on the injected clock at the 1 s floor and its completed result is the call\'s result', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({
+      discover: 'modern',
+      task: taskCall(),
+      taskGets: [
+        { result: { taskId: 'T-1', status: 'working', pollIntervalMs: 5000 } },
+        { result: { taskId: 'T-1', status: 'completed', result: { content: [{ type: 'text', text: 'done' }] } } },
+      ],
+    });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+    await c.connect();
+    await c.listTools();
+    const call = outcome(c.callTool('get_file_text', { path: 'a.ts' }));
+    await t.advance(0);
+    // `pollIntervalMs: 1` is raised to the 1 s floor.
+    expect(t.delays()).toEqual([1000]);
+    await t.advance(1000);
+    expect(methods(s, 'tasks/get').length).toBe(1);
+    // The next wait is the answer's own `pollIntervalMs`.
+    expect(t.delays()).toEqual([5000]);
+    await t.advance(5000);
+    const out = await call;
+    expect(out.ok).toBe(true);
+    expect(resultText((out as { ok: true; value: any }).value)).toBe('done');
+    const get = methods(s, 'tasks/get')[0]!;
+    expect(get.body.params.taskId).toBe('T-1');
+    expect(get.headers['Mcp-Method']).toBe('tasks/get');
+    // Mcp-Name is the task id on these requests (SEP-2663).
+    expect(get.headers['Mcp-Name']).toBe('T-1');
+    expect(t.count()).toBe(0);
+  });
+
+  test('a failed task throws with its status message and its error message', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({
+      discover: 'modern',
+      task: taskCall({ taskId: 'T-2' }),
+      taskGets: [{ result: { taskId: 'T-2', status: 'failed', statusMessage: 'the build broke', error: { message: 'exit 2' } } }],
+    });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+    await c.connect();
+    const call = outcome(c.callTool('replace_text', {}));
+    await t.advance(0);
+    await t.advance(1000);
+    const err = errorOf(await call);
+    expect(err).toBeInstanceOf(McpError);
+    expect(err.message).toBe('the task failed — the build broke; exit 2');
+  });
+
+  test('a cancelled task throws the spec\'s wording; an omitted pollIntervalMs waits the floor', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({
+      discover: 'modern',
+      task: taskCall({ taskId: 'T-3', pollIntervalMs: undefined }),
+      taskGets: [{ result: { taskId: 'T-3', status: 'cancelled' } }],
+    });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+    await c.connect();
+    const call = outcome(c.callTool('replace_text', {}));
+    await t.advance(0);
+    expect(t.delays()).toEqual([1000]);
+    await t.advance(1000);
+    const err = errorOf(await call);
+    expect(err.message).toBe('the task was cancelled on the server');
+  });
+
+  test('input_required cancels the task and refuses; tasks/cancel is routed by Mcp-Name = taskId', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({
+      discover: 'modern',
+      task: taskCall({ taskId: 'T-4' }),
+      taskGets: [{ result: { taskId: 'T-4', status: 'input_required' } }],
+    });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+    await c.connect();
+    const call = outcome(c.callTool('replace_text', {}));
+    await t.advance(0);
+    await t.advance(1000);
+    const err = errorOf(await call);
+    expect(err.message).toBe('the task T-4 needs input the host does not give (no elicitation, sampling or roots) — cancellation requested');
+    const cancels = methods(s, 'tasks/cancel');
+    expect(cancels.length).toBe(1);
+    expect(cancels[0]!.body.params.taskId).toBe('T-4');
+    expect(cancels[0]!.headers['Mcp-Method']).toBe('tasks/cancel');
+    expect(cancels[0]!.headers['Mcp-Name']).toBe('T-4');
+    // tasks/update is never sent.
+    expect(methods(s, 'tasks/update').length).toBe(0);
+  });
+
+  test('a tasks/get JSON-RPC error carries the server\'s words and code', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({
+      discover: 'modern',
+      task: taskCall({ taskId: 'T-5' }),
+      taskGets: [{ error: { code: -32602, message: 'unknown task T-5' } }],
+    });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+    await c.connect();
+    const call = outcome(c.callTool('replace_text', {}));
+    await t.advance(0);
+    await t.advance(1000);
+    const err = errorOf(await call) as McpError;
+    expect(err).toBeInstanceOf(McpError);
+    expect(err.code).toBe(-32602);
+    expect(err.message).toBe('unknown task T-5 (-32602)');
+  });
+
+  test('the call timeout bounds the whole task: past it the task is cancelled and the call fails, with no further tasks/get', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({
+      discover: 'modern',
+      task: taskCall({ taskId: 'T-1' }),
+      taskGets: [
+        { result: { taskId: 'T-1', status: 'working', pollIntervalMs: 1 } },
+        { result: { taskId: 'T-1', status: 'working', pollIntervalMs: 1 } },
+      ],
+    });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timeoutMs: 2000, timers: t.timers });
+    await c.connect();
+    const call = outcome(c.callTool('replace_text', {}));
+    await t.advance(0);
+    await t.advance(1000);
+    expect(methods(s, 'tasks/get').length).toBe(1);
+    await t.advance(1000);
+    const err = errorOf(await call);
+    expect(err.message).toBe('the task T-1 was still working after 2 s — cancellation requested');
+    expect(methods(s, 'tasks/get').length).toBe(1);
+    const cancels = methods(s, 'tasks/cancel');
+    expect(cancels.length).toBe(1);
+    expect(cancels[0]!.body.params.taskId).toBe('T-1');
+    expect(cancels[0]!.headers['Mcp-Name']).toBe('T-1');
+    expect(t.count()).toBe(0);
+  });
+
+  test('a tools/call answered input_required throws without any tasks/get or tasks/cancel', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({ discover: 'modern', task: { resultType: 'input_required' } });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+    await c.connect();
+    const err = errorOf(await outcome(c.callTool('replace_text', {})));
+    expect(err).toBeInstanceOf(McpError);
+    expect(err.message).toBe('the tool call needs input the host does not give (no elicitation, sampling or roots)');
+    expect(methods(s, 'tasks/get').length).toBe(0);
+    expect(methods(s, 'tasks/cancel').length).toBe(0);
+    expect(t.count()).toBe(0);
+  });
+
+  test('a plain CallToolResult, legacy or modern, comes back unchanged and no task method is sent', async () => {
+    for (const discover of [undefined, 'modern'] as const) {
+      const s = fakeServer(discover ? { discover } : {});
+      const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch });
+      await c.connect();
+      const r = await c.callTool('get_file_text', { path: 'a.ts' });
+      expect(resultText(r)).toBe('called get_file_text with {"path":"a.ts"}');
+      expect(methods(s, 'tasks/get')).toEqual([]);
+      expect(methods(s, 'tasks/cancel')).toEqual([]);
+    }
   });
 });

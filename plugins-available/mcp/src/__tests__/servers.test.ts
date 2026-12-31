@@ -5,8 +5,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { PROTOCOL_VERSION, type Fetcher } from '../client.ts';
 import { EXT, PROTOCOL_MODERN } from '../extensions.ts';
-import { authReason, createServerManager, type ServerEvent, type Timers } from '../servers.ts';
+import { authReason, createServerManager, type ServerEvent } from '../servers.ts';
 import { stopAllServers } from '../stdio.ts';
+import { fakeTimers } from './fixtures/fake-timers.ts';
 
 afterEach(() => stopAllServers());
 
@@ -30,29 +31,6 @@ function flaky(initial: number | 'ok' = 'ok', opts: { era?: 'legacy' | 'modern';
     return Response.json({ jsonrpc: '2.0', id: body.id, result });
   };
   return { box, fetch };
-}
-
-// A clock that moves only when told; `due` runs the timers whose time has come.
-function fakeTimers() {
-  let now = 1_000_000;
-  let seq = 0;
-  const pending = new Map<number, { at: number; fn: () => void; ms: number }>();
-  const timers: Timers = {
-    now: () => now,
-    set: (fn, ms) => { const id = ++seq; pending.set(id, { at: now + ms, fn, ms }); return id; },
-    clear: (id) => { pending.delete(id as number); },
-  };
-  return {
-    timers,
-    delays: () => [...pending.values()].map((p) => p.ms),
-    count: () => pending.size,
-    async advance(ms: number) {
-      now += ms;
-      for (const [id, p] of [...pending]) if (p.at <= now) { pending.delete(id); p.fn(); }
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-      await Bun.sleep(5);
-    },
-  };
 }
 
 const schedule = { delays: [5_000, 15_000, 60_000], every: 300_000 };
