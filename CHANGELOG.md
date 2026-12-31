@@ -3,9 +3,10 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.4.2 — 2026-12-31
 
-A chat session can run under a scope, the lens a subagent gets.
+A chat session can run under a scope, the lens a subagent gets. `HOST_API` stays 4,
+`WIRE_V` stays 2 — see CHANGELOG.md.
 
 - **`/new @@<scope>` starts a session under a scope.** The scope is resolved at the start
   (its include chain flattened, as for an agent file), frozen, and saved with the
