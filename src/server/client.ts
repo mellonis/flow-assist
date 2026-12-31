@@ -16,6 +16,7 @@ import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
+import { telemetryGauge } from '../assistant/memory-telemetry.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
 import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleEntryRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, TriggerRow, WriteOutcome } from './protocol.js';
@@ -331,6 +332,9 @@ export const BUSY_ASK_MS = 2_000;
 // How many socket clients this process has built: the counted reading's name carries the
 // number, so two live clients never share one reading.
 let leakClients = 0;
+// The same count for the memory telemetry's gauges, which are registered without the
+// counted reading's flag.
+let gaugedClients = 0;
 
 export class SocketBrainClient implements BrainClient {
   private conn: ClientSocket | null = null;
@@ -401,7 +405,23 @@ export class SocketBrainClient implements BrainClient {
 
   constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect, private readonly waitMs: number = PLUGIN_CALL_MS) {
     if (leakCountsOn()) this.installLeakReading();
+    this.installMemoryGauges();
     this.open();
+  }
+
+  // The sample's view of this client's mirrors — entry counts only, cheap enough to read
+  // at every telemetry sample (src/assistant/memory-telemetry.ts). The counted reading
+  // above reports bytes, on demand; these say whether a cache keeps growing at all.
+  private installMemoryGauges(): void {
+    const name = `brainClient${++gaugedClients}`;
+    telemetryGauge(`${name}.conversations`, this, (c) => c.rowsById.size);
+    telemetryGauge(`${name}.rows`, this, (c) => {
+      let n = 0;
+      for (const rows of c.rowsById.values()) n += rows.length;
+      return n;
+    });
+    telemetryGauge(`${name}.draws`, this, (c) => c.draws.size);
+    telemetryGauge(`${name}.screens`, this, (c) => c.screens.size);
   }
 
   // The counted reading of this client's transcript caches (`FLOW_ASSIST_LEAK_COUNTS=1`,

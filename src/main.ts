@@ -48,6 +48,7 @@ import { createLatePlugins } from './loader/late.js';
 import { assembleToolRegistry } from './loader/tools.js';
 import { renderApp } from './runtime/app.js';
 import { redactSecrets, refreshSecrets } from './assistant/secrets.js';
+import { installMemoryTelemetry } from './assistant/memory-telemetry.js';
 import { discoverModelLimits } from './assistant/model-discovery.js';
 import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
@@ -1230,6 +1231,10 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo,
   // line goes to the log (`L`) at once and nothing is printed again at exit.
   const consoleLog = consoleBridge();
   const backend = new TtyBackend(process.stdout, process.stdin, { mouse: mouseOption(config), onConsole: consoleLog.onConsole });
+  // The TUI's memory record (src/assistant/memory-telemetry.ts): a sample line every half
+  // minute beside the settings, and a heap snapshot at each rung this client crosses. The
+  // backend holds the console, so its lines land in the app's log, never on the screen.
+  installMemoryTelemetry({ role: 'tui', dir: hostStateDir(), say: (line) => console.error(line) });
 
   let handle: { unmount(): void } | undefined;
   // Guards against a second call landing while the first is still waiting on remote

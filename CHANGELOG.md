@@ -5,6 +5,21 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Always-on memory telemetry for the TUI client and the brain daemon.** Both processes
+  append a sample a half minute to `<stateDir>/memory-telemetry.jsonl` — `rss`,
+  `heapTotal`, `heapUsed`, `external`, `arrayBuffers`, and one count per registered gauge
+  (`brainClient*.{conversations,rows,draws,screens}` on the client's mirrors,
+  `localBrain*.{conversations,live,children,draws,screens}` on the daemon's door) — and a
+  process whose resident size first reaches 1, 2 or 4 GiB writes a real V8 heap snapshot
+  to `<stateDir>/memory-snapshots/` (below a 6 GiB ceiling, once per rung per process),
+  naming the file in its sample and saying one line in its own log. Gauges hold their
+  owner weakly, so the record never keeps alive what it measures. The record is capped
+  at 2 MiB (newest 4000 lines, trimmed by rename), costs nothing when idle beyond a line
+  a sample, needs no flag and no inspector attached, and is read by
+  `bun scripts/memory-report.ts`.
+  `FLOW_ASSIST_MEMORY_TELEMETRY=0` turns it off for a process. No wire, config key or
+  plugin-contract change; `HOST_API` stays 4.
+
 - **Scopes name the skills they preload (`skills-list:`).** A scope file gains `skills-list:` —
   comma-separated `<plugin>/<name>` skills (the slash required) that the scope preloads. The
   names union along the include chain while `skills:` stays the mode — `none`, `listed` or

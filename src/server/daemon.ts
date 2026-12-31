@@ -33,6 +33,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import { installMemoryTelemetry } from '../assistant/memory-telemetry.js';
 import { usageReply } from '../assistant/usage-command.js';
 import { collectContext, type ContextItem } from '../assistant/screen-context.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
@@ -2031,6 +2032,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // The person's own account only, as every file the host keeps: the socket is 0600.
     fs.chmodSync(socket, 0o600);
     console.error(`flow-assist serve: listening on ${socket}`);
+    // The daemon's memory record (src/assistant/memory-telemetry.ts): a sample line every
+    // half minute beside the settings and a heap snapshot at each rung the process crosses.
+    installMemoryTelemetry({ role: 'daemon', dir: stateDir, say: (line) => console.error(line) });
 
     // The schedule tick: the registry is read every interval, and the start's own tick
     // covers a window the machine slept through. A tick that throws is one line, never a

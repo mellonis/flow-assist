@@ -30,6 +30,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
+import { telemetryGauge } from '../assistant/memory-telemetry.js';
 import { askClock } from '../assistant/child-ask-guard.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
@@ -242,6 +243,9 @@ export const closeLocalBrainsForTests = (): void => {
 // How many in-process doors this process has built: the counted reading's name carries the
 // number, so two live doors never share one reading.
 let leakDoors = 0;
+// The same count for the memory telemetry's gauges, which are registered without the
+// counted reading's flag.
+let gaugedDoors = 0;
 
 // How many uploaded screens this door keeps for names the brain's live list does not hold:
 // the person's last few sessions to leave, so a client that reopens one under the same
@@ -306,6 +310,22 @@ export class LocalBrainClient implements BrainClient {
   // face) binds to this, never to a fresh read's bytes.
   private readonly startedAgentHash = new Map<string, string>();
 
+  // The sample's view of this door's caches — entry counts only, cheap enough to read at
+  // every telemetry sample (src/assistant/memory-telemetry.ts). The counted reading below
+  // reports bytes, on demand; these say whether a cache keeps growing at all.
+  private installMemoryGauges(): void {
+    const name = `localBrain${++gaugedDoors}`;
+    telemetryGauge(`${name}.conversations`, this, (d) => d.ids.size);
+    telemetryGauge(`${name}.live`, this, (d) => d.brain.registry.live().length);
+    telemetryGauge(`${name}.children`, this, (d) => {
+      let n = 0;
+      for (const c of d.brain.registry.live()) n += c.children.size;
+      return n;
+    });
+    telemetryGauge(`${name}.draws`, this, (d) => d.draws.size);
+    telemetryGauge(`${name}.screens`, this, (d) => d.screens.size);
+  }
+
   // The counted reading of this door's caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
   // src/assistant/leak-counts.ts): per name held, the JSON bytes the screen and draw
   // caches keep. A measurement run asks for it through the inspector.
@@ -327,6 +347,7 @@ export class LocalBrainClient implements BrainClient {
   constructor(private readonly brain: Brain, private readonly pluginCommands?: PluginCommandDeps) {
     localBrains.add(brain);
     if (leakCountsOn()) this.installLeakReading();
+    this.installMemoryGauges();
     this.pipelines = new PipelineRuns(brain);
     this.schedules = new ScheduleEngine({
       // Every launch goes through the pipeline door: the entry's own project is laid on
