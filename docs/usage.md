@@ -1858,10 +1858,10 @@ server manager the daemon holds, and the daemon has no command surface of its ow
 
 What you set from here is the disk: `flow-assist config set plugins.mcp.servers.<name>
 …` (`enabled`, a `url` or a `command`, `headers`, `env`), then `flow-assist serve
---restart` brings the daemon up with it. The three MCP extensions the client offers are
-`plugins.mcp.extensions.{skills,tasks,events}.enabled` and
-`plugins.mcp.servers.<name>.events` is a server's event subscriptions, the plugin's own
-reference, `plugins-available/mcp/README.md`, having the whole command set and its
+--restart` brings the daemon up with it. The MCP extensions the client offers are
+switched by `plugins.mcp.extensions.{skills,tasks,events}.enabled`;
+`plugins.mcp.servers.<name>.events` holds a server's event subscriptions, and
+`plugins-available/mcp/README.md` has the whole reference — the command set and its
 settings.
 
 The screen does not wait for the servers. While they connect, the start screen says so

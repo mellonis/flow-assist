@@ -31,10 +31,11 @@ refused or reset, a gateway's 502, 503 or 504, a process that exits. Its tools a
 answers they join at once — a message already on its way gets them from its next
 step, no restart — and the chat says so: `[mcp] tracker connected — 12 tools`. A call with no answer within `timeoutMs`, another 5xx or
 a 404 is that call's error — a slow search takes no other tool away — unless the
-server, asked at once whether it is there (MCP's `ping`), does not answer either: then
-it has dropped. A 404 to the ping too is a session the server has forgotten (sessions
-expire): a new one is started and the call is made again, once — on a legacy connection
-only, since a modern one has no session ("Two MCP eras" below). A call the assistant
+server, asked at once whether it is there (MCP's `ping`, or `server/discover` on a
+modern connection), does not answer either: then it has dropped. A 404 to the ping too
+is a session the server has forgotten (sessions expire): a new one is started and the
+call is made again, once — on a legacy connection only, since a modern one has no
+session ("Two MCP eras" below). A call the assistant
 makes to a server that dropped meanwhile is answered `<name> is not connected —
 retrying in N s`.
 
@@ -54,8 +55,8 @@ The client speaks both MCP protocol eras and settles on the one its server speak
   `Mcp-Name`), and there is no session: no `Mcp-Session-Id` is sent or kept.
 - **Legacy (`2025-06-18`)** — anything else about the probe (another JSON-RPC error, a
   404, any other status, a timeout, a pipe closed, a result with no `supportedVersions`)
-  falls to the `initialize` handshake, and the connection is what it always was: a
-  session, `mcp-protocol-version`, `ping`. A legacy server sees one `server/discover`
+  falls to the `initialize` handshake, and the connection is the legacy one: a session,
+  `mcp-protocol-version`, `ping`. A legacy server sees one `server/discover`
   before its `initialize`, and `capabilities.extensions` in `initialize` when an
   extension is declared — and nothing else new.
 
@@ -65,10 +66,12 @@ handshake is. A modern server that names no version this host speaks is refused:
 server speaks 2026-09-01 — this host speaks 2026-07-28`.
 
 On a modern connection a tool's `x-mcp-header` annotation mirrors the argument in
-`Mcp-Param-<name>` headers (a string, integer or boolean; anything else is encoded, and
-a type that cannot be mirrored excludes the tool with one log line naming it and why). A
-`-32020` or `-32001` refusal of those headers re-reads `tools/list` and makes the call
-again, once.
+`Mcp-Param-<name>` headers: an integer in decimal, a boolean as `true`/`false`, a string
+as it is unless it must be base64-wrapped (`=?base64?…?=` — a non-ASCII character, a
+control character, a leading or trailing space, or a value that itself begins with the
+sentinel). A property whose type cannot be mirrored excludes the tool, with one log line
+naming the tool and why. A `-32020` or `-32001` refusal of those headers re-reads
+`tools/list` and makes the call again, once.
 
 ## The `mcp` command — the servers
 
@@ -171,9 +174,9 @@ Turning events on logs the Beta notice once at start:
           may change in a minor release. Requires MCP protocol 2026-07-28.
           A cursor the server rejects is dropped and the subscription starts over.
 
-A server that is legacy, or does not advertise an extension the client declared, costs
-one line per connect and nothing else — the connection stays, with its tools, its skills
-and its tasks:
+With events on, a server that is legacy or does not advertise
+`io.modelcontextprotocol/events` costs one line per connect and nothing else — the
+connection stays, with its tools, its skills and its tasks:
 
     webstorm: events unavailable — the server is legacy
     tracker: events unavailable — the server does not advertise io.modelcontextprotocol/events
@@ -207,8 +210,11 @@ run /skill mcp/webstorm/acme/billing again`.
 A listing that does not hold together is not offered at all, with one line naming the
 server, the skill and why — a skill is not offered when it lists over 512 resources or
 over 16 MiB of them, when its `SKILL.md` is larger than 32 KiB, when its resources are
-`dynamic`, when its own `SKILL.md` is not listed, when its path is not a valid id, or
-when its URI's last segment is not the name its frontmatter gives:
+`dynamic`, when its own `SKILL.md` is not listed or is listed twice, when a resource is
+not under the skill's root, when its path is not a valid id or another skill of the
+server already serves it, when its URI's last segment is not the name its frontmatter
+gives, when its frontmatter has no `name` or no `description`, or for any other listing
+that does not hold together:
 
     webstorm: skill «skill://acme/billing/SKILL.md» not offered — its SKILL.md is larger than 32 KiB
 
@@ -283,10 +289,12 @@ built: no `events/stream`, no webhook.
 The cursor is the server's own opaque string, kept on disk at
 `<pluginStateDir>/events/<server>/<sha256>.json` — the plugin's state directory, the
 host's `<hostStateDir>/plugins/mcp`, the hash taken over the subscription's event name
-and arguments in canonical JSON. A first poll, and a cursor the server answers as stale
-(`-32026` with `reason: "schema_changed"`), sends `cursor: null`. On a host without the
-state-directory service no cursor is kept and one line says so: `tracker: events — no
-plugin state directory, cursors are not kept`. A server whose key is not a valid
+and arguments in canonical JSON. A first poll sends `cursor: null`. A cursor the server
+answers as stale (`-32026` with `reason: "schema_changed"`) is written to the file as
+`null` and the subscription ends as any other JSON-RPC error does — the next connect
+starts it from `cursor: null`. On a host without the state-directory service no cursor is
+kept and one line says so: `tracker: events — no plugin state directory, cursors are not
+kept`. A server whose key is not a valid
 skill-id segment is not polled at all and builds no path: `tracker/a: events not polled —
 the server's name is not a valid skill-id segment`.
 
@@ -327,10 +335,11 @@ Each server is a tool group `mcp:<name>` — `ai.disabledTools: ["mcp:webstorm"]
 one off — and its tools are named `<name>:<tool>` (`webstorm:get_file_text`): two
 servers often offer the same tool, and which one answered is worth knowing.
 
-A server that answers `initialize` with `instructions` (how its data is shaped, its
-vocabulary, what to check before trusting it) has that text become its tool group's own
-description — the model sees it in the `tools_load` index and in full once the group's
-tools are loaded, trusted the way a tool's own description is.
+A server that answers with `instructions` — in its `initialize` result on a legacy
+connection, or in `server/discover`'s on a modern one (how its data is shaped, its
+vocabulary, what to check before trusting it) — has that text become its tool group's
+own description — the model sees it in the `tools_load` index and in full once the
+group's tools are loaded, trusted the way a tool's own description is.
 
 ## Safety
 

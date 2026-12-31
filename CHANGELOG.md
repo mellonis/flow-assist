@@ -57,10 +57,10 @@ What each version of flow-assist brought, newest first. The version is the one i
   `events/list` on every connect, polled on the plugin's own timers with the cursor kept at
   `<pluginStateDir>/events/<server>/<sha256>.json`, and fired as the trigger rule through
   `host.services.pushPluginEvent` (the event's id as `eventId`). It reads two additive seams
-  and needs no host change — a host without `shape.skills` or
-  `host.services.pluginStateDir` gets neither, `HOST_API` stays 4, `Session.version` stays
-  1, no wire change (`WIRE_V` stays 2). The plugin's README states the extensions, the
-  `events` block and the lines.
+  and needs no host change — a host without `shape.skills` gets no served skills and one
+  without `host.services.pluginStateDir` keeps no cursor, `HOST_API` stays 4,
+  `Session.version` stays 1, no wire change (`WIRE_V` stays 2). The plugin's README states
+  the extensions, the `events` block and the lines.
 
 - **Always-on memory telemetry for the TUI client and the brain daemon.** Both processes
   append a sample a half minute to `<stateDir>/memory-telemetry.jsonl` — `rss`,
