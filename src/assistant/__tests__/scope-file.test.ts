@@ -15,6 +15,7 @@ include: global, base
 exclude: close_tab, agents-md
 tools: read_file, search, notes:card
 skills: preload
+skills-list: plainlog/plainlog, notes/base
 drop: agents-md, memory
 model: fast
 auto: reads
@@ -30,6 +31,7 @@ writes: ask
     exclude: ['close_tab', 'agents-md'],
     tools: ['read_file', 'search', 'notes:card'],
     skills: 'preload',
+    preload: ['plainlog/plainlog', 'notes/base'],
     drop: ['agents-md', 'memory'],
     model: 'fast',
     auto: 'reads',
@@ -44,7 +46,7 @@ test('a minimal scope omits every optional key', () => {
   const r = parseScopeFile(P, '---\ninclude: global\n---\n');
   expect(r.ok).toBe(true);
   if (!r.ok) return;
-  expect(r.scope).toMatchObject({ name: 'local', include: ['global'], exclude: [], tools: null, skills: null, drop: null });
+  expect(r.scope).toMatchObject({ name: 'local', include: ['global'], exclude: [], tools: null, skills: null, preload: [], drop: null });
   expect(r.scope.model).toBeUndefined();
   expect(r.scope.auto).toBeNull();
   expect(r.scope.writes).toBeNull();
@@ -130,6 +132,69 @@ test('a tools value that is empty or only spaces is an empty list, not an error'
   expect(empty.scope.tools).toEqual([]);
   const spaces = parseScopeFile(P, '---\ntools:    \n---\n');
   expect(spaces.ok).toBe(true);
+});
+
+test('skills-list takes plugin-qualified names, a slash required', () => {
+  const ok = parseScopeFile(P, '---\nskills-list: plainlog/plainlog, notes/base\n---\n');
+  expect(ok.ok).toBe(true);
+  if (!ok.ok) return;
+  expect(ok.scope.preload).toEqual(['plainlog/plainlog', 'notes/base']);
+  expect(ok.scope.skills).toBeNull();
+  for (const bad of ['plainlog', 'a/b/c', 'a b/c', 'a/b c']) {
+    const e = errorsOf(`---\nskills-list: ${bad}\n---\n`);
+    expect(e).toHaveLength(1);
+    expect(e[0]!.line).toBe(2);
+    expect(e[0]!.message).toContain('malformed skill name');
+    expect(e[0]!.message).toContain('plugin/name');
+  }
+  const bare = errorsOf('---\nskills-list: plainlog\n---\n');
+  expect(bare[0]!.message).toContain('«plainlog»');
+});
+
+test('a skill listed twice in one list is an error', () => {
+  const e = errorsOf('---\nskills-list: plainlog/plainlog, plainlog/plainlog\n---\n');
+  expect(e).toHaveLength(1);
+  expect(e[0]!.line).toBe(2);
+  expect(e[0]!.message).toContain('skill "plainlog/plainlog" is listed twice');
+});
+
+test('an empty or blank skills-list is an empty list and states no mode', () => {
+  const empty = parseScopeFile(P, '---\nskills-list:\n---\n');
+  expect(empty.ok).toBe(true);
+  if (!empty.ok) return;
+  expect(empty.scope.preload).toEqual([]);
+  expect(empty.scope.skills).toBeNull();
+  const spaces = parseScopeFile(P, '---\nskills-list:    \n---\n');
+  expect(spaces.ok).toBe(true);
+  if (!spaces.ok) return;
+  expect(spaces.scope.preload).toEqual([]);
+  expect(spaces.scope.skills).toBeNull();
+});
+
+test('skills: none or listed beside skills-list: in one file is a contradiction', () => {
+  for (const mode of ['none', 'listed']) {
+    const e = errorsOf(`---\nskills: ${mode}\nskills-list: plainlog/plainlog\n---\n`);
+    expect(e).toHaveLength(1);
+    expect(e[0]!.line).toBe(2);
+    expect(e[0]!.message).toContain(`skills: ${mode}`);
+    expect(e[0]!.message).toContain('skills-list: contradicts it');
+  }
+});
+
+test('skills: preload beside skills-list: is the valid pair', () => {
+  const ok = parseScopeFile(P, '---\nskills: preload\nskills-list: plainlog/plainlog\n---\n');
+  expect(ok.ok).toBe(true);
+  if (!ok.ok) return;
+  expect(ok.scope.skills).toBe('preload');
+  expect(ok.scope.preload).toEqual(['plainlog/plainlog']);
+});
+
+test('a blank skills-list beside skills: none contradicts nothing', () => {
+  const ok = parseScopeFile(P, '---\nskills: none\nskills-list:\n---\n');
+  expect(ok.ok).toBe(true);
+  if (!ok.ok) return;
+  expect(ok.scope.skills).toBe('none');
+  expect(ok.scope.preload).toEqual([]);
 });
 
 test('model takes a class or a provider ref; an empty one is an error', () => {

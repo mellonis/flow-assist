@@ -8,10 +8,15 @@
 //   exclude:     comma-separated tool names and prompt parts removed after the union
 //   tools:       comma-separated tool names as the model sees them: bare, or plugin:name
 //   skills:      none | listed | preload
+//   skills-list: comma-separated skill names the scope preloads, each plugin/name
 //   drop:        comma-separated prompt parts, or the single word `all`
 //   model:       a model ref — a class name (fast), or <provider>/<id> (ollama/llama3)
 //   auto:        ask | reads | all
 //   writes:      allow | ask | deny
+//
+// `skills: none` or `skills: listed` beside a `skills-list:` in one file is a contradiction —
+// the mode says nothing preloads, the list names what does; a blank `skills-list:` is the
+// key omitted and contradicts nothing.
 //
 // `drop: screens` is accepted and does nothing for a child: only the chat has a screens
 // block, and a scope applies to an agent start.
@@ -31,6 +36,7 @@ export interface Scope {
   exclude: string[]; // tool names and prompt parts removed after the union; [] — omitted
   tools: string[] | null; // null — the key is omitted
   skills: SkillsMode | null; // null — the key is omitted
+  preload: string[]; // the skill names `skills-list:` states, in order; [] — the key is omitted
   drop: DropPart[] | 'all' | null; // null — the key is omitted
   model?: string; // a model ref, as written; absent — omitted
   auto: AgentAuto | null; // null — omitted
@@ -42,7 +48,7 @@ export interface Scope {
 export interface ScopeError { path: string; line: number; message: string }
 export type ParsedScope = { ok: true; scope: Scope } | { ok: false; errors: ScopeError[] };
 
-export const SCOPE_KEYS = ['description', 'include', 'exclude', 'tools', 'skills', 'drop', 'model', 'auto', 'writes'] as const;
+export const SCOPE_KEYS = ['description', 'include', 'exclude', 'tools', 'skills', 'skills-list', 'drop', 'model', 'auto', 'writes'] as const;
 export const SKILLS_MODES: readonly SkillsMode[] = ['none', 'listed', 'preload'];
 export const DROP_PARTS: readonly DropPart[] = ['agents-md', 'memory', 'agents-list', 'children', 'summary', 'screens'];
 const AGENT_AUTOS: readonly AgentAuto[] = ['ask', 'reads', 'all'];
@@ -52,6 +58,9 @@ const NAME = /^[A-Za-z0-9-]+$/;
 // A scope reference: a plain name, or `<plugin>/<name>` (the plugin's own scope). The
 // agent file's `scope:` key reads the same grammar from here.
 export const SCOPE_REF = /^[A-Za-z0-9-]{1,64}(?:\/[A-Za-z0-9-]{1,64})?$/;
+// A skill name in a scope: `<plugin>/<name>`, the slash required — a scope is shared, so it
+// names only a plugin's own skill, never a person's or a project's.
+export const SCOPE_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A tool's name as the model sees it: bare (`read_file`), or clash-qualified with a
 // colon (`notes:card`) — never a slash; the group is not part of the name.
 const TOOL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
@@ -152,6 +161,19 @@ export function parseScopeFile(file: string, content: string | Uint8Array, sourc
     else err(skillsAt.line, `skills is «${skillsAt.value}» — none, listed or preload`);
   }
 
+  // A blank value is the key omitted: it names no skill and states no mode.
+  const preload: string[] = [];
+  const skillsListAt = seen.get('skills-list');
+  if (skillsListAt) {
+    for (const item of list(skillsListAt.line, skillsListAt.value)) {
+      if (!SCOPE_SKILL_NAME.test(item)) { err(skillsListAt.line, `malformed skill name «${item}» — plugin/name (letters, digits, - _ .)`); continue; }
+      if (preload.includes(item)) { err(skillsListAt.line, `skill "${item}" is listed twice`); continue; }
+      preload.push(item);
+    }
+    if (skills !== null && skills !== 'preload' && preload.length > 0)
+      err(skillsAt!.line, `skills: ${skills} — the scope preloads nothing, so skills-list: contradicts it`);
+  }
+
   let drop: DropPart[] | 'all' | null = null;
   const dropAt = seen.get('drop');
   if (dropAt) {
@@ -198,6 +220,7 @@ export function parseScopeFile(file: string, content: string | Uint8Array, sourc
       exclude,
       tools,
       skills,
+      preload,
       drop,
       ...(model ? { model } : {}),
       auto,

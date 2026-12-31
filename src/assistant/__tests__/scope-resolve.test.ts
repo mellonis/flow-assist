@@ -187,6 +187,106 @@ test('a shadowed scope is never resolved by its plain name', () => {
   expect(r.scope.tools).toEqual(['read_file']);
 });
 
+test('skills-list alone derives the mode preload and keeps the names', () => {
+  const r = resolveScope('s', found(scope('s', '---\nskills-list: plainlog/plainlog, notes/base\n---\n')));
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('preload');
+  expect(r.scope.preload).toEqual(['plainlog/plainlog', 'notes/base']);
+});
+
+test('a blank skills-list flips no mode: the scope stays bare', () => {
+  const r = resolveScope('s', found(scope('s', '---\nskills-list:\n---\n')));
+  expect(r).toEqual({ ok: true, scope: { ...BARE_SCOPE, name: 's' } });
+});
+
+test('include: bare beside skills-list: alone keeps none and keeps the names', () => {
+  const r = resolveScope('s', found(scope('s', '---\ninclude: bare\nskills-list: plainlog/plainlog\n---\n')));
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('none');
+  expect(r.scope.preload).toEqual(['plainlog/plainlog']);
+  expect(r.scope.tools).toEqual([]);
+});
+
+test('include: bare with skills: preload and skills-list: preloads the names', () => {
+  const r = resolveScope('s', found(scope('s', '---\ninclude: bare\nskills: preload\nskills-list: x/y\n---\n')));
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('preload');
+  expect(r.scope.preload).toEqual(['x/y']);
+  expect(r.scope.tools).toEqual([]);
+});
+
+test('skills-list unions along the chain: includes first, then own, each name once', () => {
+  const f = found(
+    scope('parent', '---\nskills-list: plainlog/plainlog, notes/base\n---\n'),
+    scope('child', '---\ninclude: parent\nskills-list: notes/base, other/thing\n---\n'),
+  );
+  const r = resolveScope('child', f);
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('preload');
+  expect(r.scope.preload).toEqual(['plainlog/plainlog', 'notes/base', 'other/thing']);
+});
+
+test('skills-list unions depth-first: an earlier include\'s names come before a later one\'s', () => {
+  const f = found(
+    scope('a', '---\nskills-list: a/one\n---\n'),
+    scope('b', '---\nskills-list: b/two, a/one\n---\n'),
+    scope('top', '---\ninclude: a, b\nskills-list: c/three\n---\n'),
+  );
+  const r = resolveScope('top', f);
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.preload).toEqual(['a/one', 'b/two', 'c/three']);
+});
+
+test('a parent skills: preload with a list and a child skills-list: resolve preload with both', () => {
+  const f = found(
+    scope('parent', '---\nskills: preload\nskills-list: a/b\n---\n'),
+    scope('child', '---\ninclude: parent\nskills-list: c/d\n---\n'),
+  );
+  const r = resolveScope('child', f);
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('preload');
+  expect(r.scope.preload).toEqual(['a/b', 'c/d']);
+});
+
+test('a child skills: none wins over a listing parent, the names stay on preload', () => {
+  const f = found(
+    scope('parent', '---\nskills-list: plainlog/plainlog\n---\n'),
+    scope('child', '---\ninclude: parent\nskills: none\n---\n'),
+  );
+  const r = resolveScope('child', f);
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('none');
+  expect(r.scope.preload).toEqual(['plainlog/plainlog']);
+});
+
+test('a parent skills: none keeps the mode none when a child names skills — the whole scope', () => {
+  const f = found(
+    scope('parent', '---\nskills: none\n---\n'),
+    scope('child', '---\ninclude: parent\nskills-list: plainlog/plainlog\n---\n'),
+  );
+  const r = resolveScope('child', f);
+  expect(r).toEqual({ ok: true, scope: { ...BARE_SCOPE, name: 'child', preload: ['plainlog/plainlog'] } });
+});
+
+test('a stated listed mode keeps the chain\'s names on preload', () => {
+  const f = found(
+    scope('parent', '---\nskills-list: plainlog/plainlog\n---\n'),
+    scope('child', '---\ninclude: parent\nskills: listed\n---\n'),
+  );
+  const r = resolveScope('child', f);
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.scope.skills).toBe('listed');
+  expect(r.scope.preload).toEqual(['plainlog/plainlog']);
+});
+
 test('allowToolsOf: * is every name minus the !name removals', () => {
   const all = ['memory', 'todo', 'safari:close_tab', 'read_file'];
   expect(allowToolsOf([ALL_TOOLS], all)).toEqual(all);

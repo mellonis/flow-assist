@@ -3,7 +3,7 @@ import { scopeClearNote, scopeCompletions, scopeListing, scopeSetNote } from '..
 import type { FoundScope, FoundScopes } from '../scope-find.ts';
 
 const scope = (id: string, source: FoundScope['source'], description?: string): FoundScope => ({
-  id, name: id, ...(description ? { description } : {}), include: [], exclude: [], tools: null, skills: null, drop: null, auto: null, writes: null, path: `/p/${id}.md`, source, hash: 'h',
+  id, name: id, ...(description ? { description } : {}), include: [], exclude: [], tools: null, skills: null, preload: [], drop: null, auto: null, writes: null, path: `/p/${id}.md`, source, hash: 'h',
 });
 const found = (over: Partial<FoundScopes> = {}): FoundScopes => ({
   scopes: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '/person', ...over,
