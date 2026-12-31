@@ -39,6 +39,7 @@ import { collectContext, type ContextItem } from '../assistant/screen-context.js
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import type { ResolvedScope } from '../assistant/scope-resolve.js';
+import type { PreloadedSkill } from '../assistant/agent-skills.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { pluginSkillsOf } from '../assistant/plugin-skills.js';
@@ -667,72 +668,6 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (t.kind === 'default' || t.kind === 'previous') return { kind: t.kind };
       if (t.kind === 'dir' && typeof t.dir === 'string' && t.dir) return { kind: 'dir', dir: t.dir };
       return 'setCwd: target must be default, previous or a directory';
-    };
-    // A child the person starts, as the wire states it: the shape `Conversation.startChild`
-    // takes. A field of the wrong kind is refused by name, never handed to the brain as
-    // half a spec.
-    const childSpec = (raw: unknown): StartChildSpec | string => {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: the spec is required';
-      const c = raw as Record<string, unknown>;
-      if (c.kind !== 'task' && c.kind !== 'subagent') return 'startChild: kind must be task or subagent';
-      if (typeof c.label !== 'string' || !c.label) return 'startChild: a label is required';
-      if (typeof c.prompt !== 'string' || !c.prompt) return 'startChild: a prompt is required';
-      if (typeof c.journalLine !== 'string' || !c.journalLine) return 'startChild: its journal line is required';
-      const spec: StartChildSpec = { kind: c.kind, label: c.label, prompt: c.prompt, journalLine: c.journalLine };
-      if (c.summary !== undefined) { if (typeof c.summary !== 'string') return 'startChild: summary must be text'; spec.summary = c.summary; }
-      if (c.head !== undefined) { if (typeof c.head !== 'string') return 'startChild: head must be text'; spec.head = c.head; }
-      if (c.model !== undefined) { if (typeof c.model !== 'string') return 'startChild: model must be a word'; spec.model = c.model; }
-      if (c.writes !== undefined) {
-        if (c.writes !== 'ask' && c.writes !== 'allow' && c.writes !== 'deny') return 'startChild: writes must be ask, allow or deny';
-        spec.writes = c.writes;
-      }
-      if (c.toolGroups !== undefined) {
-        if (!Array.isArray(c.toolGroups) || c.toolGroups.some((g) => typeof g !== 'string')) return 'startChild: toolGroups must be words';
-        spec.toolGroups = c.toolGroups as string[];
-      }
-      if (c.skills !== undefined) {
-        if (!Array.isArray(c.skills)) return 'startChild: skills must carry id, source, path, hash and framed';
-        const skills: SkillSend[] = [];
-        for (const k of c.skills) {
-          const skill = skillOf(k, 'startChild: skills must carry id, source, path, hash and framed');
-          if (typeof skill === 'string') return skill;
-          skills.push(skill);
-        }
-        spec.skills = skills;
-      }
-      if (c.agent !== undefined) {
-        const a = c.agent as Record<string, unknown> | null;
-        if (!a || typeof a !== 'object' || (['id', 'hash', 'source'] as const).some((f) => typeof a[f] !== 'string')) return 'startChild: agent must carry its id, hash and source';
-        spec.agent = a as StartChildSpec['agent'];
-      }
-      if (c.autoMode !== undefined) {
-        if (c.autoMode !== null && !(AUTO_CYCLE as readonly string[]).includes(String(c.autoMode))) return 'startChild: autoMode must be ask, reads or all';
-        spec.autoMode = c.autoMode as StartChildSpec['autoMode'];
-      }
-      if (c.scope !== undefined) {
-        const raw = c.scope;
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: scope must be a resolved scope';
-        const s = raw as Record<string, unknown>;
-        if (typeof s.name !== 'string' || !s.name) return 'startChild: scope.name must be a word';
-        if (!Array.isArray(s.tools) || s.tools.some((t) => typeof t !== 'string')) return 'startChild: scope.tools must be words';
-        if (s.skills !== 'none' && s.skills !== 'listed' && s.skills !== 'preload') return 'startChild: scope.skills must be none, listed or preload';
-        if (!Array.isArray(s.preload) || s.preload.some((p) => typeof p !== 'string')) return 'startChild: scope.preload must be words';
-        if (!Array.isArray(s.drop) || s.drop.some((d) => typeof d !== 'string' || !['agents-md', 'memory', 'agents-list', 'children', 'summary', 'screens'].includes(d))) return 'startChild: scope.drop must name prompt parts';
-        if (s.model !== undefined && typeof s.model !== 'string') return 'startChild: scope.model must be a word';
-        if (s.auto !== null && !(AUTO_CYCLE as readonly string[]).includes(String(s.auto))) return 'startChild: scope.auto must be ask, reads or all';
-        if (s.writes !== null && s.writes !== 'ask' && s.writes !== 'allow' && s.writes !== 'deny') return 'startChild: scope.writes must be ask, allow or deny';
-        spec.scope = {
-          name: s.name,
-          tools: [...(s.tools as string[])],
-          skills: s.skills as ResolvedScope['skills'],
-          preload: [...(s.preload as string[])],
-          drop: [...(s.drop as ResolvedScope['drop'])],
-          ...(s.model !== undefined ? { model: s.model as string } : {}),
-          auto: s.auto as ResolvedScope['auto'],
-          writes: s.writes as ResolvedScope['writes'],
-        };
-      }
-      return spec;
     };
     // A pipeline's launch: the agent file, the project, the work's own key and the source
     // that asked for it. A field of the wrong kind is refused by name, never handed to the
@@ -1542,7 +1477,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // own voice, taken as a claim and never as proof — one more case of the
             // records that stop the accident, not a same-user process that forges them.
             if (!id) { refuse(peer, n, 'startChild: an id is required'); return; }
-            const spec = childSpec(req.spec);
+            const spec = startChildSpec(req.spec);
             if (typeof spec === 'string') { refuse(peer, n, spec); return; }
             const started = await hub!.startChild(id, spec);
             if ('refused' in started) refuse(peer, n, redactSecrets(started.refused));
@@ -2478,6 +2413,73 @@ function sendOpts(raw: unknown): { steered?: boolean; fromInbox?: boolean; skill
   return opts;
 }
 
+// A child the person starts, as the wire states it: the shape `Conversation.startChild`
+// takes. A field of the wrong kind is refused by name, never handed to the brain as
+// half a spec.
+export function startChildSpec(raw: unknown): StartChildSpec | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: the spec is required';
+  const c = raw as Record<string, unknown>;
+  if (c.kind !== 'task' && c.kind !== 'subagent') return 'startChild: kind must be task or subagent';
+  if (typeof c.label !== 'string' || !c.label) return 'startChild: a label is required';
+  if (typeof c.prompt !== 'string' || !c.prompt) return 'startChild: a prompt is required';
+  if (typeof c.journalLine !== 'string' || !c.journalLine) return 'startChild: its journal line is required';
+  const spec: StartChildSpec = { kind: c.kind, label: c.label, prompt: c.prompt, journalLine: c.journalLine };
+  if (c.summary !== undefined) { if (typeof c.summary !== 'string') return 'startChild: summary must be text'; spec.summary = c.summary; }
+  if (c.head !== undefined) { if (typeof c.head !== 'string') return 'startChild: head must be text'; spec.head = c.head; }
+  if (c.model !== undefined) { if (typeof c.model !== 'string') return 'startChild: model must be a word'; spec.model = c.model; }
+  if (c.writes !== undefined) {
+    if (c.writes !== 'ask' && c.writes !== 'allow' && c.writes !== 'deny') return 'startChild: writes must be ask, allow or deny';
+    spec.writes = c.writes;
+  }
+  if (c.toolGroups !== undefined) {
+    if (!Array.isArray(c.toolGroups) || c.toolGroups.some((g) => typeof g !== 'string')) return 'startChild: toolGroups must be words';
+    spec.toolGroups = c.toolGroups as string[];
+  }
+  if (c.skills !== undefined) {
+    if (!Array.isArray(c.skills)) return 'startChild: skills must carry id, source, path and hash';
+    const skills: PreloadedSkill[] = [];
+    for (const k of c.skills) {
+      const skill = preloadedSkillOf(k, 'startChild: skills must carry id, source, path and hash');
+      if (typeof skill === 'string') return skill;
+      skills.push(skill);
+    }
+    spec.skills = skills;
+  }
+  if (c.agent !== undefined) {
+    const a = c.agent as Record<string, unknown> | null;
+    if (!a || typeof a !== 'object' || (['id', 'hash', 'source'] as const).some((f) => typeof a[f] !== 'string')) return 'startChild: agent must carry its id, hash and source';
+    spec.agent = a as StartChildSpec['agent'];
+  }
+  if (c.autoMode !== undefined) {
+    if (c.autoMode !== null && !(AUTO_CYCLE as readonly string[]).includes(String(c.autoMode))) return 'startChild: autoMode must be ask, reads or all';
+    spec.autoMode = c.autoMode as StartChildSpec['autoMode'];
+  }
+  if (c.scope !== undefined) {
+    const raw = c.scope;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: scope must be a resolved scope';
+    const s = raw as Record<string, unknown>;
+    if (typeof s.name !== 'string' || !s.name) return 'startChild: scope.name must be a word';
+    if (!Array.isArray(s.tools) || s.tools.some((t) => typeof t !== 'string')) return 'startChild: scope.tools must be words';
+    if (s.skills !== 'none' && s.skills !== 'listed' && s.skills !== 'preload') return 'startChild: scope.skills must be none, listed or preload';
+    if (!Array.isArray(s.preload) || s.preload.some((p) => typeof p !== 'string')) return 'startChild: scope.preload must be words';
+    if (!Array.isArray(s.drop) || s.drop.some((d) => typeof d !== 'string' || !['agents-md', 'memory', 'agents-list', 'children', 'summary', 'screens'].includes(d))) return 'startChild: scope.drop must name prompt parts';
+    if (s.model !== undefined && typeof s.model !== 'string') return 'startChild: scope.model must be a word';
+    if (s.auto !== null && !(AUTO_CYCLE as readonly string[]).includes(String(s.auto))) return 'startChild: scope.auto must be ask, reads or all';
+    if (s.writes !== null && s.writes !== 'ask' && s.writes !== 'allow' && s.writes !== 'deny') return 'startChild: scope.writes must be ask, allow or deny';
+    spec.scope = {
+      name: s.name,
+      tools: [...(s.tools as string[])],
+      skills: s.skills as ResolvedScope['skills'],
+      preload: [...(s.preload as string[])],
+      drop: [...(s.drop as ResolvedScope['drop'])],
+      ...(s.model !== undefined ? { model: s.model as string } : {}),
+      auto: s.auto as ResolvedScope['auto'],
+      writes: s.writes as ResolvedScope['writes'],
+    };
+  }
+  return spec;
+}
+
 // The fields a `/skill` body carries, as `SkillSend` declares them.
 const SKILL_FIELDS = ['id', 'source', 'path', 'hash', 'framed'] as const satisfies readonly (keyof SkillSend)[];
 
@@ -2492,5 +2494,27 @@ function skillOf(value: unknown, why: string): SkillSend | string {
     path: skill.path as string,
     hash: skill.hash as string,
     framed: skill.framed as string,
+  };
+}
+
+// The fields a preloaded skill carries with a child start, as `StartChildSpec.skills`
+// declares them (`PreloadedSkill` without the body): the skill's id, the kind of its source,
+// the file it was read from and the hash of what was read. The body itself rides the prompt,
+// never this list, so `framed` is not asked for here.
+const PRELOADED_SKILL_FIELDS = ['id', 'source', 'path', 'hash'] as const satisfies readonly (keyof PreloadedSkill)[];
+
+// One preloaded skill off the wire: every field a string, and the shape `protocol.ts`'s
+// `StartChildSpec['skills']` — the daemon's validation and the type cannot name different
+// fields. `scope` is the scope that named the skill, when one did.
+function preloadedSkillOf(value: unknown, why: string): PreloadedSkill | string {
+  const skill = value as Record<string, unknown> | null;
+  if (!skill || typeof skill !== 'object' || PRELOADED_SKILL_FIELDS.some((f) => typeof skill[f] !== 'string')) return why;
+  if (skill.scope !== undefined && typeof skill.scope !== 'string') return why;
+  return {
+    id: skill.id as string,
+    source: skill.source as string,
+    path: skill.path as string,
+    hash: skill.hash as string,
+    ...(skill.scope !== undefined ? { scope: skill.scope as string } : {}),
   };
 }

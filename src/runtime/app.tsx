@@ -83,7 +83,7 @@ import { redactDeep } from '../assistant/secrets.js';
 import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
 import { BUILTIN_PLUGINS, createScreens } from './screens.js';
-import { agentPluginsOf } from '../assistant/agent-plugins.js';
+import { agentPluginsOf, brainOnlyPluginsOf } from '../assistant/agent-plugins.js';
 import { pluginSkillsOf } from '../assistant/plugin-skills.js';
 import { pluginStateDirFor } from './plugin-state.js';
 import { commandClaims, commandClashNote } from '../loader/command-claims.js';
@@ -751,7 +751,13 @@ export async function renderApp(
     say: (line) => (services as unknown as ReactBoundServices).showMessage(line),
   });
   (services as unknown as HostServices).screens = screens;
-  (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
+  // The plugins whose `agents` and `scopes` the chat's finders read: what this process
+  // loaded, and the brain-only ones it never loads — the daemon's own prompt build sees
+  // both, so `/scope` and `/subagent @` must resolve the same files here.
+  (services as unknown as HostServices).agentPlugins = () => {
+    const skip = { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted };
+    return [...agentPluginsOf(plugins, skip), ...brainOnlyPluginsOf(site.enabledDir, { ...skip, trust: site.trust })];
+  };
   // The skills the loaded plugins serve, over the same plugins: a hook or entry that fails
   // is one line in the log per plugin, as a broken `keycaps` is (the `chatContext` rule).
   const skillsBad = oncePerPlugin((name, why) => {

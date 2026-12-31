@@ -231,6 +231,13 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
 - The daemon says what it loaded: the loader's `skipped` reasons are its report, and the
   `:plugins` list shows each one beside the plugin the daemon did not take up.
 
+A brain-only plugin's `agents`, `scopes` and `skills` are still read where the client's
+finders look for them — the chat's `/scope`, `/agents` and `/subagent @<name>`, the
+pipelines and the skills list: the client reads the plugin's directory on disk (its module
+is never imported), under the same rule a plugin it does load follows — enabled, trusted,
+not turned off in this run, compatible with this host. That is what the daemon's own prompt
+build reads from the plugin it loaded.
+
 The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
 not know it loads the plugin as a whole, which is what a two-half plugin wants.
 

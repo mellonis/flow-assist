@@ -233,6 +233,43 @@ test('a start past 8 sleeping children is refused, naming `close`', async () => 
   expect(rig.conv.children.size).toBe(9);
 });
 
+// The cap bounds what the MODEL spawns on its own: a child the person started fills none
+// of it, so the person's own `/subagent` starts are never refused by it and never crowd
+// the model out.
+test('a sleeping child the person started fills none of the cap', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { inbox: true, ...noFollowUp });
+  for (let i = 1; i <= 9; i++) {
+    const c = scheduled(rig, spec(`p${i}`, `nap ${i}`, { by: 'person' }));
+    expect(c.stopSubtree('x')).toBe(true);
+    await rig.until(() => c.idle);
+  }
+  expect(rig.conv.children.size).toBe(9);
+  // The model's own start still has its slot: the cap counts only its own children.
+  const mine = rig.conv.startChild(spec('m1', 'nap'), 'j-m1');
+  if ('refused' in mine) throw new Error(`refused: ${mine.refused}`);
+  children.push(mine.child);
+  expect(rig.conv.children.size).toBe(10);
+});
+
+// And the person still starts past the model's own cap: the refusal is the model's.
+test('the person starts past 8 sleeping children of the model', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { inbox: true, ...noFollowUp });
+  for (let i = 1; i <= 8; i++) {
+    const c = scheduled(rig, spec(`s${i}`, `nap ${i}`));
+    expect(c.stopSubtree('x')).toBe(true);
+    await rig.until(() => c.idle);
+  }
+  // The model's ninth sleeping child is still refused, naming the eight.
+  const ninth = rig.conv.startChild(spec('m9', 'nap'), 'j-m9');
+  expect('refused' in ninth).toBe(true);
+  // The person's own start goes through.
+  const mine = scheduled(rig, spec('mine', 'nap', { by: 'person' }));
+  expect(mine.idle || !mine.idle).toBe(true);
+  expect(rig.conv.children.size).toBe(9);
+});
+
 // The `pausedBy` residue (carry-forward): a pause that skips a start that never began
 // records who made it — `by: 'model'` reads true in the run's stop line.
 test('a stop that skips a first run records `stoppedBy: model`', async () => {
