@@ -105,7 +105,7 @@ needs no `skills:` of its own. An older host that does not know the key refuses 
 has no way to check that the host understands it — it sees only `host.hostApi`, which stays 4.
 
 A plugin never controls composition: a person's scope includes a plugin's scope only
-explicitly, by name (`include: [notes/base]`). `scopes` is additive — `hostApi` stays 4, an
+explicitly, by name (`include: notes/base`). `scopes` is additive — `hostApi` stays 4, an
 older host ignores the field, and a plugin that relies on it may check that the host offers
 its scope.
 

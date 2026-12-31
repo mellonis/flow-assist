@@ -923,8 +923,8 @@ A header between two `---` lines, and nothing after it:
 ```markdown
 ---
 description: Every tool but close_tab, without the project's instructions or your memory
-include: [global]
-exclude: [close_tab]
+include: global
+exclude: close_tab
 drop: agents-md, memory
 model: fast
 ---
@@ -933,7 +933,7 @@ model: fast
 ```markdown
 ---
 description: The repo's reads and nothing else
-tools: [read_file, search]
+tools: read_file, search
 ---
 ```
 
@@ -970,7 +970,7 @@ Two scopes are built in:
 
 Nothing is inherited unasked: a scope with no `include` is `bare` plus the keys it states
 itself, so the second file above offers exactly `read_file` and `search`, loads no skills and
-drops every prompt part. `include: [global]` is the way to inherit everything and take away
+drops every prompt part. `include: global` is the way to inherit everything and take away
 what you do not want — the first file above offers every tool but `close_tab`. A `tools:`
 line on a scope that includes `global` joins that every-tool set rather than narrowing it.
 

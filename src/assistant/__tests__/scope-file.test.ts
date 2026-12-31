@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseScopeFile, scopeNameOf, DROP_PARTS, SCOPE_KEYS } from '../scope-file.ts';
 
 const P = '/x/scopes/local.md';
@@ -218,4 +220,48 @@ test('a malformed line names its line', () => {
   const e = errorsOf('---\nnot a key value line\n---\n');
   expect(e[0]!.line).toBe(2);
   expect(e[0]!.message).toContain('expected "key: value"');
+});
+
+const docsDir = path.resolve(import.meta.dirname, '..', '..', '..', 'docs');
+const docs = (name: string): string => fs.readFileSync(path.join(docsDir, name), 'utf8');
+
+// The doc text outside any code fence, or inside a Markdown one — where a scope header
+// can stand. A fence of another language holds JS, never a scope header.
+const scopeTextOf = (markdown: string): string => {
+  let inside: string | null = null;
+  const kept: string[] = [];
+  for (const line of markdown.split('\n')) {
+    const fence = /^\s*```(\w*)/.exec(line);
+    if (fence) {
+      if (inside === null) inside = fence[1]!;
+      else if (!fence[1]) inside = null;
+      continue;
+    }
+    if (inside === null || inside === 'markdown') kept.push(line);
+  }
+  return kept.join('\n');
+};
+
+test('the docs write scope-header lists as comma lists, never bracketed', () => {
+  for (const name of ['usage.md', 'plugins.md']) {
+    const hits = scopeTextOf(docs(name)).match(/\b(include|exclude|tools|drop|skills-list):\s*\[/g);
+    expect(hits, `docs/${name}`).toBeNull();
+  }
+});
+
+test('every scope-file example in docs/usage.md parses as the parser reads it', () => {
+  // The fenced Markdown blocks that are a header and nothing after it — the page's
+  // scope-file examples; a block with a prompt body is an agent file.
+  const headers = [...docs('usage.md').matchAll(/^```markdown\n([\s\S]*?)^```$/gm)]
+    .map((m) => m[1]!)
+    .filter((text) => /^---\n[\s\S]*\n---\n?$/.test(text));
+  expect(headers).toHaveLength(2);
+  const scopes = headers.map((text) => {
+    const r = parseScopeFile(P, text, { kind: 'project' });
+    expect(r.ok, text).toBe(true);
+    return r.ok ? r.scope : null;
+  });
+  expect(scopes.map((s) => s?.include)).toEqual([['global'], []]);
+  expect(scopes.map((s) => s?.exclude)).toEqual([['close_tab'], []]);
+  expect(scopes.map((s) => s?.tools)).toEqual([null, ['read_file', 'search']]);
 });
