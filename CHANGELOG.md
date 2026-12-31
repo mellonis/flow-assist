@@ -33,6 +33,35 @@ What each version of flow-assist brought, newest first. The version is the one i
   stays 2); docs/plugins.md, docs/usage.md, docs/safety.md and examples/notes state the
   contract.
 
+- **MCP extensions, the plugin's half (#195): the `mcp` plugin speaks both MCP eras and
+  the Skills, Tasks and Events extensions.** A connection probes with `server/discover`
+  first: a result naming its `supportedVersions`, or a `-32022` answer, is the modern era
+  (`2026-07-28` — `_meta` on every request and the `MCP-Protocol-Version`, `Mcp-Method` and
+  `Mcp-Name` headers, and no session), and anything else about the probe falls to the
+  legacy `initialize` (`2025-06-18`) whose own error is reported when it fails; a legacy
+  server sees one extra `server/discover` probe and one extra `capabilities.extensions`
+  field in `initialize` when an extension is declared, and nothing else. A modern tool's
+  `x-mcp-header` mirrors its argument in `Mcp-Param-*`, and a `-32020`/`-32001` mismatch
+  re-reads `tools/list` once and makes the call again. `plugins.mcp.extensions.{skills,
+  tasks,events}.enabled` (skills and tasks on, events off) says what the client declares
+  and supports — skills in both eras, tasks and events in the modern one only — and the
+  connected server's log line and `/mcp` row end with the version and `skills <n> · tasks ·
+  events (beta)`. A `tools/call` answered with a task is polled (`tasks/get`, `tasks/cancel`)
+  inside that call, bounded by `timeoutMs`, and the task's result is the call's result. The
+  skills a server serves are listed on every connect and handed to the host's skill registry
+  through the plugin's `skills` hook — id `mcp/<server>/<skill-path>`, read verified against
+  the listing's size and `sha256:` digest and never cached, listed and approved by `/skill`
+  under its `MCP server <server>` source. Events, with
+  `plugins.mcp.extensions.events.enabled` on, are subscriptions written on a server's
+  `events` block (trigger rule, the server's event type, its arguments): checked against
+  `events/list` on every connect, polled on the plugin's own timers with the cursor kept at
+  `<pluginStateDir>/events/<server>/<sha256>.json`, and fired as the trigger rule through
+  `host.services.pushPluginEvent` (the event's id as `eventId`). It reads two additive seams
+  and needs no host change — a host without `shape.skills` or
+  `host.services.pluginStateDir` gets neither, `HOST_API` stays 4, `Session.version` stays
+  1, no wire change (`WIRE_V` stays 2). The plugin's README states the extensions, the
+  `events` block and the lines.
+
 - **Always-on memory telemetry for the TUI client and the brain daemon.** Both processes
   append a sample a half minute to `<stateDir>/memory-telemetry.jsonl` — `rss`,
   `heapTotal`, `heapUsed`, `external`, `arrayBuffers`, and one count per registered gauge
