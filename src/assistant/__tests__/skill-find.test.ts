@@ -206,7 +206,7 @@ test('trust: a project or person skill is trusted only at its recorded directory
   const edited = read();
   expect(skillTrusted(edited)).toBe(false);
   expect(skillChanged(edited)).toBe(true);
-  expect(skillTrusted({ dir: '/x', hash: 'h', source: { kind: 'plugin' } })).toBe(true);
+  expect(skillTrusted({ dir: '/x', path: '/x/SKILL.md', hash: 'h', source: { kind: 'plugin', plugin: 'tk' } })).toBe(true);
   // an agent record of the same path does not trust the skill
   fs.writeFileSync(agentTrustPath(), JSON.stringify({ files: { [`project:${s.dir}`]: edited.hash } }));
   expect(skillTrusted(edited)).toBe(false);

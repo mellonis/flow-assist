@@ -109,7 +109,8 @@ test('the wire\'s and the journal\'s source is the kind, or mcp:<server>', () =>
 function dirOf(hash: string, kind: 'project' | 'person' | 'plugin' = 'project') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-skill-rec-'));
   made.push(dir);
-  return { dir, source: { kind } as { kind: 'project' | 'person' | 'plugin' }, hash };
+  const source = kind === 'plugin' ? { kind: 'plugin' as const, plugin: 'tk' } : { kind };
+  return { dir, path: path.join(dir, 'SKILL.md'), source, hash };
 }
 
 test('recording a skill writes its directory\'s hash under skill:<dir> in the shared record, keeping an agent\'s line', () => {

@@ -126,7 +126,7 @@ const writeSkill = (rig: Rig, name: string, body: string) => {
   fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\ndescription: ${name} words\n---\n${body}\n`);
   const fresh = loadSkillFresh(dir, { kind: 'project' });
   if (!fresh.ok) throw new Error('the fixture skill is unreadable');
-  recordSkillLoad({ dir, source: { kind: 'project' }, hash: fresh.skill.hash });
+  recordSkillLoad({ dir, path: path.join(dir, 'SKILL.md'), source: { kind: 'project' }, hash: fresh.skill.hash });
 };
 
 // A plugin skill a scope's `skills-list:` names: a plugin directory with its manifest and

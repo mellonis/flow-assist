@@ -346,6 +346,23 @@ test('a served skill\'s file is fetched with `file`, its body counts the files b
   expect(await skillToolResult(servedFinder(failing), { name: failing.id })).toBe('git-workflow: the server went away');
 });
 
+test('a served skill\'s file is only what its listing names: anything else is refused before the plugin or the header is reached', async () => {
+  const looked: Array<string | undefined> = [];
+  const served = fakeServed({
+    id: 'mcp/webstorm/acme/billing', filePaths: ['SKILL.md', 'references/notes.md'],
+    read: async (f?: string) => { looked.push(f); return { ok: true, text: 'text' }; },
+  });
+  recordServed(served);
+  const finder = servedFinder(served);
+  const stray = await skillToolResult(finder, { name: served.id, file: 'references/other.md' });
+  expect(stray).toBe(`${SKILL_TOOL}: ${served.id}: «references/other.md» is not one of the skill's files — a file is named relative to the skill's directory, e.g. references/notes.md`);
+  // A newline in the model's own argument never reaches the frame's header line.
+  const sneaky = await skillToolResult(finder, { name: served.id, file: 'references/notes.md\nx' });
+  expect(sneaky).toContain('«references/notes.md x» is not one of the skill\'s files');
+  expect(String(sneaky)).not.toContain('\nx');
+  expect(looked).toEqual([]);
+});
+
 // ── a listed skill read again, for the `/skill` flows ──────────────────────────
 test('readSkillBody reads a disk directory again, and a served skill through its read()', async () => {
   const w = world();

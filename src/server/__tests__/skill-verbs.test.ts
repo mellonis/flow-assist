@@ -19,6 +19,7 @@ import type { Conversation } from '../../assistant/conversation.ts';
 import { loadSkillFresh } from '../../assistant/skill-file.ts';
 import { setStartDirForTests } from '../../assistant/shell.ts';
 import { hostStateDir } from '../../config/load.ts';
+import type { PluginSkill } from '../../loader/plugin.ts';
 import { LocalBrainClient } from '../local.ts';
 
 const brains: Brain[] = [];
@@ -79,6 +80,21 @@ test('a name that resolves to nothing is refused in the host\'s own words, and a
   expect(await client.skillLoad(id, '  ')).toEqual({ ok: 'refused', error: 'skillLoad: a name is required' });
   // A conversation this brain has none of, in the verb's own words.
   expect(await client.skillLoad('nobody', 'deploy')).toEqual({ ok: 'refused', error: 'skillLoad: no live conversation nobody' });
+  expect(model.requests.length).toBe(0);
+});
+
+test('a skill a plugin serves is refused by name by the daemon\'s verbs until the flow that routes it stands', async () => {
+  const model = new ScriptedModel();
+  const served: PluginSkill = {
+    id: 'mcp/notes/notes-style', name: 'notes-style', description: 'notes rules',
+    path: 'skill://notes-style/SKILL.md', hash: 'a'.repeat(64), filePaths: ['SKILL.md'],
+    read: async () => ({ ok: true, text: 'NOTES-BODY' }),
+  };
+  const { client, id } = clientOn(model, {
+    guests: (make) => { const p = make('guest', { skills: () => [served] }); p.dir = '/plugins/guest'; return [p]; },
+  });
+  expect(await client.skillLoad(id, 'mcp/notes/notes-style')).toEqual({ ok: 'refused', error: 'skillLoad: mcp/notes/notes-style is served over MCP — not reachable here yet' });
+  expect(await client.skillTrust(id, 'mcp/notes/notes-style')).toEqual({ ok: 'refused', error: 'skillTrust: mcp/notes/notes-style is served over MCP — not reachable here yet' });
   expect(model.requests.length).toBe(0);
 });
 

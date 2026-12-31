@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hostStateDir, inModelShell } from '../config/load.js';
 import { paramsText, type Agent } from './agent-file.js';
+import type { SkillSource } from './skill-file.js';
 import { preloadNames } from './agent-skills.js';
 import type { AutoMode } from './auto.js';
 import type { ResolvedScope } from './scope-resolve.js';
@@ -185,8 +186,11 @@ export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 't
 // directory: its record is its own, `skill:mcp:<server>:<uri>` — the resource the person
 // approved — held against the listing's hash. A plugin's disk skill follows the plugin, so
 // it has no record. Recording is the person's act: `recordSkillLoad`.
-type RecordedSkill = { dir?: string; path?: string; source: { kind: string; server?: string }; hash: string };
-export const skillKeyOf = (s: RecordedSkill): string => (s.source.kind === 'mcp' ? `skill:mcp:${s.source.server ?? ''}:${s.path ?? ''}` : `skill:${realOr(s.dir ?? '')}`);
+type RecordedSkill = { hash: string } & (
+  | { dir: string; path: string; source: SkillSource }
+  | { path: string; source: { kind: 'mcp'; server: string } }
+);
+export const skillKeyOf = (s: RecordedSkill): string => ('dir' in s ? `skill:${realOr(s.dir)}` : `skill:mcp:${s.source.server}:${s.path}`);
 
 export function skillTrusted(skill: RecordedSkill): boolean {
   return trustedSkillsNow()(skill);

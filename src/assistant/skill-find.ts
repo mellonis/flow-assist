@@ -23,14 +23,17 @@ import { hostStateDir } from '../config/load.js';
 import { readPluginManifest } from '../loader/compat.js';
 import type { PluginSkill } from '../loader/plugin.js';
 import { isLinkOut, type FindAgentsInput } from './agent-find.js';
+import type { AgentSource } from './agent-file.js';
 import { parseSkillFile, skillDirHashCached, trimSkillHashCache, SKILL_CAP, SKILL_FILE, type Skill, type SkillError, type SkillSource } from './skill-file.js';
 import { gitRootOf } from './sessions.js';
 import { realOf, shellRoots, within } from './shell.js';
 
 export const PROJECT_SKILLS_DIR = path.join('.flow-assist', 'skills');
 
-// A skill on disk: a directory the project, the person or a plugin holds.
-export interface DiskFoundSkill extends Skill {
+// A skill on disk: a directory the project, the person or a plugin holds. Its source is
+// the disk kinds only, so `isServedSkill`'s guard narrows the union soundly.
+export interface DiskFoundSkill extends Omit<Skill, 'source'> {
+  source: AgentSource;
   id: string; // what `/skill` takes: the name, or `<plugin>/<name>` for a plugin's
   plugin: string | null; // the plugin's name, for a plugin's skill
   shadowed: boolean; // a person's skill hidden by a project skill of its name
@@ -76,7 +79,7 @@ export function findSkills({ config, cwd, plugins = [], personDir = path.join(ho
 
   // One skill directory. `allow` says why its real path may not be read (null — it may).
   // A directory with no SKILL.md is not a skill and is passed over.
-  const load = (dir: string, source: SkillSource, idOf: (name: string) => string, allow: (real: string) => string | null): DiskFoundSkill | null => {
+  const load = (dir: string, source: AgentSource, idOf: (name: string) => string, allow: (real: string) => string | null): DiskFoundSkill | null => {
     const file = path.join(dir, SKILL_FILE);
     const name = path.basename(dir);
     const id = idOf(name);
@@ -102,7 +105,7 @@ export function findSkills({ config, cwd, plugins = [], personDir = path.join(ho
     const hashed = skillDirHashCached(realDir);
     if (!hashed.ok) { refuse(id, file, source, hashed.message); return null; }
     return {
-      ...parsed.skill, hash: hashed.hash, files: hashed.files, bytes: hashed.bytes,
+      ...parsed.skill, source, hash: hashed.hash, files: hashed.files, bytes: hashed.bytes,
       id, plugin: source.kind === 'plugin' ? source.plugin : null, shadowed: false,
     };
   };

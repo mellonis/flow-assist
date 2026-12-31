@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../assistant/brain.js';
-import { loadedListOf } from '../assistant/loaded-list.js';
+import { loadedListOf, type DiskLoadedSkill } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
 import { findScopes } from '../assistant/scope-find.js';
@@ -19,7 +19,7 @@ import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv 
 import { findPipelines, personPipelinesDir, removePersonPipeline, writePersonPipeline, type PipelineEntry } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
 import { AGENT_NAME, type AgentSource } from '../assistant/agent-file.js';
-import { resolveSkill, type DiskFoundSkill } from '../assistant/skill-find.js';
+import { isServedSkill, resolveSkill } from '../assistant/skill-find.js';
 import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
 import { SKILL_DEFAULT_TEXT, skillBusy, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillTrustedNote, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
@@ -72,10 +72,6 @@ import { ScheduleEngine, listEntries, scheduleAdd as addEntry, schedulePause as 
 import { listTriggers, RULE_NAME } from '../assistant/triggers.js';
 import { fireTrigger, type TriggerOutcome, type TriggerRunHost } from '../assistant/trigger-engine.js';
 import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec, TriggerRow } from './protocol.js';
-
-// A row of `/skill`'s flow that stands on a directory: a served skill has none here, and
-// its own read is the seam the daemon's verbs route to.
-type DiskLoadedSkill = DiskFoundSkill & { standing: LoadedSkill['standing'] };
 
 // The longest a rule name the verbs take may be: a plain word a person types, never a
 // pasted paragraph parked in their config.
@@ -615,6 +611,9 @@ export class LocalBrainClient implements BrainClient {
     // given. A name that resolves to nothing is refused in the finder's own words.
     const hit = resolveSkill(name, loadedListOf(c).skills);
     if (!hit.ok) return { ok: 'refused', error: hit.message };
+    // A served skill reads through the plugin's own hand, never a directory here: the
+    // verbs refuse it by name until the flow that routes to the plugin stands.
+    if (isServedSkill(hit.skill)) return { ok: 'refused', error: `${verb}: ${hit.skill.id} is served over MCP — not reachable here yet` };
     const listed = hit.skill as DiskLoadedSkill;
     const key = listed.id;
     const snap = c.getSnapshot();
@@ -624,7 +623,7 @@ export class LocalBrainClient implements BrainClient {
     // message, and what is recorded and sent is what this read found.
     const first = rereadSkill(listed);
     if (!first.ok) return { ok: 'refused', error: first.message };
-    const found: DiskLoadedSkill = { ...listed, ...first.skill };
+    const found: DiskLoadedSkill = { ...listed, ...first.skill, source: listed.source };
     // What stands once the content is recorded (or follows its plugin): the trust note, or
     // the framed body beside the person's text as one message. `afterAsk` says a failure
     // is spoken where the flow already speaks — a row — never in a reply that left with
@@ -661,7 +660,7 @@ export class LocalBrainClient implements BrainClient {
           // the content the person was asked about.
           const again = rereadSkill(found);
           if (!again.ok || again.skill.hash !== found.hash) { await this.note(id, skillMovedNote(key, trust)); return; }
-          const fresh: DiskLoadedSkill = { ...found, ...again.skill };
+          const fresh: DiskLoadedSkill = { ...found, ...again.skill, source: found.source };
           if (!recordSkillLoad(fresh)) { await this.note(id, recordRefusedNote(`skill «${key}»`)); return; }
           await land(fresh, true);
         })

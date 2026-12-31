@@ -40,7 +40,7 @@ const sourceText = (s: Pick<Skill, 'source'> & { plugin?: string | null }): stri
 // A served skill's path is a resource URI (`skill://git-workflow/SKILL.md`), so the files
 // beside it hang under the URI the last segment is taken off — never `path.join`, which
 // would collapse `skill://` to `skill:/`.
-const uriRoot = (uri: string): string => uri.slice(0, uri.lastIndexOf('/'));
+const uriRoot = (uri: string): string => { const i = uri.lastIndexOf('/'); return i < 0 ? uri : uri.slice(0, i); };
 
 // A skill's words framed as instructions: a header naming whose they are, from where and
 // at what content (source, path, hash), then the text between a tag pair that carries a
@@ -116,17 +116,21 @@ export async function skillToolResult(finder: () => FoundSkills, args: Record<st
   const beside = (files: number): string => (files > 1 ? `\n(${files - 1} more file${files === 2 ? '' : 's'} beside it: read one with ${SKILL_TOOL}(name, file), the path relative to the skill's directory)` : '');
   if (isServedSkill(listed)) {
     if (!skillTrusted(listed)) return refusal;
-    // The plugin's own read: its hash is the listing's, and its `read` answers in its own
-    // words why it cannot serve a file.
-    const r = await listed.read(file);
+    // A file the skill's own listing does not name never reaches the plugin or the frame's
+    // header line: the entry the listing holds is what is read and what is framed.
+    const entry = file === undefined ? undefined : listed.filePaths.find((p) => p === file);
+    if (file !== undefined && entry === undefined) return refusedFile(listed.id, file.replace(CONTROL, ' '), "is not one of the skill's files");
+    // The plugin's own `read`: its hash is the listing's, and its answer `{ ok: false }`
+    // carries its own words why a file cannot be served.
+    const r = await listed.read(entry);
     if (!r.ok) return r.message;
-    return file === undefined
+    return entry === undefined
       ? { text: `${frameSkill(listed, r.text)}${beside(listed.files)}`, raw: r.text }
-      : { text: frameSkill(listed, r.text, { file }), raw: r.text };
+      : { text: frameSkill(listed, r.text, { file: entry }), raw: r.text };
   }
   const fresh = loadSkillFresh(listed.dir, listed.source, listed.name);
   if (!fresh.ok) return refusal;
-  const skill: DiskFoundSkill = { ...listed, ...fresh.skill };
+  const skill: DiskFoundSkill = { ...listed, ...fresh.skill, source: listed.source };
   if (!skillTrusted(skill)) return refusal;
   if (file === undefined) return { text: `${frameSkill(skill, skill.body)}${beside(skill.files)}`, raw: skill.body };
   const read = readBeside(skill, file, fresh.fileAt, fileMax);
@@ -143,7 +147,7 @@ export async function readSkillBody(listed: FoundSkill): Promise<{ ok: true; ski
     return r.ok ? { ok: true, skill: listed, body: r.text } : { ok: false, message: r.message };
   }
   const again = rereadSkill(listed);
-  return again.ok ? { ok: true, skill: { ...listed, ...again.skill }, body: again.skill.body } : { ok: false, message: again.message };
+  return again.ok ? { ok: true, skill: { ...listed, ...again.skill, source: listed.source }, body: again.skill.body } : { ok: false, message: again.message };
 }
 
 // ── Compaction ── a summary replaces the history, so a loaded skill's text goes with it.

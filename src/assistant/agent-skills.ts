@@ -60,7 +60,7 @@ export function preloadSkills(names: readonly (string | PreloadName)[], agentId:
     // Unreadable now and not recorded answer in the same words, and never echo the files.
     const refusal = `@${agentId}: the skill «${listed.id}»${origin} is not trusted (new or changed) — ask the person to run /skill ${listed.id} once`;
     if (!fresh.ok) return { ok: false, message: refusal };
-    const skill: DiskFoundSkill = { ...listed, ...fresh.skill };
+    const skill: DiskFoundSkill = { ...listed, ...fresh.skill, source: listed.source };
     if (!skillTrusted(skill)) return { ok: false, message: refusal };
     const frame = frameSkill(skill, skill.body);
     total += frame.length + 2;
