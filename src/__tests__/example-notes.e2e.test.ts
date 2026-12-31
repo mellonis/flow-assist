@@ -9,6 +9,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 import buildNotesPlugin from '../../examples/notes/src/index.ts';
+import type { PluginSkill } from '../loader/plugin.ts';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -117,6 +118,22 @@ test('a notebook that cannot count answers: the line is RETURNED, and the `:` li
   await settle(10);
   expect(ui.backend.lastFrame).toContain('no notes.md yet — add a note to start it');
   ui.app.unmount();
+});
+
+test('the notes plugin serves one skill the host can read', async () => {
+  const built = buildNotesPlugin({ config: {}, make: (_n: string, shape: unknown) => shape, z }) as { skills?: () => PluginSkill[] };
+  const served = built.skills?.() ?? [];
+  expect(served.map((s) => s.id)).toEqual(['mcp/notes/notes-style']);
+  const s = served[0]!;
+  expect(s.name).toBe('notes-style');
+  expect(s.path).toBe('notes://notes-style/SKILL.md');
+  expect(s.hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(s.filePaths[0]).toBe('SKILL.md');
+  const read = await s.read();
+  expect(read.ok).toBe(true);
+  if (read.ok) expect(read.text).toContain('Writing notes');
+  const missing = await s.read('references/none.md');
+  expect(missing.ok).toBe(false);
 });
 
 test('/command notebook counts them in the chat, as a note the model is never sent', async () => {

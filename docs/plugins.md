@@ -80,6 +80,42 @@ skills are found only while the plugin is installed, enabled and trusted, and th
 of their own: trusting a plugin trusts its skills, and a plugin linked to a development checkout
 changes its skills without a new trust.
 
+### Skills a plugin serves
+
+A plugin may also serve skills of its own — a set a server it talks to gives it, or one
+it builds at runtime — through the `skills` hook of its shape. The host calls the hook
+whenever it reads the skill list (the turn's list at its first request, a `/skill`
+listing, a `skill` tool call), so the hook answers at once from what the plugin already
+holds and never blocks; a slow answer belongs behind `ready`, not in the hook.
+
+```ts
+skills: () => [{
+  id: 'mcp/notes/notes-style',            // mcp/<server>/<skill-path>
+  name: 'notes-style',                    // the display name (frontmatter `name`)
+  description: 'How to write a note',     // one line
+  path: 'notes://notes-style/SKILL.md',   // the SKILL.md resource URI
+  hash: '4308e0dc…',                      // sha256 over the listing's resource list
+  filePaths: ['SKILL.md'],                // paths under the skill's root, SKILL.md first
+  read: async (file) => ({ ok: true, text: '…' }), // its text, or why it cannot be read
+}],
+```
+
+The id is the whole identity: `mcp/<server>/<skill-path>`, three segments or more, each
+`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, and the host reads the server from the id's second
+segment (the skill's `source` is that server). The host offers an entry only when its id
+has that form and it carries a non-empty `name`, `path` and `hash`, at least one
+`filePaths` entry and a `read` function; anything else is dropped, with a log line naming
+the plugin and the id. The first plugin to serve an id keeps it; a later plugin's same id
+is dropped and said so. `filePaths` names the files under the skill's root, `SKILL.md`
+first, and `read(file)` answers `{ ok: true, text }` with that file's text (`SKILL.md`
+when no file is named) or `{ ok: false, message }` saying why it cannot be read.
+
+A served skill is listed only once the person approved it: its trust record is its own
+(`skill:mcp:<server>:<uri>`, held against the listing's `hash`), and trusting the plugin
+never covers what it serves. A served skill is never preloaded — it is loaded on demand,
+with the `skill` tool or `/skill`. An older host never calls the hook and the plugin
+still runs; the hook is an optional field of the shape, so `hostApi` stays 4.
+
 ### Scopes
 
 A manifest may also list `scopes` — paths of scope files inside the plugin's directory, each
@@ -343,6 +379,10 @@ export default function buildNotesPlugin({ config, make, z, modelMaySet, modelMa
   the key only when it starts, and every `config set` of it then says so. Use these
   registries, never ones of your own: a mark is looked up by its node in the host's.
 - `make` fills in what the host owns — the name, the config slice, the keys.
+- `skills` serves the skills the plugin holds now to the host's registry: a function
+  asked whenever the host reads the skill list, never blocking. The example serves one,
+  `mcp/notes/notes-style`, whose `read()` answers the note-taking guidance
+  ([Skills a plugin serves](#skills-a-plugin-serves)).
 - The builder may be `async`, and the app waits for it before it draws: keep it
   short. **A plugin that waits on someone** — a server it connects to, a process it
   starts — returns at once and says so with `ready`, a promise on the plugin object
@@ -654,6 +694,19 @@ info)`, which returns (a promise of) `true` for yes; a write runs only on that y
 `info.id` is the call's id, `info.hostShell` is true for the host's own `run_command`,
 and `info.input` / `info.inputId` name the earlier call whose result the call takes as
 its input.
+
+`host.services.pluginSkills()` answers the skills the loaded plugins serve, collected
+under the same filter as agent files: loaded from a directory, not built in, not disabled
+in this run, not waiting for the person's trust. Each entry is the `PluginSkill` a plugin
+answered in its `skills` hook ([Skills a plugin serves](#skills-a-plugin-serves)); a hook
+or entry that fails is logged in one line naming the plugin. A host without it has no member —
+check it is there before use, as with `Tabs` and `stringWidth`.
+
+`host.services.pluginStateDir()` answers the plugin's own directory under the host's
+state directory (`<hostStateDir()>/plugins/<plugin name>`), and makes it on the call: the
+place for state a plugin keeps for itself — a cursor, a cache — never the person's files.
+It is bound per plugin, so two plugins never share a directory. A host without it answers
+`undefined` — check it is there before use, as with `Tabs` and `stringWidth`.
 
 A JS plugin runs in the host's own process, with the host's full rights, so the host
 takes its `confirmWrite` as the person's answer: its yes runs any write — `config_set`

@@ -11,6 +11,19 @@ import type { ScreenDecl } from '../runtime/screens.js';
 
 export type { ContextItem, ScreenDecl };
 
+// A skill a plugin serves to the host's registry (`docs/plugins.md`, "Skills a plugin
+// serves"). Its id is the whole identity — `mcp/<server>/<skill-path>` — and the host
+// reads the server from the id's second segment.
+export interface PluginSkill {
+  id: string;          // mcp/<server>/<skill-path>
+  name: string;        // the display name (frontmatter `name`)
+  description: string; // one line
+  path: string;        // the SKILL.md resource URI
+  hash: string;        // sha256 over the listing's resource list (uri + digest, in order)
+  filePaths: string[]; // paths under the skill's root, SKILL.md first
+  read(file?: string): Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+}
+
 // Input shape — the plugin author supplies this; `make` fills in the host-owned
 // fields (`name`, `config`, `keys`). `keyActions` is a legacy alias for `keys`;
 // `modals` is accepted but not part of the resolved `Plugin` contract.
@@ -86,6 +99,12 @@ export type PluginShape = {
   // it and names the plugin as starting until then; the one-shot prompt and the CLI wait
   // for it before they read the tools (docs/plugins.md, the builder's `ready`).
   ready?: Promise<unknown>;
+  // The skills the plugin serves now — a server it talks to, a set it builds at runtime.
+  // The host asks whenever it reads the skill list (the turn's list at its first request,
+  // a `/skill` listing, a `skill` tool call): answer at once from what the plugin already
+  // holds, never block. An older host never calls the hook and the plugin still runs
+  // (docs/plugins.md, "Skills a plugin serves").
+  skills?: () => PluginSkill[];
 };
 
 // What a builder hands to `make`: the host injects the name.
@@ -172,6 +191,9 @@ export interface Plugin {
   // without it answers `«<plugin>» takes no such calls`.
   call?: (api: PluginApi, call: string, args?: unknown) => Promise<unknown> | unknown;
   ready?: Promise<unknown>;
+  // The skills the plugin serves now, as on the shape: asked whenever the host reads the
+  // skill list, and answered at once from what the plugin already holds.
+  skills?: () => PluginSkill[];
 }
 
 export type MakeFactoryConfig = {

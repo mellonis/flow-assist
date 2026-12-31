@@ -123,6 +123,14 @@ export interface HostServices {
   // its own view (`renderApp`) and the daemon one of its own (`daemon.ts`); a
   // conversation's model's own list of them rides the brain's `loadedList` answer.
   agentPlugins?: () => import('../assistant/agent-find.js').PluginAgentSource[];
+  // The skills the loaded plugins serve (`PluginShape.skills`), collected under the same
+  // filter as `agentPlugins` (src/assistant/plugin-skills.ts). Bound by the App and the
+  // daemon; a host without it has no member, so a caller checks that it is there.
+  pluginSkills?: () => import('../loader/plugin.js').PluginSkill[];
+  // The plugin's own directory under the host's state directory, made on the call. A
+  // per-plugin view binds it (`renderApp`, `brainPluginApi`), never `createServices`,
+  // which knows no plugin name. Absent on a host without it: check it is there.
+  pluginStateDir?: () => string;
   // A brain-only plugin's commands, as its manifest declares them (src/loader/
   // manifest-commands.ts): the client never imports such a plugin, so this is all it can
   // know of them. They run in the daemon and cannot be typed here; the chat's list and the

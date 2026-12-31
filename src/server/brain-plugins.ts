@@ -14,6 +14,7 @@ import { configSchemaAt, setConfigValue, unsetConfigValue } from '../config/load
 import { hostConfigSchema } from '../config/schema.js';
 import { identityToken } from '../runtime/plugin-identity.js';
 import { ownSettingsRefusal } from '../runtime/services.js';
+import { pluginStateDirFor } from '../runtime/plugin-state.js';
 import { redactSecrets } from '../assistant/secrets.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi, PluginHost, PluginUi } from '../runtime/plugin-api.js';
@@ -100,6 +101,9 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
   pServices.chatNote = (text: unknown) => {
     (opts.services.showMessage as ((t: string) => void) | undefined)?.(`[${plugin.name}] ${String(text ?? '')}`);
   };
+  // The plugin's own directory under the host's state directory: named for this plugin,
+  // so it is bound here and in the App's per-plugin view, never in `createServices`.
+  pServices.pluginStateDir = () => pluginStateDirFor(plugin.name);
   const scope = (key: string, unset: boolean): string | null => ownSettingsRefusal(plugin.name, key)
     ?? (unset && !configSchemaAt(hostConfigSchema, key, pluginConfigs(opts.plugins)) ? `config: unknown key ${key}` : null);
   pServices.setConfig = (key: string, value: unknown, o?: { session?: boolean }) => {

@@ -41,6 +41,7 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import type { ResolvedScope } from '../assistant/scope-resolve.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
+import { pluginSkillsOf } from '../assistant/plugin-skills.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.js';
 import { fireTrigger, TRIGGER_PIPELINE_DISABLED, TRIGGER_RULE_REFUSED } from '../assistant/trigger-engine.js';
@@ -225,6 +226,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       disabled: new Set(),
       untrusted: [],
     });
+    // The skills the loaded plugins serve, under the same filter: the brain is where a
+    // `brainOnly` plugin like `mcp` runs, so its skills are read here (docs/plugins.md,
+    // "Skills a plugin serves"). A failed hook or entry is one log line naming the plugin.
+    (daemonServices as Record<string, unknown>).pluginSkills = () => pluginSkillsOf(plugins, {
+      builtins: BUILTIN_PLUGINS,
+      disabled: new Set(),
+      untrusted: [],
+    }, (p, why) => services.pushLog(`[${p}] skills failed: ${why}`));
     // A settings file changed outside the host is asked about in the chat before it is
     // applied: the daemon is the process that owns the file and the turns, so the guard
     // is armed here (`serve` starts it from `main`).

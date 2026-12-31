@@ -84,6 +84,8 @@ import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
 import { BUILTIN_PLUGINS, createScreens } from './screens.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
+import { pluginSkillsOf } from '../assistant/plugin-skills.js';
+import { pluginStateDirFor } from './plugin-state.js';
 import { commandClaims, commandClashNote } from '../loader/command-claims.js';
 import { CHAT_COMMANDS } from '../assistant/chat-commands.js';
 import type { DaemonOnlyCommand } from '../loader/manifest-commands.js';
@@ -750,6 +752,13 @@ export async function renderApp(
   });
   (services as unknown as HostServices).screens = screens;
   (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
+  // The skills the loaded plugins serve, over the same plugins: a hook or entry that fails
+  // is one line in the log per plugin, as a broken `keycaps` is (the `chatContext` rule).
+  const skillsBad = oncePerPlugin((name, why) => {
+    const line = `[${name}] skills failed: ${why}`;
+    queueMicrotask(() => (services as unknown as ReactBoundServices).pushLog(line));
+  });
+  (services as unknown as HostServices).pluginSkills = () => pluginSkillsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted }, skillsBad);
   // A brain-only plugin's commands: this process never imports its module, so its manifest
   // is all there is of them (src/loader/manifest-commands.ts). Read once at start from the
   // repository's own listing — enabled, trusted, `brainOnly` — and not re-read per key: a
@@ -963,6 +972,7 @@ export async function renderApp(
       const scope = (key: string, unset: boolean): string | null => ownSettingsRefusal(name, key)
         ?? (unset && !configSchemaAt(hostConfigSchema, key, pluginConfigs(plugins)) ? `config: unknown key ${key}` : null);
       pServices.chatNote = (text: unknown) => (hostBase.store as { chat?: { note?: (t: string) => void } }).chat?.note?.(`[${name}] ${String(text ?? '')}`);
+      pServices.pluginStateDir = () => pluginStateDirFor(name);
       pServices.setConfig = (key: string, value: unknown, opts?: { session?: boolean }) => {
         const no = scope(key, false);
         return no ? { ok: false, error: no } : setConfigValue(config, key, value, { scope: opts?.session ? 'session' : 'saved', pluginConfigs: pluginConfigs(plugins) });

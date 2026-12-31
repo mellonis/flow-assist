@@ -19,6 +19,19 @@ type Ctx = {
 // (`modelMaySet`): the model reads the key and never changes it.
 export const configSchema = (z: any) => z.object({ file: z.string().optional() }).optional();
 
+// The skill the plugin serves: how to write a note. Its id is `mcp/<server>/<skill-path>`;
+// the notes plugin talks to no server of its own, so `notes` stands in for the server's
+// name. The host asks for the list whenever it reads the skill list, so the hook answers
+// at once from what the plugin already holds, and `read()` answers the skill's text.
+const NOTES_STYLE = `# Writing notes
+
+- One note is one line starting with \`- \`, the thing to do first.
+- Keep it short: the notebook is a list the person reads at a glance.
+- Add a note only when the person asked; never rewrite what is there.
+`;
+
+const NOTES_STYLE_HASH = '4308e0dcded56eb1dbd6265c5610b59a2c41254ad018fd4ba801fa226dd33960';
+
 export default function buildNotesPlugin({ config, make, z }: any) {
   const file = (): string => config?.plugins?.notes?.file ?? path.join(process.cwd(), 'notes.md');
   const read = (): string => (fs.existsSync(file()) ? fs.readFileSync(file(), 'utf8') : '');
@@ -27,6 +40,20 @@ export default function buildNotesPlugin({ config, make, z }: any) {
     name: 'notes',
     // Validated by the host for `config set plugins.notes.<key>`.
     configSchema: configSchema(z),
+
+    // One served skill: the notes style. The host offers it to the model only once the
+    // person approved it, and a served skill is never preloaded.
+    skills: () => [{
+      id: 'mcp/notes/notes-style',
+      name: 'notes-style',
+      description: 'How to write a note in the notebook',
+      path: 'notes://notes-style/SKILL.md',
+      hash: NOTES_STYLE_HASH,
+      filePaths: ['SKILL.md'],
+      read: async (file?: string) => (file && file !== 'SKILL.md'
+        ? { ok: false as const, message: `no such file ${file} — this skill holds SKILL.md only` }
+        : { ok: true as const, text: NOTES_STYLE }),
+    }],
 
     // A tool group: what the model may call. A tool marked `write` makes the chat
     // pause for the person's y/n before it runs.
