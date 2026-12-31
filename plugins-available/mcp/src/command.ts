@@ -77,12 +77,16 @@ export function stateText(v: ServerView, now: number): string {
 
 export function serverRow(v: ServerView, now: number) {
   const readOnly = v.state === 'connected' && v.readOnly ? ` · ${v.readOnly} read-only` : '';
+  // The version and the extensions describe a connection that answered: a server that is
+  // gone, off or still starting draws none of them, though its entry may still carry the
+  // last answer's.
+  const spoke = v.state === 'connected' ? `${v.protocolVersion ? ` · ${v.protocolVersion}` : ''}${extensionsSuffix(v, ' · ')}` : '';
   return {
     id: v.name,
     text: v.name,
     // The version and the extensions a connection supports ride the same ` · ` family
     // the rest of the row is built from.
-    detail: `${v.transport} · ${stateText(v, now)}${readOnly}${v.protocolVersion ? ` · ${v.protocolVersion}` : ''}${extensionsSuffix(v, ' · ')}`,
+    detail: `${v.transport} · ${stateText(v, now)}${readOnly}${spoke}`,
     ...(v.state === 'connected' ? { tone: 'ok' as const } : v.state === 'failed' ? { tone: 'error' as const } : {}),
   };
 }

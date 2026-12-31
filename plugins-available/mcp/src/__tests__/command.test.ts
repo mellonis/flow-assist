@@ -252,4 +252,11 @@ describe('the server row', () => {
     expect(serverRow(view({ protocolVersion: '2026-07-28', extensions: ['skills', 'events'] }), 0).detail)
       .toBe('http · connected · 2 tools · 1 read-only · 2026-07-28 · skills 0 · events (beta)');
   });
+
+  test('a server that is failed or disabled draws no version and no extension', () => {
+    const spoke = { era: 'modern', protocolVersion: '2026-07-28', extensions: ['skills', 'tasks'] } as const;
+    expect(serverRow(view({ ...spoke, state: 'failed', reason: 'HTTP 502' }), 0).detail).toBe('http · failed — HTTP 502');
+    expect(serverRow(view({ ...spoke, state: 'disabled' }), 0).detail).toBe('http · disabled');
+    expect(serverRow(view({ ...spoke, state: 'connecting' }), 0).detail).toBe('http · connecting…');
+  });
 });
