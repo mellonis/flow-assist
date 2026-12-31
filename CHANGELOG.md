@@ -5,6 +5,24 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The socket wire is dialect 2 (`@flow-assist/wire` 2.0.0).** The pipeline, schedule and
+  trigger shapes are the ones the daemon speaks — `PipelineSource` carries a plugin's own
+  call (`{ kind: 'plugin', plugin }`), `ScheduleSpec`/`ScheduleRow` are the schedule file's
+  entry (the `pipeline` it names, one of `cron`/`at`/`every`, `args`, `catchUp`, `dryRun`,
+  `timezone`, `project`, and the row's `nextAt`, `spent`, `broken`, `off` and `origin`),
+  and `PipelineLaunchSpec`/`RunRow` name the run's `pipeline`, `sessionId`, `dryRun` and
+  `params`. Seventeen verbs the daemon switches on join the vocabulary — the pipeline
+  definitions, detail, run, can-run and the person's levers (`pipelineList`,
+  `pipelineDetail`, `pipelineRun`, `pipelineCanRun`, `pipelineEnable`, `pipelineDisable`,
+  `pipelineNew`, `pipelineRemove`), the schedule pause lever (`schedulePause`,
+  `scheduleResume`), the trigger bindings (`triggersList`, `triggersPause`,
+  `triggersResume`, `triggersRemove`), `archive`, `unarchive` and `busy` — and
+  `pipelineRuns` takes `pipeline` beside `sourceKey`. A client whose first frame states
+  `v: 1` is refused by name (`the daemon speaks wire 2`) and its connection ends; one that
+  states no dialect speaks the daemon's own. The artifact's `$id` is
+  `https://flow-assist.dev/wire/v2/schema.json`: a consumer re-vendors it and regenerates
+  its client. `HOST_API` stays 4 and the host version stays 0.3.0.
+
 - **Named pipelines, a schedule file, trigger bindings, the pipeline desk and the chat
   commands (#192).** A pipeline is a YAML file — project `.flow-assist/pipelines/<name>.yaml`,
   person `pipelines/<name>.yaml` in the config directory, or a plugin's `manifest.pipelines`

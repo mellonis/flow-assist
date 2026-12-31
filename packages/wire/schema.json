@@ -41,7 +41,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -106,7 +106,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -137,7 +137,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -178,7 +178,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -257,7 +257,7 @@
           "$ref": "#/$defs/AskState"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -286,7 +286,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -294,6 +294,71 @@
         "op",
         "id",
         "node"
+      ],
+      "type": "object"
+    },
+    "ArchiveRequest": {
+      "additionalProperties": {},
+      "description": "Compress a parked session's journals and stamp its state file archived.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "archive",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ArgSpec": {
+      "additionalProperties": {},
+      "description": "One argument a pipeline definition declares.",
+      "properties": {
+        "default": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "enum": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
       ],
       "type": "object"
     },
@@ -343,7 +408,7 @@
           "$ref": "#/$defs/ConfirmPrompt"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -628,7 +693,7 @@
           "type": "array"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -657,7 +722,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -679,7 +744,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -782,7 +847,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -792,6 +857,77 @@
         "text"
       ],
       "type": "object"
+    },
+    "BusyRequest": {
+      "additionalProperties": {},
+      "description": "What a kill of the daemon would end, one line per thing running.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "busy",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "CanRun": {
+      "description": "Whether a pipeline may run for this caller: yes, or the reason and the door’s own words.",
+      "oneOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "reason": {
+              "$ref": "#/$defs/CanRunReason"
+            }
+          },
+          "required": [
+            "ok",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CanRunReason": {
+      "description": "Why a pipeline may not run for this caller.",
+      "enum": [
+        "not-found",
+        "not-allowed",
+        "disabled",
+        "agent-not-found",
+        "cap-reached"
+      ],
+      "type": "string"
     },
     "CdTarget": {
       "anyOf": [
@@ -1008,7 +1144,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1035,7 +1171,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1067,7 +1203,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1092,7 +1228,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1120,7 +1256,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         },
         "word": {
@@ -1236,7 +1372,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1401,7 +1537,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1480,7 +1616,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1519,7 +1655,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1546,7 +1682,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1686,7 +1822,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1721,7 +1857,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1729,6 +1865,172 @@
         "op",
         "id",
         "kind"
+      ],
+      "type": "object"
+    },
+    "FoundAgentRow": {
+      "additionalProperties": {},
+      "description": "One agent file a pipeline definition names, with the fields the agent file holds.",
+      "properties": {
+        "auto": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "onAsk": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "do": {
+                "anyOf": [
+                  {
+                    "const": "decline",
+                    "type": "string"
+                  },
+                  {
+                    "const": "accept",
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {},
+                    "properties": {
+                      "answer": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "answer"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "match": {
+                "additionalProperties": {},
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "y/n",
+                      "question"
+                    ],
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "match",
+              "do"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "params": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "optional": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "optional"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/FileSource"
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writes": {
+          "anyOf": [
+            {
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "params",
+        "tools",
+        "skills",
+        "auto",
+        "writes",
+        "onAsk",
+        "body",
+        "path",
+        "source",
+        "hash"
       ],
       "type": "object"
     },
@@ -1744,7 +2046,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1767,7 +2069,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1897,7 +2199,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -1976,7 +2278,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2038,7 +2340,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2063,7 +2365,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2090,7 +2392,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2434,7 +2736,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2532,7 +2834,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2555,7 +2857,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2678,7 +2980,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2708,7 +3010,7 @@
           ]
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2768,7 +3070,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2794,7 +3096,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -2811,6 +3113,9 @@
         "accepted": {
           "type": "boolean"
         },
+        "agent": {
+          "$ref": "#/$defs/FoundAgentRow"
+        },
         "applied": {
           "items": {
             "type": "string"
@@ -2819,6 +3124,9 @@
         },
         "asked": {
           "type": "boolean"
+        },
+        "can": {
+          "$ref": "#/$defs/CanRun"
         },
         "candidates": {
           "items": {
@@ -2853,6 +3161,28 @@
         },
         "engine": {
           "$ref": "#/$defs/EngineState"
+        },
+        "entry": {
+          "$ref": "#/$defs/PipelineEntry"
+        },
+        "errors": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "flip": {
           "type": "number"
@@ -2961,9 +3291,25 @@
           },
           "type": "array"
         },
+        "result": {
+          "$ref": "#/$defs/PipelineRunResult"
+        },
         "rows": {
           "items": {
-            "$ref": "#/$defs/AttachedRows"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AttachedRows"
+              },
+              {
+                "$ref": "#/$defs/PipelineEntry"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "running": {
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },
@@ -2974,6 +3320,9 @@
           "type": "array"
         },
         "said": {
+          "type": "string"
+        },
+        "scheduleError": {
           "type": "string"
         },
         "schedules": {
@@ -2991,6 +3340,25 @@
         "sessions": {
           "items": {
             "$ref": "#/$defs/SessionRow"
+          },
+          "type": "array"
+        },
+        "shadowed": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/$defs/PipelineOrigin"
+              }
+            },
+            "required": [
+              "name",
+              "origin"
+            ],
+            "type": "object"
           },
           "type": "array"
         },
@@ -3015,6 +3383,12 @@
         "texts": {
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/TriggerRow"
           },
           "type": "array"
         },
@@ -3074,7 +3448,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3199,13 +3573,213 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "PipelineCanRunRequest": {
+      "additionalProperties": {},
+      "description": "Whether the person may run a pipeline now, and the door’s reason when not.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineCanRun",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PipelineDef": {
+      "additionalProperties": {},
+      "description": "One pipeline definition as its file holds it.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "allow": {
+          "anyOf": [
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ArgSpec"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "description": {
+          "type": "string"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/PipelineOrigin"
+        },
+        "seed": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "agent",
+        "args",
+        "allow",
+        "disabled",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "PipelineDetailRequest": {
+      "additionalProperties": {},
+      "description": "One pipeline: its definition, the agent file it names, its schedule entries and its runs.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineDetail",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PipelineDisableRequest": {
+      "additionalProperties": {},
+      "description": "Name a pipeline in the person’s disabled list.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineDisable",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PipelineEnableRequest": {
+      "additionalProperties": {},
+      "description": "Take a pipeline out of the person’s disabled list.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineEnable",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PipelineEntry": {
+      "additionalProperties": {},
+      "description": "One pipeline definition as the daemon reads it, with the lever that turns it off.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "broken": {
+          "type": "string"
+        },
+        "def": {
+          "$ref": "#/$defs/PipelineDef"
+        },
+        "name": {
+          "type": "string"
+        },
+        "off": {
+          "enum": [
+            "file",
+            "you"
+          ],
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/PipelineOrigin"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -3241,7 +3815,7 @@
           "$ref": "#/$defs/PipelineLaunchSpec"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3267,6 +3841,9 @@
         "draft": {
           "type": "string"
         },
+        "dryRun": {
+          "type": "boolean"
+        },
         "facts": {
           "items": {
             "$ref": "#/$defs/PipelineFact"
@@ -3282,6 +3859,9 @@
           },
           "type": "object"
         },
+        "pipeline": {
+          "type": "string"
+        },
         "project": {
           "type": "string"
         },
@@ -3294,6 +3874,30 @@
         "project",
         "dedupeKey",
         "source"
+      ],
+      "type": "object"
+    },
+    "PipelineListRequest": {
+      "additionalProperties": {},
+      "description": "The pipeline definitions the daemon reads, with the shadowed entries and the files that could not be read.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineList",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
       ],
       "type": "object"
     },
@@ -3344,6 +3948,59 @@
       ],
       "type": "object"
     },
+    "PipelineNewRequest": {
+      "additionalProperties": {},
+      "description": "Write a stub pipeline definition in the person’s own files.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineNew",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PipelineOrigin": {
+      "additionalProperties": {},
+      "description": "Where a pipeline definition was read from: the project, the person, or a plugin.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "project",
+            "person",
+            "plugin"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "type": "object"
+    },
     "PipelineRecoverRequest": {
       "additionalProperties": {},
       "description": "Resume the pipeline runs a crash left open; the answer names the sessions or the hold-outs.",
@@ -3356,7 +4013,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3365,9 +4022,144 @@
       ],
       "type": "object"
     },
+    "PipelineRemoveRequest": {
+      "additionalProperties": {},
+      "description": "Remove a pipeline definition from the person’s own files.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineRemove",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PipelineRunOpts": {
+      "additionalProperties": {},
+      "description": "What a person’s own run of a pipeline asks beside its name and arguments.",
+      "properties": {
+        "dedupeKey": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PipelineRunReason": {
+      "description": "Why a pipeline run did not start.",
+      "enum": [
+        "not-found",
+        "not-allowed",
+        "disabled",
+        "agent-not-found",
+        "cap-reached",
+        "invalid-args"
+      ],
+      "type": "string"
+    },
+    "PipelineRunRequest": {
+      "additionalProperties": {},
+      "description": "The person's own run of a pipeline by name, with its arguments and the run's options.",
+      "properties": {
+        "args": {
+          "additionalProperties": {},
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pipelineRun",
+          "type": "string"
+        },
+        "opts": {
+          "$ref": "#/$defs/PipelineRunOpts"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name",
+        "args"
+      ],
+      "type": "object"
+    },
+    "PipelineRunResult": {
+      "description": "What a person’s own run of a pipeline did: the session it started, or why it did not.",
+      "oneOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "ok": {
+              "const": false,
+              "type": "boolean"
+            },
+            "reason": {
+              "$ref": "#/$defs/PipelineRunReason"
+            }
+          },
+          "required": [
+            "ok",
+            "reason",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PipelineRunsRequest": {
       "additionalProperties": {},
-      "description": "The runs ledger: one source's finished runs, or every source's.",
+      "description": "The runs ledger: one source's finished runs, or every source's; `pipeline` narrows the rows to those carrying a pipeline's name, across every lane its doors use.",
       "properties": {
         "n": {
           "type": "number"
@@ -3376,11 +4168,14 @@
           "const": "pipelineRuns",
           "type": "string"
         },
+        "pipeline": {
+          "type": "string"
+        },
         "sourceKey": {
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3390,7 +4185,7 @@
       "type": "object"
     },
     "PipelineSource": {
-      "description": "Where a pipeline run came from: the person, a schedule slot, or a plugin event.",
+      "description": "Where a pipeline run came from: the person, a schedule slot, a plugin event, or a plugin’s own call.",
       "oneOf": [
         {
           "additionalProperties": {},
@@ -3442,6 +4237,23 @@
             "key"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "plugin",
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3460,7 +4272,7 @@
           "$ref": "#/$defs/PipelineTriggerSpec"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3512,7 +4324,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3562,7 +4374,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3610,7 +4422,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3636,7 +4448,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3661,7 +4473,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         },
         "yes": {
@@ -3694,7 +4506,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3723,7 +4535,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3790,7 +4602,7 @@
           "$ref": "#/$defs/InteractiveRecord"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3877,7 +4689,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3902,7 +4714,7 @@
           "$ref": "#/$defs/WriteOrigin"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3925,7 +4737,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3952,7 +4764,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -3977,7 +4789,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4007,7 +4819,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4034,7 +4846,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4171,6 +4983,10 @@
           ],
           "type": "string"
         },
+        "dryRun": {
+          "const": true,
+          "type": "boolean"
+        },
         "endedAt": {
           "type": "string"
         },
@@ -4184,8 +5000,23 @@
           ],
           "type": "string"
         },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "pipeline": {
+          "type": "string"
+        },
         "recovered": {
           "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
         },
         "sourceKey": {
           "type": "string"
@@ -4228,7 +5059,7 @@
           "$ref": "#/$defs/ScheduleSpec"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4240,7 +5071,7 @@
     },
     "ScheduleListRequest": {
       "additionalProperties": {},
-      "description": "The schedules registry, oldest first, with each next planned instant.",
+      "description": "The person's schedule entries, oldest first, with each next planned instant.",
       "properties": {
         "n": {
           "type": "number"
@@ -4250,12 +5081,37 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
       "required": [
         "op"
+      ],
+      "type": "object"
+    },
+    "SchedulePauseRequest": {
+      "additionalProperties": {},
+      "description": "Name a schedule entry in the person's disabled list.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "schedulePause",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -4274,7 +5130,32 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ScheduleResumeRequest": {
+      "additionalProperties": {},
+      "description": "Take a schedule entry out of the person's disabled list.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleResume",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4286,21 +5167,41 @@
     },
     "ScheduleRow": {
       "additionalProperties": {},
-      "description": "One schedule as the registry holds it, with its parameters and its next planned instant.",
+      "description": "One schedule entry as the daemon lists it, with its id, its next planned instant and the lever that turned it off.",
       "properties": {
-        "agentFile": {
+        "args": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "at": {
           "type": "string"
         },
-        "draftSeed": {
+        "broken": {
           "type": "string"
+        },
+        "catchUp": {
+          "const": "once",
+          "type": "string"
+        },
+        "cron": {
+          "type": "string"
+        },
+        "dryRun": {
+          "const": true,
+          "type": "boolean"
         },
         "enabled": {
           "type": "boolean"
         },
-        "id": {
+        "every": {
           "type": "string"
         },
-        "line": {
+        "id": {
           "type": "string"
         },
         "nextAt": {
@@ -4309,49 +5210,56 @@
             "null"
           ]
         },
-        "params": {
-          "additionalProperties": {
-            "type": "string"
+        "off": {
+          "enum": [
+            "file",
+            "you"
+          ],
+          "type": "string"
+        },
+        "origin": {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            }
           },
-          "propertyNames": {
-            "type": "string"
-          },
+          "required": [
+            "kind",
+            "path"
+          ],
           "type": "object"
+        },
+        "pipeline": {
+          "type": "string"
         },
         "project": {
           "type": "string"
         },
-        "tz": {
+        "spent": {
+          "type": "boolean"
+        },
+        "timezone": {
           "type": "string"
         }
       },
       "required": [
         "id",
-        "line",
-        "tz",
-        "agentFile",
-        "project",
-        "enabled"
+        "pipeline"
       ],
       "type": "object"
     },
     "ScheduleSpec": {
       "additionalProperties": {},
-      "description": "One schedule: a cron-subset line, its zone, its agent file and project, its parameters and whether it fires.",
+      "description": "One schedule entry: the pipeline it names, exactly one of a cron line, a wall time or an interval, and the fields around them.",
       "properties": {
-        "agentFile": {
-          "type": "string"
-        },
-        "draftSeed": {
-          "type": "string"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "line": {
-          "type": "string"
-        },
-        "params": {
+        "args": {
           "additionalProperties": {
             "type": "string"
           },
@@ -4360,19 +5268,41 @@
           },
           "type": "object"
         },
+        "at": {
+          "type": "string"
+        },
+        "catchUp": {
+          "const": "once",
+          "type": "string"
+        },
+        "cron": {
+          "type": "string"
+        },
+        "dryRun": {
+          "const": true,
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "every": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
         "project": {
           "type": "string"
         },
-        "tz": {
+        "timezone": {
           "type": "string"
         }
       },
       "required": [
-        "line",
-        "tz",
-        "agentFile",
-        "project",
-        "enabled"
+        "pipeline"
       ],
       "type": "object"
     },
@@ -4413,7 +5343,7 @@
           "$ref": "#/$defs/ScreenOpenedResult"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4501,7 +5431,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4589,7 +5519,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4620,7 +5550,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4648,7 +5578,7 @@
           "$ref": "#/$defs/CdTarget"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4677,7 +5607,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4709,7 +5639,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4741,7 +5671,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4772,7 +5702,7 @@
           "$ref": "#/$defs/AskState"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4803,7 +5733,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4864,7 +5794,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4894,7 +5824,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4945,7 +5875,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -4976,7 +5906,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5034,7 +5964,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5343,7 +6273,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5369,7 +6299,7 @@
           "$ref": "#/$defs/StartChildSpec"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5517,7 +6447,7 @@
           "$ref": "#/$defs/AskState"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5548,7 +6478,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5576,7 +6506,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5598,7 +6528,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5621,7 +6551,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5645,7 +6575,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5675,7 +6605,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -5835,6 +6765,129 @@
       ],
       "type": "object"
     },
+    "TriggerRow": {
+      "additionalProperties": {},
+      "description": "One trigger binding as the person’s config holds it.",
+      "properties": {
+        "paused": {
+          "type": "boolean"
+        },
+        "pipelines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "pipelines",
+        "paused"
+      ],
+      "type": "object"
+    },
+    "TriggersListRequest": {
+      "additionalProperties": {},
+      "description": "The person's trigger bindings, one row per rule, sorted by rule.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "triggersList",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "TriggersPauseRequest": {
+      "additionalProperties": {},
+      "description": "Pause one trigger binding by its rule's name.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "triggersPause",
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "TriggersRemoveRequest": {
+      "additionalProperties": {},
+      "description": "Take one trigger binding out of the person's config.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "triggersRemove",
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "TriggersResumeRequest": {
+      "additionalProperties": {},
+      "description": "Resume one trigger binding by its rule's name.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "triggersResume",
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "rule"
+      ],
+      "type": "object"
+    },
     "TurnEndEvent": {
       "additionalProperties": {},
       "properties": {
@@ -5906,6 +6959,31 @@
       ],
       "type": "object"
     },
+    "UnarchiveRequest": {
+      "additionalProperties": {},
+      "description": "Put an archived session's journals back and drop the archive stamp.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "unarchive",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "UpEvent": {
       "additionalProperties": {},
       "properties": {
@@ -5937,7 +7015,7 @@
           "type": "string"
         },
         "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "description": "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
           "type": "number"
         }
       },
@@ -6091,6 +7169,9 @@
           "$ref": "#/$defs/MaintainRequest"
         },
         {
+          "$ref": "#/$defs/BusyRequest"
+        },
+        {
           "$ref": "#/$defs/ExportSessionRequest"
         },
         {
@@ -6106,6 +7187,12 @@
           "$ref": "#/$defs/RemoveRequest"
         },
         {
+          "$ref": "#/$defs/ArchiveRequest"
+        },
+        {
+          "$ref": "#/$defs/UnarchiveRequest"
+        },
+        {
           "$ref": "#/$defs/PipelineLaunchRequest"
         },
         {
@@ -6118,6 +7205,30 @@
           "$ref": "#/$defs/PipelineRecoverRequest"
         },
         {
+          "$ref": "#/$defs/PipelineListRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineDetailRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineRunRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineCanRunRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineEnableRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineDisableRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineNewRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineRemoveRequest"
+        },
+        {
           "$ref": "#/$defs/ScheduleAddRequest"
         },
         {
@@ -6125,6 +7236,24 @@
         },
         {
           "$ref": "#/$defs/ScheduleListRequest"
+        },
+        {
+          "$ref": "#/$defs/SchedulePauseRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleResumeRequest"
+        },
+        {
+          "$ref": "#/$defs/TriggersListRequest"
+        },
+        {
+          "$ref": "#/$defs/TriggersPauseRequest"
+        },
+        {
+          "$ref": "#/$defs/TriggersResumeRequest"
+        },
+        {
+          "$ref": "#/$defs/TriggersRemoveRequest"
         },
         {
           "$ref": "#/$defs/NewSessionRequest"
@@ -6316,9 +7445,9 @@
       "type": "string"
     }
   },
-  "$id": "https://flow-assist.dev/wire/v1/schema.json",
+  "$id": "https://flow-assist.dev/wire/v2/schema.json",
   "$ref": "#/$defs/WireFrame",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "flow-assist wire 1",
-  "version": 1
+  "title": "flow-assist wire 2",
+  "version": 2
 }

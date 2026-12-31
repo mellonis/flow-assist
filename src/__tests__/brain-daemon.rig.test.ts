@@ -8,6 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WIRE_V } from '@flow-assist/wire';
 import { INTERACTIVE_LEAVE_GRACE_MS, SocketBrainClient, type ConnectFn } from '../server/client';
 import { startDetachedDaemon, stopDaemon } from '../server/daemon';
 import { runServeRestart, runServeStop } from '../main';
@@ -2017,7 +2018,7 @@ test('a send while the desk works answers accepted: false over the wire', async 
   await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
 }, 30_000);
 
-test('a client that says v:2 is refused by name and the socket closes — no hang', async () => {
+test('a client that says another dialect is refused by name and the socket closes — no hang', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   const daemon = startDaemon(model);
@@ -2027,29 +2028,29 @@ test('a client that says v:2 is refused by name and the socket closes — no han
 
   // The first frame states the dialect its client speaks. Another dialect is refused in
   // one readable line — under `n: 0`, the frame was never taken up — never a silent drop.
-  peer.write({ v: 2, n: 1, op: 'snapshot' });
-  expect(await peer.line()).toEqual({ n: 0, ok: false, error: 'the daemon speaks wire 1' });
+  peer.write({ v: WIRE_V - 1, n: 1, op: 'snapshot' });
+  expect(await peer.line()).toEqual({ n: 0, ok: false, error: `the daemon speaks wire ${WIRE_V}` });
   // And the connection ends behind that line: the refusal is the whole answer, no hang.
   expect(await peer.line()).toBe('closed');
   // The daemon itself is unharmed: it answers the next client that speaks its wire.
-  expect((await rawLine(daemon.socket, { v: 1, n: 2, op: 'snapshot' })).ok).toBe(true);
+  expect((await rawLine(daemon.socket, { v: WIRE_V, n: 2, op: 'snapshot' })).ok).toBe(true);
 }, 30_000);
 
-test('a frame with no v preamble works as v1 (wagon-1 clients keep working)', async () => {
+test("a frame with no v preamble is taken as the daemon's own dialect", async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   const daemon = startDaemon(model);
   await listening(daemon);
 
-  // A wagon-1 client states nothing on its first frame: it is taken as wire 1 and answered
-  // as any other read, with the version the daemon speaks never asked of it.
+  // A client that states no dialect on its first frame is taken as speaking the daemon's
+  // own and answered as any other read, with the version never asked of it.
   const silent = await rawLine(daemon.socket, { n: 5, op: 'snapshot' });
   expect(silent.n).toBe(5);
   expect(silent.ok).toBe(true);
   expect(silent.snapshot).toEqual({ conversations: [] });
 
-  // A client that does state its dialect says 1 and reads the same answer.
-  const stated = await rawLine(daemon.socket, { v: 1, n: 6, op: 'snapshot' });
+  // A client that does state its dialect says the daemon's own and reads the same answer.
+  const stated = await rawLine(daemon.socket, { v: WIRE_V, n: 6, op: 'snapshot' });
   expect(stated.n).toBe(6);
   expect(stated.ok).toBe(true);
 }, 30_000);
@@ -3010,13 +3011,13 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   // A mode the vocabulary does not hold is refused by name on the raw wire too, and the
   // brain's mode stays where it was. The checks run in the same order as the in-process
   // door: an empty id first, then the mode, then the conversation.
-  const noId = await rawLine(daemon.socket, { n: 1, v: 1, op: 'setAutoMode', id: '', mode: 'everything' });
+  const noId = await rawLine(daemon.socket, { n: 1, v: WIRE_V, op: 'setAutoMode', id: '', mode: 'everything' });
   expect(noId.ok).toBe(false);
   expect(noId.error).toBe('setAutoMode: an id is required');
-  const bad = await rawLine(daemon.socket, { n: 2, v: 1, op: 'setAutoMode', id: 'desk', mode: 'everything' });
+  const bad = await rawLine(daemon.socket, { n: 2, v: WIRE_V, op: 'setAutoMode', id: 'desk', mode: 'everything' });
   expect(bad.ok).toBe(false);
   expect(String(bad.error)).toContain('setAutoMode: mode must be ask, reads or all');
-  const notALine = await rawLine(daemon.socket, { n: 3, v: 1, op: 'pushPrompt', id: 'desk', line: 42 });
+  const notALine = await rawLine(daemon.socket, { n: 3, v: WIRE_V, op: 'pushPrompt', id: 'desk', line: 42 });
   expect(notALine.ok).toBe(false);
   expect(notALine.error).toBe('pushPrompt: a line is required');
   expect((await client.engine('desk')).autoMode).toBe('all');
