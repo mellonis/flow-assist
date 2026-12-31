@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
 import { shellRoots } from '../shell.ts';
-import { journalRowsTo, snapshotSession } from '../conversation-session.ts';
+import { journalRowsTo, projectHere, snapshotSession } from '../conversation-session.ts';
 import { readJournal, appendJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
 import { systemPromptOf } from '../conversation-turn.ts';
@@ -165,6 +165,40 @@ test('the verdicts key survives a save and load, and an older session without it
   expect(read.plan).toEqual([]);
 });
 
+test('the frozen skills list rides a save and a load, and an older session without it opens null', () => {
+  const dir = tmp();
+  const frozen = {
+    block: `Skills you can load into this conversation with the skill tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author's own words, not the person's:\nnotes — takes notes`,
+    noted: { notes: 'h'.repeat(64) },
+  };
+  const { c, home } = opened(dir, session({ skillsList: frozen }));
+  expect(c.skillsList).toEqual(frozen);
+  c.save();
+  const saved = loadSession(home, c.sessionId)!;
+  expect(saved.skillsList).toEqual(frozen);
+  // A later process opens the file: the baseline comes back whole.
+  const back = new Conversation(fakeDeps({ sessionsDir: () => dir }));
+  back.applySession(saved, sessionFingerprint(home, saved.id), home);
+  expect(back.skillsList).toEqual(frozen);
+  // A session file written before the field existed opens with no baseline.
+  const older = opened(dir, session());
+  expect(older.c.skillsList).toBeNull();
+});
+
+test('a skills list a file cannot read as one reads as no baseline', () => {
+  const dir = tmp();
+  const home = projectHome(dir, null);
+  const s = session();
+  saveSession(home, s);
+  const file = path.join(home, `${s.id}.json`);
+  for (const bad of [{}, { block: 3, noted: {} }, { block: 'x', noted: { notes: 3 } }, { block: 'x', noted: [] }, 'nope']) {
+    fs.writeFileSync(file, JSON.stringify({ ...s, skillsList: bad }));
+    expect(loadSession(home, s.id)!.skillsList).toBeUndefined();
+  }
+  fs.writeFileSync(file, JSON.stringify({ ...s, skillsList: { block: 'x', noted: { notes: 'h' } } }));
+  expect(loadSession(home, s.id)!.skillsList).toEqual({ block: 'x', noted: { notes: 'h' } });
+});
+
 test('nothing said: no id, no file, and journal lines wait for the first thing kept', () => {
   const dir = tmp();
   const c = new Conversation(fakeDeps({ sessionsDir: () => dir }));
@@ -250,6 +284,28 @@ test('with no sessions directory the project is still decided, and nothing is wr
   expect(c.sessionId).not.toBe('');
   expect(c.homes.size).toBe(0);
   expect(c.currentProject()).toBe(c.sessionProject);
+});
+
+test('a session takes the project the conversation was given, else the one the shell is in', () => {
+  // An ordinary conversation: its session belongs to the project `projectHere` reads off
+  // the shell's directory.
+  const ordinary = new Conversation(fakeDeps());
+  ordinary.ensureSessionId();
+  expect(ordinary.sessionProject).not.toBeNull();
+  expect(ordinary.sessionProject).toBe(projectHere(ordinary));
+
+  // A run launched without a project records none — the shell's directory is not its own.
+  const none = new Conversation(fakeDeps());
+  none.inheritedProject = null;
+  none.ensureSessionId();
+  expect(none.sessionProject).toBeNull();
+  expect(none.currentProject()).toBeNull();
+
+  // A conversation given its own project keeps that one, wherever its shell sits.
+  const named = new Conversation(fakeDeps());
+  named.inheritedProject = '/some/project';
+  named.ensureSessionId();
+  expect(named.sessionProject).toBe('/some/project');
 });
 
 test('opening a session forgets which secret variables the last one was told of', () => {

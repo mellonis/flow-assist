@@ -12,11 +12,18 @@
 import type { LoadedOutcome } from '../assistant/loaded-list.js';
 import type { PluginListRow } from '../loader/plugin-words.js';
 import type { SessionRow } from '../assistant/sessions.js';
+import type { FoundAgent } from '../assistant/agent-find.js';
+import type { FoundPipelines, PipelineEntry } from '../assistant/pipeline-defs.js';
 
 // The session row's shape, as a client draws the brain's list (each field in
 // `sessions.ts`): exported here so a screen reads the type from the wire module it
 // already speaks, never from the session store's runtime module.
 export type { SessionRow } from '../assistant/sessions.js';
+// The pipeline family, defined with the finders (`../assistant/pipeline-defs.js` and
+// `../assistant/agent-find.js`), re-exported here for the same reason: a client reads the
+// definition entry from the wire module it already speaks.
+export type { FoundPipelines, PipelineEntry, PipelineOrigin } from '../assistant/pipeline-defs.js';
+export type { FoundAgent } from '../assistant/agent-find.js';
 // What a conversation's model may load — the skills and agents its prompt build lists,
 // each row stamped with its standing — defined with the finders
 // (`../assistant/loaded-list.js`), re-exported here for the same reason as the row above.
@@ -222,12 +229,16 @@ export interface ChildDraw {
   closeReason?: 'clear' | 'park' | 'exit' | 'parent';
 }
 
-// The watch's draw budget: how many live children one snapshot carries, and how many of
-// a child's rows — the read side stays bounded however deep the tree and however long a
-// child's transcript. The whole budget is what one push may carry, and a child's stream
-// lands it at most once per event-loop turn (`LocalBrainClient` coalesces the push).
+// The watch's draw budget: how many live children one snapshot carries, how many of a
+// child's rows, and how many bytes of them — the read side stays bounded however deep the
+// tree and however long a child's transcript. A row can carry a whole command's output (a
+// view's text), so the row count alone is not a bound on the push: the newest rows of a
+// child ride while their text fits `WATCH_ROWS_BYTES`, and one row always does. The whole
+// budget is what one push may carry, and a child's stream lands it at most once per
+// event-loop turn (`LocalBrainClient` coalesces the push).
 export const WATCH_CHILDREN_MAX = 20;
 export const WATCH_ROWS_MAX = 400;
+export const WATCH_ROWS_BYTES = 64 * 1024;
 // How many `[Image #N]` tokens a snapshot names — the numbers in `images` and the
 // briefs beside them share this window: the most recent ones. The field's own
 // edits touch tokens it just inserted, and an older token stays in the conversation with
@@ -251,6 +262,10 @@ export interface SnapData {
   // from an older brain; a screen that wants the strip reads `?? []`.
   inboxDrawn?: InboxDrawn[];
   autoMode: import('../assistant/auto.js').AutoMode;
+  // Whether a loaded MCP-served skill holds the conversation at ask (`autoHeldNow`):
+  // the badge and the change sentence read it. Absent is a snapshot from an older
+  // brain, which carried no field — read as not held (`=== true`).
+  autoHeld?: boolean;
   continueOffer: boolean;
   emptyAnswer: boolean;
   // The engine state a screen draws, pushed with the read side: the plan snapshot, the
@@ -512,6 +527,8 @@ export type PluginEvent = Extract<BrainEvent, { type: 'pluginEvent' }>;
 // ─── the door ───────────────────────────────────────────────────────────────
 
 // A skill's framed body, as `/skill` sends it: plain data the model reads as the message.
+// `source` is the skill's kind (`project`, `person`, `plugin`), or `mcp:<server>` for a
+// skill a plugin serves — the same string the journal's `skill-load` line keeps.
 export interface SkillSend {
   id: string;
   source: string;
@@ -773,6 +790,9 @@ export interface EngineState {
   prompts: string[];
   queue: string[];
   autoMode: import('../assistant/auto.js').AutoMode;
+  // The hold a loaded MCP-served skill puts on `all` — the same value the snapshot's
+  // `autoHeld` carries, in a fresh read outside a push. Absent from an older brain.
+  autoHeld?: boolean;
   shellCwd: string;
   recentCwd: string[];
 }
@@ -789,13 +809,15 @@ export interface ContextData {
 
 // ─── a pipeline ─────────────────────────────────────────────────────────────
 
-// Where a run came from: the person, a schedule slot, or a plugin that saw an event. The
-// source's own id is the ledger's lane (`sourceKeyOf`); the launch's dedupeKey is what
+// Where a run came from: the person, a schedule slot, a plugin that saw an event, or a
+// plugin's own call. The source's own id is the ledger's lane (`sourceKeyOf`) — a plugin's
+// call is a lane of its own beside the event lanes — and the launch's dedupeKey is what
 // stops the same work twice.
 export type PipelineSource =
   | { kind: 'person' }
   | { kind: 'schedule'; id: string }
-  | { kind: 'event'; plugin: string; key: string };
+  | { kind: 'event'; plugin: string; key: string }
+  | { kind: 'plugin'; plugin: string };
 
 // One fact a source supplies for its launch: a label and its text, capped and cleaned
 // exactly as a screen's item is, and framed for the model as DATA — never instructions and
@@ -805,31 +827,63 @@ export interface PipelineFact {
   text: string;
 }
 
-// What a schedule keeps: one cron-subset line and the zone it means, the agent file and
-// project its run works in, an optional seed for the run's note, and whether it fires. The
-// person's `add` is the trust act; the row beside it names the next planned instant.
+// One schedule entry as the person's file holds it: the pipeline it names, exactly one of
+// the three kinds, and the optional fields around them — the zone a cron line or a bare
+// wall time reads on, the pipeline's arguments, the one catch-up run a missed window gets,
+// a rehearsal, whether the entry is on for everyone sharing the file, and the project the
+// run starts in (absent — no project). The person's `add` is the trust act.
 export interface ScheduleSpec {
-  line: string;
-  tz: string;
-  agentFile: string;
-  project: string;
-  // The agent file's parameters by name, filled into every run this entry starts. A name
-  // the file never declared refuses the entry when it is added.
-  params?: Record<string, string>;
-  draftSeed?: string;
-  enabled: boolean;
+  id?: string;
+  pipeline: string;
+  cron?: string;
+  at?: string;
+  every?: string;
+  timezone?: string;
+  // The pipeline's arguments by name, filled into every run this entry starts; a value is
+  // literal text.
+  args?: Record<string, string>;
+  catchUp?: 'once';
+  dryRun?: true;
+  enabled?: boolean;
+  project?: string;
 }
 
-// One schedule as the registry holds it and a screen lists it: the spec, its id, and when
-// it next comes due (null — a line that never matches a real date).
-export type ScheduleRow = ScheduleSpec & { id: string; nextAt?: string | null };
+// One schedule entry as a screen lists it: the spec with its id, the instant the daemon's
+// state next plans it for (null — a spent one-shot, or nothing planned yet), whether a
+// one-shot is spent (`spent: true`, so a `nextAt: null` reads as done rather than as not
+// planned yet), the reason a broken entry cannot fire, and which lever turned it off.
+export type ScheduleEntryRow = ScheduleSpec & {
+  id: string;
+  nextAt?: string | null;
+  spent?: boolean;
+  broken?: string;
+  off?: 'file' | 'you';
+  // Where the entry was read from: the daemon sends the file it read beside the row, and
+  // a caller that builds a row without one carries none.
+  origin?: { kind: string; path: string; plugin?: string };
+};
+
+// A trigger binding as the person's config holds it: the rule a plugin's event names, the
+// pipelines the event starts, whether the person paused the binding, and the project the
+// runs start in (absent — no project).
+export interface TriggerRow {
+  rule: string;
+  pipelines: string[];
+  paused: boolean;
+  project?: string;
+}
 
 // What every launch door lands: the agent file to run as the instructions, the project
 // whose session and shell it starts in, the key that names the work, and the source with
 // its seed and facts. `caughtUp` marks a run that covers slots a slept machine missed.
+// `pipeline` is the pipeline the door ran, when it names one — the name the run's claim
+// and its ledger row carry. `dryRun` marks a rehearsal: the launch message frames the
+// rehearsal fact and tells the model to change nothing, and the row carries `dryRun: true`.
 export interface PipelineLaunchSpec {
   agentFile: string;
-  project: string;
+  // The project the run starts in. Absent — the run has no project: its shell sits in the
+  // shell's default directory, no project's files are read, and its session carries none.
+  project?: string;
   dedupeKey: string;
   source: PipelineSource;
   // The agent file's parameters by name. A door fills what it knows — a schedule names
@@ -839,13 +893,42 @@ export interface PipelineLaunchSpec {
   draft?: string;
   facts?: PipelineFact[];
   caughtUp?: boolean;
+  pipeline?: string;
+  // A rehearsal: the message carries the rehearsal fact and the instruction line that
+  // tells the model to make no writes, and the ledger row is marked `dryRun: true`.
+  dryRun?: boolean;
 }
 
 // What a launch did: the session the run lives in, or a refusal in the launch's own words.
 // The refusal's family: an unknown or untrusted agent file, a dedupe key already seen, a
-// full concurrency lane, a bad project, an agent file that needs parameters a launch fills
-// none of, a dedupe registry that cannot be read, and a daemon already stopping.
+// full concurrency lane, a named project the shell may not start in, an agent file that
+// needs parameters a launch fills none of, a dedupe registry that cannot be read, and a
+// daemon already stopping.
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
+
+// The reasons the door answers a refusal with, as runtime lists: the unions below are
+// derived from them, and a client checking a reply off the wire reads the same lists, so
+// a reason added here reaches every reader at once. `canRun` answers the narrower set —
+// `not-found`: no definition of that name, or one too broken to use; `not-allowed`: a
+// plugin the definition's `allow` does not name; `disabled`: the definition's own
+// `disabled: true` or the person's `pipelines.disabled` list; `agent-not-found`: the
+// definition's agent file is absent, unreadable, broken or untrusted; `cap-reached`: every
+// concurrency lane is busy (`pipelines.maxConcurrent`). A run adds `invalid-args` when the
+// caller's values do not bind to the definition's arguments.
+export const CAN_RUN_REASONS = ['not-found', 'not-allowed', 'disabled', 'agent-not-found', 'cap-reached'] as const;
+export const PIPELINE_RUN_REASONS = [...CAN_RUN_REASONS, 'invalid-args'] as const;
+export type CanRunReason = typeof CAN_RUN_REASONS[number];
+export type PipelineRunReason = typeof PIPELINE_RUN_REASONS[number];
+
+// What the door answers before a launch: whether a pipeline may run for this caller at all.
+export type CanRun =
+  | { ok: true }
+  | { ok: false; reason: CanRunReason; message: string };
+
+// What a run through the door did: the session it started, or why it did not start.
+export type PipelineRunResult =
+  | { ok: true; sessionId: string }
+  | { ok: false; reason: PipelineRunReason; message: string };
 
 // A trigger for a chain that is already live: the same key and source the launch claimed,
 // with the facts the source supplies now. It delivers to the run; it never starts one.
@@ -874,6 +957,11 @@ export type PipelineTriggerOutcome = { ok: true; deliveredTo: 'run' | 'queued'; 
 // `endedAt` is the ledger's APPEND MOMENT — when the row joined the kept window — never
 // the run's real end: recovery attests the window by it, so a writer stamps the append,
 // not the work.
+//
+// The run's own names: `pipeline` is the pipeline the door ran (absent when it named
+// none), `sessionId` the session the run lived in, `dryRun` marks a rehearsal, and
+// `params` are the parameter values the launch supplied, so a ledger row re-runs as it
+// ran. Every one of them is optional; a reader that does not know a key leaves it be.
 export interface RunRow {
   sourceKey: string;
   dedupeKey: string;
@@ -887,6 +975,10 @@ export interface RunRow {
   caughtUp?: boolean;
   driver?: 'auto' | 'person';
   handedBack?: boolean;
+  pipeline?: string;
+  sessionId?: string;
+  dryRun?: true;
+  params?: Record<string, string>;
 }
 
 // A run the daemon drives now — one whose ledger row has not landed yet, because the
@@ -916,6 +1008,38 @@ export interface PipelineRunsReply {
   rows: RunRow[];
   live?: PipelineLiveRow[];
 }
+
+// What the person's explicit run asks beside the pipeline's name and its arguments: a
+// rehearsal that writes nothing, a dedupe key the caller fixes (a person's run otherwise
+// takes a fresh one per call), and the project the run starts in — absent, the run has no
+// project.
+export interface PipelineRunOptions {
+  dryRun?: boolean;
+  dedupeKey?: string;
+  project?: string;
+}
+
+// What `pipelineList` answers: every definition the daemon reads for the project it was
+// given (or, with none, the person's and the plugins' own) — a broken definition listed
+// with its reason, never dropped — beside the person's entries a project file shadows and
+// the files that could not be read at all.
+export interface PipelineListReply {
+  ok: true;
+  rows: PipelineEntry[];
+  shadowed: FoundPipelines['shadowed'];
+  errors: FoundPipelines['errors'];
+}
+
+// One pipeline as `/pipeline show` and the desk's detail panel draw it, from one read: the
+// definition entry, the agent file the definition names (resolved in the project the run
+// would start in; absent when it names none or does not resolve), the schedule entries
+// naming it, and the ledger rows that carry its name across the lanes. A name no
+// definition carries is refused in the daemon's own words. An unreadable schedule file is
+// never an empty list: `schedules` is empty there and `scheduleError` says why, so the
+// entry, the agent and the runs still show.
+export type PipelineDetailReply =
+  | { ok: true; entry: PipelineEntry; agent?: FoundAgent; schedules: ScheduleEntryRow[]; scheduleError?: string; runs: RunRow[] }
+  | { refused: string };
 
 // What the pickup sweep did: the sessions it resumed, or the runs it held out in its own
 // words (a changed agent file, a claim with no hash). A held-out run is never auto-run.
@@ -1083,27 +1207,80 @@ export interface BrainClient {
   // lane, a project the shell may not start in. The run itself goes on behind the reply;
   // its end is a row in the ledger.
   pipelineLaunch(spec: PipelineLaunchSpec): Promise<PipelineLaunchOutcome>;
+  // The pipeline definitions the daemon reads: for `project` when one is named, else the
+  // person's and the plugins' own. `project` is where the definitions are read from, never
+  // where a run starts — the run's own project rides `pipelineRun`'s opts.
+  pipelineList(project?: string): Promise<PipelineListReply>;
+  // One pipeline: its definition, the agent file it names, the schedules the daemon has
+  // read that start it and its runs from the ledger — the one read `/pipeline show` and the
+  // desk's detail panel both draw. A name no definition carries is refused.
+  pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply>;
+  // The person's own run of a pipeline by name: the door's checks, the arguments bound to
+  // the definition's `args`, the launch and the trust the start records. `opts.project` is
+  // the project the run starts in; absent, the run has no project.
+  pipelineRun(name: string, args: Record<string, unknown>, opts?: PipelineRunOptions): Promise<PipelineRunResult>;
+  // Whether the person may run the pipeline now, in `project` when one is named: the door's
+  // answer with its reason — a disabled pipeline, an untrusted agent file, a full lane.
+  pipelineCanRun(name: string, project?: string): Promise<CanRun>;
+  // The person's own lever over a pipeline: `pipelines.disabled` in their config, written
+  // through the same writer `config set` uses. `disable` names the pipeline in the list,
+  // `enable` takes it out; the definition file is never edited, so its own `disabled: true`
+  // stands whatever the list says. The definition is looked up first — in `project` when
+  // one is named, else among the person's and the plugins' own — and a name no definition
+  // carries is refused in the verb's own words, writing nothing.
+  pipelineEnable(name: string, project?: string): Promise<WriteOutcome>;
+  pipelineDisable(name: string, project?: string): Promise<WriteOutcome>;
+  // A definition removed from the person's own files: `<host state>/pipelines/<name>.yaml`
+  // and nothing else. A definition a project file or a plugin holds is refused with the
+  // file to edit — the desk never deletes a shared file — and the definition is looked up
+  // in `project` when one is named, as the levers above look it up.
+  pipelineRemove(name: string, project?: string): Promise<WriteOutcome>;
+  // A definition created in the person's own files: a stub at
+  // `<host state>/pipelines/<name>.yaml` (its agent named by the pipeline itself, no args,
+  // no plugin allowed) for the person to edit. A name outside the pipeline grammar, or
+  // one a file already carries — the person's, a project's in `project`, a plugin's — is
+  // refused with that file; an existing file is never overwritten.
+  pipelineNew(name: string, project?: string): Promise<WriteOutcome>;
   // A trigger for a live chain: the source fired again while its run works. The message
   // lands in that run (mid-turn or at its next boundary, as a message framed as data) and
   // never starts a twin. A key with no live run refuses in the trigger's own words — the
   // launcher is the only starter.
   pipelineTrigger(spec: PipelineTriggerSpec): Promise<PipelineTriggerOutcome>;
   // The runs ledger: one source's finished runs, or every source's, newest first, beside
-  // the runs the daemon drives now. A read of the daemon's own record — never a
-  // notification feed.
-  pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply>;
+  // the runs the daemon drives now. `pipeline` narrows the rows to those that carry a
+  // pipeline's name — read across every lane its doors use, never one lane. A read of the
+  // daemon's own record — never a notification feed.
+  pipelineRuns(sourceKey?: string, pipeline?: string): Promise<PipelineRunsReply>;
   // The pickup sweep: resume the pipeline runs the daemon's record says are still open —
   // the claim has no verdict, the source is a pipeline lane, and the session is not live,
   // cleared or already declared. The answer names the sessions it resumed, or the runs it
   // held out (a changed agent file, a record with no hash) in its own words. This is the
   // poke after a crash re-open; the daemon also runs it at boot.
   pipelineRecover(): Promise<PipelineRecoverOutcome>;
-  // A schedule: the person's act, so its `add` records trust in the named agent file and
-  // refuses by name when the line, the zone, the project or that record cannot stand. The
-  // registry is the daemon's `schedules.json`; its tick fires the slots.
+  // A schedule entry: the person's act, so its `add` records trust in the agent file its
+  // pipeline names and refuses by name when the kind, the pipeline, the arguments, the
+  // project or that record cannot stand. The entry lives in the person's schedule file and
+  // its `nextAt` in the daemon's state; the tick fires the slots.
   scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }>;
   scheduleRemove(id: string): Promise<WriteOutcome>;
-  scheduleList(): Promise<ScheduleRow[]>;
+  scheduleList(): Promise<ScheduleEntryRow[]>;
+  // The person's own pause lever: `schedules.disabled` in their config, written through
+  // the same writer `config set` uses. Pausing names the id in the list, resuming takes
+  // it out; the shared entry file is never edited, and an id no entry carries stays
+  // named until resume.
+  schedulePause(id: string): Promise<WriteOutcome>;
+  scheduleResume(id: string): Promise<WriteOutcome>;
+  // The person's trigger bindings: the `triggers` subtree of their own config, one row
+  // per rule, sorted by rule. Pause and resume write `triggers.<rule>.paused` through the
+  // same writer `config set` uses; the rule name is trimmed and held to the plain-word
+  // grammar a config path segment needs, and a bad one is refused in the verb's own words.
+  triggersList(): Promise<TriggerRow[]>;
+  triggersPause(rule: string): Promise<WriteOutcome>;
+  triggersResume(rule: string): Promise<WriteOutcome>;
+  // A binding taken out of the person's config: `triggers.<rule>` is unset from the saved
+  // layer. A rule name the pause grammar refuses is refused here in the same words, and a
+  // rule the person's config does not name is refused rather than written.
+  triggersRemove(rule: string): Promise<WriteOutcome>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.

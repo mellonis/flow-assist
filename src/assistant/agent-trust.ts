@@ -19,7 +19,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hostStateDir, inModelShell } from '../config/load.js';
 import { paramsText, type Agent } from './agent-file.js';
+import type { SkillSource } from './skill-file.js';
+import { preloadNames } from './agent-skills.js';
 import type { AutoMode } from './auto.js';
+import type { ResolvedScope } from './scope-resolve.js';
 
 export const agentTrustPath = (): string => path.join(hostStateDir(), 'agents.accepted.json');
 
@@ -149,14 +152,18 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
 
 // What the person is asked before the first start of a project agent file: the file, what
 // it will be allowed (its tool groups, its auto mode after the cap, the writes its file
-// states) and what it takes.
-export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 'tools' | 'params' | 'body' | 'model' | 'writes'> & { skills?: readonly string[] }, id: string, mode: AutoMode, changed: boolean): { title: string; line: string; hint: string } {
+// states) and what it takes. The skills line lists the file's own `skills:` first, then
+// the scope's `skills-list:` names each marked `(scope <name>)`, under every mode: a mode
+// that preloads none still names them, and the line says they are not loaded.
+export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 'tools' | 'params' | 'body' | 'model' | 'writes'> & { skills?: readonly string[] }, id: string, mode: AutoMode, changed: boolean, scope?: Pick<ResolvedScope, 'name' | 'preload' | 'skills'> | null): { title: string; line: string; hint: string } {
   const writes = agent.writes ?? 'ask';
   const writesGloss = writes === 'allow'
     ? 'its writes run without asking — the auto mode with shell.autoRun answers each — and each is said in the log'
     : writes === 'deny'
       ? 'read-only: no write tools are offered, and a write behind another name is declined'
       : 'each write and command waits for your y/n';
+  const skills = preloadNames(agent.skills ?? [], scope ?? null);
+  const skillsGloss = scope && scope.skills !== 'preload' ? `not loaded — the scope's mode is ${scope.skills}` : 'loaded into its first message';
   return {
     title: `⚠ ${changed ? `@${id} changed since you last started it` : `@${id} is a project file you have not started`} — start it? (y/n)`,
     line: [
@@ -166,7 +173,7 @@ export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 't
       `auto mode: ${mode}`,
       `writes: ${writes}${agent.writes ? '' : ' (the key is omitted)'} (${writesGloss})`,
       ...(agent.model ? [`model: ${agent.model} (a role your config marks on a model)`] : []),
-      ...(agent.skills?.length ? [`skills: ${agent.skills.join(', ')} (loaded into its first message)`] : []),
+      ...(skills.length ? [`skills: ${skills.map((n) => (n.scope ? `${n.name} (scope ${n.scope})` : n.name)).join(', ')} (${skillsGloss})`] : []),
       `parameters: ${agent.params.length ? paramsText(agent.params) : 'none'}`,
       `prompt: ${plural(agent.body.split('\n').length, 'line')}, ${plural(agent.body.length, 'character')}`,
     ].join('\n'),
@@ -175,10 +182,15 @@ export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 't
 }
 
 // A skill's record is kept in the same file under `skill:<real path of its directory>`, the
-// value the hash of the whole directory (`Skill.hash`). A plugin's skill follows the
-// plugin, so it has no record. Recording is the person's act: `recordSkillLoad`.
-type RecordedSkill = { dir: string; source: { kind: string }; hash: string };
-export const skillKeyOf = (s: Pick<RecordedSkill, 'dir'>): string => `skill:${realOr(s.dir)}`;
+// value the hash of the whole directory (`Skill.hash`). A skill a plugin serves has no
+// directory: its record is its own, `skill:mcp:<server>:<uri>` — the resource the person
+// approved — held against the listing's hash. A plugin's disk skill follows the plugin, so
+// it has no record. Recording is the person's act: `recordSkillLoad`.
+type RecordedSkill = { hash: string } & (
+  | { dir: string; path: string; source: SkillSource }
+  | { path: string; source: { kind: 'mcp'; server: string } }
+);
+export const skillKeyOf = (s: RecordedSkill): string => ('dir' in s ? `skill:${realOr(s.dir)}` : `skill:mcp:${s.source.server}:${s.path}`);
 
 export function skillTrusted(skill: RecordedSkill): boolean {
   return trustedSkillsNow()(skill);

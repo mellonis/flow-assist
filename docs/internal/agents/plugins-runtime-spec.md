@@ -442,7 +442,7 @@ protocol as its authors read it is docs/plugins.md, "A plugin in another languag
 
 The daemon's wire (`flow-assist serve`, `src/server/protocol.ts`, the artifact in
 `packages/wire`) is a contract of its own, separate from a remote plugin's: the brain is
-the server, and the TUI and any outside client (a menubar) are its clients. Inside wire 1
+the server, and the TUI and any outside client (a menubar) are its clients. Inside wire 2
 it only grows, and every answer verb (`answerConfirm`, `answerAsk`, `setQuestion`,
 `answerQuestion`, `stepParentAsk`) answers the ask's fate under a reply's `outcome`: `applied`,
 `stale` (first submit wins) or `refused` in its own words. `markRead` moves a session's

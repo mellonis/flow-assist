@@ -11,7 +11,7 @@ import {
   subJournalPath, listSessions, loadSession,
   lockPath, lockState, makeLockToken, moveSessionToProject, newSessionId, normalizeViews, pruneSessions, releaseLock, sweepJournals, removeSession, renameSession,
   deleteSession, saveSession, searchText, sessionFingerprint, sessionFingerprintsEqual, sessionRev, sessionRows, sessionTitle, unarchiveSession,
-  dropEmptyDirs, projectHome, projectOf, projectSessions, sessionsDir, trimHistory, trimScreen, unseenAnswer, type Session,
+  dropEmptyDirs, projectHome, projectOf, projectSessions, sessionsDir, trimHistory, trimScreen, unseenAnswer, type RunSource, type Session,
 } from '../sessions.ts';
 import { whereNote } from '../session-text.ts';
 
@@ -453,6 +453,24 @@ test('sessionRows: newest first, each with its title, size, message count and wh
   expect(rows[0]!.text).toContain('вверх.');
   expect(fs.existsSync(lockPath(dir, oldest.id))).toBe(false); // listing only reads the locks
   expect(sessionRows(path.join(dir, 'missing'), 'tok-me')).toEqual([]);
+});
+
+test("sessionRows and loadSession copy a run's source from the file; a shape no reader knows reads as none", () => {
+  const dir = tmp();
+  const source: RunSource = { kind: 'pipeline', name: 'release-notes', agent: 'release-notes', trigger: { kind: 'schedule', id: 'morning-digest' } };
+  const ran = session({ id: '2026-09-21T09-00-00-aaaa', source });
+  // An ordinary chat keeps none, and a value a reader cannot name reads as none at all.
+  const chat = session({ id: '2026-09-21T09-00-00-bbbb' });
+  for (const s of [ran, chat]) saveSession(dir, s);
+  fs.writeFileSync(path.join(dir, '2026-09-21T09-00-00-cccc.json'), JSON.stringify({
+    ...session({ id: '2026-09-21T09-00-00-cccc' }),
+    source: { kind: 'pipeline', name: 'release-notes', agent: 'release-notes', trigger: { kind: 'nowhere' } },
+  }));
+  expect(loadSession(dir, ran.id)!.source).toEqual(source);
+  const rows = sessionRows(dir, 'tok-me', alive);
+  expect(rows.find((r) => r.id === ran.id)?.source).toEqual(source);
+  expect(rows.find((r) => r.id === chat.id)?.source).toBeUndefined();
+  expect(rows.find((r) => r.id === '2026-09-21T09-00-00-cccc')?.source).toBeUndefined();
 });
 
 test('searchText keeps the person, the answers and the commands, lower-cased — and the NEWEST text when it runs long', () => {

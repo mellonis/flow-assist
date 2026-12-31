@@ -84,6 +84,7 @@ test('modalActive counts the help, the log and the host panels while drawn', () 
   expect(modalActiveOf({ help: { helpModal: true } }, false)).toBe(true);
   expect(modalActiveOf({ chat: { pickerUp: true } }, false)).toBe(true);
   expect(modalActiveOf({ chat: { workUp: true } }, false)).toBe(true);
+  expect(modalActiveOf({ chat: { deskUp: true } }, false)).toBe(true);
   expect(modalActiveOf({ chat: { pagerUp: true } }, false)).toBe(true);
   // The runtime's own panel has the keyboard while drawn, as the chat's panels do.
   expect(modalActiveOf({}, true)).toBe(true);

@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Conversation } from '../conversation.ts';
+import { SESSION_VERSION, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
+import { settleUntil } from '../../__tests__/helpers/settle-until.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
 test('the snapshot is one object until something drawn changes, and a change tells the subscriber at once', () => {
@@ -78,4 +83,47 @@ test('a telling at once disarms the deferred one waiting, so a later change is n
   expect(heard).toBe(1);
   await macrotasks(2);
   expect(heard).toBe(2);
+});
+
+// The held text the restored note says, byte for byte (src/assistant/auto.ts `autoRestored`).
+const HELD_NOTE = 'auto: writes (held: mcp skill) — restored with this session';
+
+test('the snapshot carries the hold: a loaded MCP-served skill in the history holds it, a /clear drops it, a /resume brings it back and a compaction that drops the skill does too', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-snap-')));
+  const compact = (async () => ({ summary: 'the handoff' })) as never;
+  const now = new Date().toISOString();
+  const session: Session = {
+    version: SESSION_VERSION, id: newSessionId(), title: 'kept', createdAt: now, updatedAt: now,
+    messages: [{ role: 'user', content: 'use it' }, { role: 'assistant', content: 'ok', duration: 5 }],
+    api: [
+      { role: 'user', content: 'use it', skill: 'mcp/webstorm/acme/x' },
+      { role: 'assistant', content: 'ok' },
+    ],
+    summary: '', plan: [], usage: null, prompts: [], draft: '', autoMode: 'all',
+  };
+  const home = projectHome(dir, null);
+  saveSession(home, session);
+  const deps = (): ReturnType<typeof fakeDeps> => fakeDeps({ sessionsDir: () => dir, compact });
+  const c = new Conversation(deps());
+  c.applySession(session, sessionFingerprint(home, session.id), home);
+  expect(c.autoHeldNow()).toBe(true);
+  expect(c.getSnapshot().autoHeld).toBe(true);
+  // `/clear` closes the conversation and opens a fresh one: nothing in its history holds it.
+  c.close('clear');
+  const fresh = new Conversation(deps());
+  fresh.startFresh();
+  expect(fresh.autoHeldNow()).toBe(false);
+  expect(fresh.getSnapshot().autoHeld).toBe(false);
+  // `/resume` opens the saved session again: its history holds the skill, and the
+  // restored note says the mode is held.
+  const loaded = loadSession(home, session.id)!;
+  expect(loaded.api).toHaveLength(2);
+  const back = Conversation.restore(deps(), loaded, sessionFingerprint(home, session.id), home);
+  expect(back.getSnapshot().autoHeld).toBe(true);
+  expect(back.rows().map((m) => String(m.content))).toContain(HELD_NOTE);
+  // A compaction replaces the model's history: the skill's text is gone, the hold with it.
+  back.compact();
+  await settleUntil(() => back.api.length === 0 && !back.busy);
+  expect(back.autoHeldNow()).toBe(false);
+  expect(back.getSnapshot().autoHeld).toBe(false);
 });

@@ -51,7 +51,8 @@ export const AGENT_KEYS = ['description', 'params', 'tools', 'scope', 'skills', 
 export const AGENT_AUTOS: readonly AgentAuto[] = ['ask', 'reads', 'all'];
 // The same membership check `taskWritesOf` maps a call's own `writes` argument with.
 const AGENT_WRITES: Record<TaskWrites, true> = { allow: true, ask: true, deny: true };
-const NAME = /^[A-Za-z0-9-]+$/;
+export const AGENT_NAME = /^[A-Za-z0-9-]+$/;
+const NAME = AGENT_NAME;
 // A skill's name: `name`, or `<plugin>/<name>` (the grammar of a skill id).
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
 const PARAM = /^[A-Za-z_][A-Za-z0-9_]*$/;

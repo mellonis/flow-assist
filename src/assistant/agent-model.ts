@@ -13,7 +13,7 @@ import type { AutoMode } from './auto.js';
 import type { AgentRef, TaskWrites } from './conversation-types.js';
 import type { OnAsk } from './agent-rules.js';
 import { uniqueLabel } from './subagent-command.js';
-import { preloadNote, withPreload, type Preload, type PreloadedSkill } from './agent-skills.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, withPreload, type Preload, type PreloadName, type PreloadedSkill } from './agent-skills.js';
 
 // What the host gives a `subagent` call so it can start an agent: the agent files as of
 // now, the cap on their auto mode, the tool groups loaded, the labels of the live children.
@@ -28,8 +28,9 @@ export interface AgentStarter {
   // The identities (`agentKey`) of the agent files the asking conversation and every
   // conversation above it run: none of them can be started again below. Absent: none.
   running?: () => ReadonlySet<string>;
-  // The agent's `skills:` resolved now (agent-skills.ts); absent: no skill can be preloaded.
-  preload?: (names: readonly string[], agentId: string) => Preload;
+  // The agent's `skills:` and the scope's `skills-list:` resolved now (agent-skills.ts),
+  // each name with the scope that named it; absent: no skill can be preloaded.
+  preload?: (names: readonly PreloadName[], agentId: string) => Preload;
   // `config.ai` as it stands: where a role is resolved to a model ref. Absent: no
   // catalogue, so a role is never held here.
   ai?: () => unknown;
@@ -101,8 +102,11 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   const missing = agent.params.filter((p) => !p.optional && !(Object.hasOwn(values, p.name) ? values[p.name]! : '').trim()).map((p) => p.name);
   if (missing.length) return { ok: false, message: `subagent: @${id} needs ${missing.join(', ')}` };
   const extra = call.prompt.trim();
+  // The file's own `skills:` first, then the scope's `skills-list:`; the scope's mode
+  // decides whether either preloads, and a run that preloads neither says what it ignored.
+  const names = preloadNames(agent.skills, scope ?? null);
   const wantsPreload = !scope || scope.skills === 'preload';
-  const loaded: Preload = agent.skills.length && wantsPreload ? (starter.preload ? starter.preload(agent.skills, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
+  const loaded: Preload = wantsPreload && names.length ? (starter.preload ? starter.preload(names, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { ok: false, message: `subagent: ${loaded.message}` };
   const filled = fillPrompt(agent, values);
   const body = withPreload(filled, loaded.text);
@@ -125,7 +129,7 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     toolGroups: groups.groups,
     absent: groups.absent,
     skills: loaded.skills,
-    note: preloadNote(id, loaded.skills),
+    note: [preloadNote(id, loaded.skills), ignoredSkillsNote(id, wantsPreload, names, scope)].filter(Boolean).join('\n'),
     ...(started.model ? { model: started.model } : {}),
     roleNote: started.note ?? '',
     ...(scope ? { scope } : {}),

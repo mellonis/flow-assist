@@ -478,9 +478,10 @@
     `@<id> · <label> · <outcome>`.
   - `skill-load` — a skill put in the conversation by the person (`/skill <name>`, `by:
     'person'`) or by an agent's preload (`by: 'agent'`, with `agent`, the route tagging it):
-    `name` (the id), `source`, `path`, `hash` (of the directory). The model's own load is its
-    `call` event. `/export` draws `*Skill «x» loaded by you | by an agent (source, path,
-    content <12 hex>)*`; the person's turn row is the typed `/skill <name> [text]`.
+    `name` (the id), `source` (`project`, `person`, `plugin` or `mcp:<server>`), `path`,
+    `hash` (the skill's content hash, or the listing's hash for a skill served over MCP). The
+    model's own load is its `call` event. `/export` draws `*Skill «x» loaded by you | by an
+    agent (source, path, content <12 hex>)*`; the person's turn row is the typed `/skill <name> [text]`.
   - `task-start` — a background task the model started from an agent file: `label`, `by`,
     `model` (the model the child runs, when it has one) and the same `agent`, `source`,
     `path`, `hash`; a task of no file writes none. Written

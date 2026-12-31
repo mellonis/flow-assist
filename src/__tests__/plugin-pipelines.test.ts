@@ -1,9 +1,12 @@
 // A plugin asks the host for a pipeline run. The daemon's plugin surface carries the
 // launch (`host.services.pipelines.launch`) over the same seam the person and a schedule
 // use, with the source the plugin's own event: a plugin never speaks as the person, and a
-// plugin's launch may only use an agent file the person's record already trusts. A host
-// without the capability (an older one, or the client half of a two-half plugin) has no
-// member at all, so a plugin checks for it instead of assuming it.
+// plugin's launch may only use an agent file the person's record already trusts. Beside
+// it is the named-pipeline door (`host.services.pipelines.run` and `.canRun`): a plugin
+// runs a pipeline by name as its own caller, so the definition's `allow` list decides and
+// a refusal answers the door's reason and words. A host without the capability (an older
+// one, or the client half of a two-half plugin) has no member at all, so a plugin checks
+// for it instead of assuming it.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +19,8 @@ import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
 import { buildSecretSet, setActiveSecrets } from '../assistant/secrets.ts';
 import { hostStateDir } from '../config/load.ts';
 import { makeFactory, type Plugin } from '../loader/plugin.ts';
-import { pipelineLaunchSpec, pipelineTriggerSpec, setupBrainPlugins } from '../server/brain-plugins.ts';
+import { brainPluginApi, pipelineLaunchSpec, pipelineTriggerSpec, setupBrainPlugins } from '../server/brain-plugins.ts';
+import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.ts';
 import { LocalBrainClient } from '../server/local.ts';
 import type { PipelineLaunchOutcome } from '../server/protocol.ts';
 import type { PipelinesService, PluginPipelineSpec, PluginTriggerSpec } from '../runtime/services.ts';
@@ -25,10 +29,12 @@ const brains: Brain[] = [];
 // The agent files a test writes live under the process's host state: the NEXT test in
 // this process lists them, so each is removed when its test ends.
 const agentFiles: string[] = [];
+const pipelineFiles: string[] = [];
 afterEach(() => {
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
   for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
+  for (const file of pipelineFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
 // A person's agent file under the host's own state directory (a temp directory of this
@@ -75,6 +81,18 @@ function watcher(capture: (pipelines: PipelinesService | undefined) => void, nam
     name,
     setup: (api: any) => capture(api.host.services.pipelines as PipelinesService | undefined),
   });
+}
+
+// A person's pipeline definition under the host's own state directory: the definition the
+// plugin door reads by name, with the `allow` list that gates a plugin.
+function pipeline(name: string, agent: string, allow: string[] | '*' = []): string {
+  const dir = path.join(hostStateDir(), 'pipelines');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.yaml`);
+  const allowYaml = allow === '*' ? 'allow: "*"' : allow.length ? `allow:\n${allow.map((p) => `  - ${p}`).join('\n')}` : '';
+  fs.writeFileSync(file, [`description: ${name} pipeline`, `agent: ${agent}`, allowYaml].filter(Boolean).join('\n') + '\n');
+  pipelineFiles.push(file);
+  return file;
 }
 
 const spec = (agent: string, project: string, dedupeKey: string, key = 'release-2.1.0'): PluginPipelineSpec => ({
@@ -326,6 +344,114 @@ test('the trigger door redacts a seam refusal the seam left raw', async () => {
   } finally {
     setActiveSecrets(null);
   }
+});
+
+test('a brain plugin sees run and canRun and they reach the door', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'ran from a plugin door' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('plugin-door-agent');
+  trust(rig, 'plugin-door-agent');
+  pipeline('plugin-door', 'plugin-door-agent', ['watcher']);
+
+  let pipelines: PipelinesService | undefined;
+  setupBrainPlugins({
+    config: rig.config,
+    services: rig.services as unknown as Record<string, unknown>,
+    plugins: [watcher((p) => { pipelines = p; })],
+    runPipeline: (plugin, name, args, opts) => {
+      const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(opts?.project !== undefined ? { project: opts.project } : {}) };
+      return runPipeline(client.pipelineDoor(opts?.project), caller, name, args, opts);
+    },
+    canRunPipeline: (plugin, name, project) => {
+      const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(project !== undefined ? { project } : {}) };
+      return canRunPipeline(client.pipelineDoor(project), caller, name);
+    },
+  });
+  if (!pipelines?.run || !pipelines.canRun) throw new Error('the plugin surface has no pipeline door');
+
+  // The door answers before a run: the definition and its trusted agent are there, and
+  // the plugin is named in `allow`.
+  expect(await pipelines.canRun('plugin-door', { project: rig.root })).toEqual({ ok: true });
+
+  // `run` reaches the door with the plugin as its caller: the run's lane is the plugin's
+  // own, the pipeline's name rides the spec, and both options arrive (the rehearsal and
+  // the key this occurrence is claimed under).
+  const out = await pipelines.run('plugin-door', {}, { project: rig.root, dryRun: true, dedupeKey: 'plugin-door-1' });
+  if (!out.ok) throw new Error(out.message);
+  expect(out.sessionId).toBeTruthy();
+  await rig.until(() => readRuns('plugin:watcher').some((r) => r.dedupeKey === 'plugin-door-1'));
+  const row = readRuns('plugin:watcher').find((r) => r.dedupeKey === 'plugin-door-1')!;
+  expect(row).toMatchObject({ sourceKey: 'plugin:watcher', pipeline: 'plugin-door', dryRun: true, verdict: 'outcome', outcomeStatus: 'done' });
+});
+
+test('a host without the door leaves the members absent, not throwing', () => {
+  const plugin = makeFactory({})('watcher', { name: 'watcher' });
+  // An older host passes neither input: the capability carries neither member, and a
+  // plugin's presence check finds nothing rather than a call that throws.
+  const oldHost = brainPluginApi(plugin, { config: {}, services: {}, plugins: [plugin] });
+  const oldServices = oldHost.host.services as unknown as { pipelines?: PipelinesService };
+  expect(oldServices.pipelines).toBeUndefined();
+  expect(oldServices.pipelines?.run).toBeUndefined();
+  expect(oldServices.pipelines?.canRun).toBeUndefined();
+
+  // A host with the launch and trigger seams but no door carries only those two.
+  const partial = brainPluginApi(plugin, {
+    config: {},
+    services: {},
+    plugins: [plugin],
+    launchPipeline: async () => ({ ok: true, sessionId: 's1' }),
+    triggerPipeline: async () => ({ ok: true, deliveredTo: 'run', deferrals: 0 }),
+  });
+  const partialPipelines = (partial.host.services as unknown as { pipelines?: PipelinesService }).pipelines!;
+  expect(typeof partialPipelines.launch).toBe('function');
+  expect(typeof partialPipelines.trigger).toBe('function');
+  expect(partialPipelines.run).toBeUndefined();
+  expect(partialPipelines.canRun).toBeUndefined();
+
+  // Each member is attached only when its own seam is passed.
+  const runOnly = brainPluginApi(plugin, {
+    config: {},
+    services: {},
+    plugins: [plugin],
+    runPipeline: async () => ({ ok: true, sessionId: 's2' }),
+  });
+  const runPipelines = (runOnly.host.services as unknown as { pipelines?: PipelinesService }).pipelines!;
+  expect(typeof runPipelines.run).toBe('function');
+  expect(runPipelines.canRun).toBeUndefined();
+});
+
+test('a plugin not in allow is told not-allowed, in the seam\'s own words', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('plugin-allow-agent');
+  trust(rig, 'plugin-allow-agent');
+  pipeline('plugin-allow', 'plugin-allow-agent', ['allowed-one']);
+
+  let pipelines: PipelinesService | undefined;
+  setupBrainPlugins({
+    config: rig.config,
+    services: rig.services as unknown as Record<string, unknown>,
+    plugins: [watcher((p) => { pipelines = p; })],
+    runPipeline: (plugin, name, args, opts) => {
+      const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(opts?.project !== undefined ? { project: opts.project } : {}) };
+      return runPipeline(client.pipelineDoor(opts?.project), caller, name, args, opts);
+    },
+    canRunPipeline: (plugin, name, project) => {
+      const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(project !== undefined ? { project } : {}) };
+      return canRunPipeline(client.pipelineDoor(project), caller, name);
+    },
+  });
+  if (!pipelines?.run || !pipelines.canRun) throw new Error('the plugin surface has no pipeline door');
+
+  const own = 'the plugin «watcher» may not run the pipeline «plugin-allow» — allow names allowed-one';
+  expect(await pipelines.canRun('plugin-allow')).toEqual({ ok: false, reason: 'not-allowed', message: own });
+  expect(await pipelines.run('plugin-allow', {})).toEqual({ ok: false, reason: 'not-allowed', message: own });
+  // A refusal claims nothing and starts no turn.
+  expect(model.requests).toHaveLength(0);
+  expect(readRuns('plugin:watcher').some((r) => r.pipeline === 'plugin-allow')).toBe(false);
+  expect(readDedupe().some((r) => r.pipeline === 'plugin-allow')).toBe(false);
 });
 
 test('the capability is absent-checked, not assumed', () => {

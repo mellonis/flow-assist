@@ -6,6 +6,7 @@ import { agentsBlock, AGENT_DESCRIPTION_MAX, planAgentStart, type AgentStartPlan
 import { agentKey, agentTrustPath, agentTrustRequest } from '../agent-trust.ts';
 import { findScopes, type FoundScopes } from '../scope-find.ts';
 import type { FoundAgent } from '../agent-find.ts';
+import type { PreloadName, PreloadedSkill } from '../agent-skills.ts';
 
 const made: string[] = [];
 afterEach(() => {
@@ -264,7 +265,7 @@ test('a built-in scope resolves with no file at all: global allows every tool an
   expect(plan.toolGroups).toBeNull();
 });
 
-test('the scope\'s skills mode decides whether the file\'s skills preload: preload as today, listed and none skip it', () => {
+test('the scope\'s skills mode decides whether the file\'s skills preload: preload loads them, listed and none skip and note them', () => {
   const scopes = scopesWith({
     listed: scopeDoc('include: global\nskills: listed\n'),
     none: scopeDoc('include: global\nskills: none\n'),
@@ -273,7 +274,7 @@ test('the scope\'s skills mode decides whether the file\'s skills preload: prelo
   const alpha = { id: 'alpha', source: 'person', path: '/x/alpha/SKILL.md', hash: 'h' };
   const withSkills = { ...agent('a', 'd', 'plugin'), skills: ['alpha'] };
   const run = (scope?: string) => {
-    const calls: string[][] = [];
+    const calls: PreloadName[][] = [];
     const plan = planFor({ ...withSkills, ...(scope ? { scope } : {}) }, {
       scopes,
       preload: (names, agentId) => { calls.push([...names]); return { ok: true, skills: [alpha], text: `PRELOAD-TEXT ${agentId}` }; },
@@ -282,7 +283,7 @@ test('the scope\'s skills mode decides whether the file\'s skills preload: prelo
     return { plan, calls };
   };
   const plain = run();
-  expect(plain.calls).toEqual([['alpha']]);
+  expect(plain.calls).toEqual([[{ name: 'alpha' }]]);
   expect(plain.plan.skills).toEqual([alpha]);
   expect(plain.plan.note).toBe('@a: skills preloaded — alpha');
   expect(plain.plan.prompt).toContain('PRELOAD-TEXT a');
@@ -290,7 +291,7 @@ test('the scope\'s skills mode decides whether the file\'s skills preload: prelo
   // `global` and an explicit `preload` mode are today's behaviour.
   for (const name of ['global', 'withIt']) {
     const kept = run(name);
-    expect(kept.calls).toEqual([['alpha']]);
+    expect(kept.calls).toEqual([[{ name: 'alpha' }]]);
     expect(kept.plan.skills).toEqual([alpha]);
     expect(kept.plan.note).toBe('@a: skills preloaded — alpha');
     expect(kept.plan.prompt).toContain('PRELOAD-TEXT a');
@@ -299,10 +300,66 @@ test('the scope\'s skills mode decides whether the file\'s skills preload: prelo
     const skipped = run(name);
     expect(skipped.calls).toEqual([]);
     expect(skipped.plan.skills).toEqual([]);
-    expect(skipped.plan.note).toBe('');
+    // The file names skills the mode does not preload: the start runs and says so.
+    expect(skipped.plan.note).toBe(`@a: skills ignored — the scope's mode is ${name}`);
     expect(skipped.plan.prompt).not.toContain('PRELOAD-TEXT');
     expect(skipped.plan.head).not.toContain('PRELOAD-TEXT');
   }
+});
+
+test('a scope\'s skills-list: reaches the starter after the file\'s names, and the note names each origin', () => {
+  const scopes = scopesWith({ journal: scopeDoc('skills-list: plainlog/plainlog, plainlog/notes\n') });
+  const alpha: PreloadedSkill = { id: 'alpha', source: 'person', path: '/x/alpha/SKILL.md', hash: 'h' };
+  const framed: PreloadedSkill[] = [
+    alpha,
+    { id: 'plainlog/plainlog', source: 'plugin', path: '/x/p/SKILL.md', hash: 'h', scope: 'journal' },
+    { id: 'plainlog/notes', source: 'plugin', path: '/x/p/notes/SKILL.md', hash: 'h', scope: 'journal' },
+  ];
+  const calls: PreloadName[][] = [];
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), skills: ['alpha'], scope: 'journal' }, {
+    scopes,
+    preload: (names) => { calls.push([...names]); return { ok: true, skills: framed, text: 'PRELOAD-TEXT' }; },
+  });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(calls).toEqual([[
+    { name: 'alpha' },
+    { name: 'plainlog/plainlog', scope: 'journal' },
+    { name: 'plainlog/notes', scope: 'journal' },
+  ]]);
+  expect(plan.skills).toEqual(framed);
+  expect(plan.note).toBe('@a: skills preloaded — alpha, plainlog/plainlog (scope journal), plainlog/notes (scope journal)');
+  expect(plan.prompt).toContain('PRELOAD-TEXT');
+  expect(plan.head).not.toContain('PRELOAD-TEXT');
+});
+
+test('a scope that names skills while its mode is none preloads nothing and notes the ignored list', () => {
+  const scopes = scopesWith({ journalNone: scopeDoc('include: bare\nskills-list: plainlog/plainlog\n') });
+  const calls: unknown[] = [];
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), skills: ['alpha'], scope: 'journalNone' }, {
+    scopes,
+    preload: (names) => { calls.push(names); return { ok: true, skills: [], text: 'PRELOAD-TEXT' }; },
+  });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(plan.scope?.skills).toBe('none');
+  expect(plan.scope?.preload).toEqual(['plainlog/plainlog']);
+  expect(calls).toEqual([]);
+  expect(plan.skills).toEqual([]);
+  expect(plan.note).toBe("@a: the scope's skills list was ignored — the scope's mode is none");
+  expect(plan.prompt).not.toContain('PRELOAD-TEXT');
+});
+
+test('a scope\'s include: bare with skills: preload preloads the names it lists', () => {
+  const scopes = scopesWith({ journalPreload: scopeDoc('include: bare\nskills: preload\nskills-list: plainlog/plainlog\n') });
+  const framed: PreloadedSkill[] = [{ id: 'plainlog/plainlog', source: 'plugin', path: '/x/p/SKILL.md', hash: 'h', scope: 'journalPreload' }];
+  const calls: PreloadName[][] = [];
+  const plan = planFor({ ...agent('a', 'd', 'plugin'), scope: 'journalPreload' }, {
+    scopes,
+    preload: (names) => { calls.push([...names]); return { ok: true, skills: framed, text: 'PRELOAD-TEXT' }; },
+  });
+  if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
+  expect(calls).toEqual([[{ name: 'plainlog/plainlog', scope: 'journalPreload' }]]);
+  expect(plan.note).toBe('@a: skills preloaded — plainlog/plainlog (scope journalPreload)');
+  expect(plan.prompt).toContain('PRELOAD-TEXT');
 });
 
 test('the trust question carries the writes of its file — the loudest grant the person is consenting to', () => {

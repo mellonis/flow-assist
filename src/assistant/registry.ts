@@ -327,6 +327,7 @@ export class ConversationRegistry {
       rows.push({
         id, title: c.title || sessionTitle(messages), updatedAt: new Date(askClock.now()).toISOString(),
         turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
+        ...(c.runSource ? { source: c.runSource } : {}),
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
       });
     }

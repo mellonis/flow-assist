@@ -17,7 +17,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentError, AgentSource } from './agent-file.js';
 
-export type SkillSource = AgentSource;
+// Where a skill comes from: a project's, a person's or a plugin's directory, or an MCP
+// server that serves it (named by the server key of its id).
+export type SkillSource = AgentSource | { kind: 'mcp'; server: string };
 export type SkillError = AgentError;
 export interface Skill {
   name: string; // the directory's name

@@ -26,7 +26,7 @@ import { keptImageItems, keptOutputItems, keptResultItems, rowBytes, type RowLoc
 import { screenBlock, type ContextItem } from './screen-context.js';
 import { wholeOrDefault } from './rounds.js';
 import { redactSecrets } from './secrets.js';
-import { cutTitle, unseenAnswer, type Session, type SessionFingerprint, type SessionRow } from './sessions.js';
+import { cutTitle, unseenAnswer, type RunSource, type Session, type SessionFingerprint, type SessionRow } from './sessions.js';
 import { createShellState, tildePath, type ShellState } from './shell.js';
 import { MAX_ENDED_JOBS, type JobKilledBy, type JobSpec, type ShellJob } from './shell-job.js';
 import { jobEndText, jobHow } from './job-text.js';
@@ -37,6 +37,7 @@ import { formatDuration } from './duration.js';
 export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { SKILL_TOOL } from './skill-file.js';
+import { holdsMcpSkill, loadedSkillIds, type FrozenSkills } from './skill-model.js';
 import { allowToolsOf, type ResolvedScope } from './scope-resolve.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
@@ -56,7 +57,7 @@ import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalRowsWholeTo, journalStampTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
-import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
+import { agentsNowOf, askConfigChanges, compact, noteSkillsChange, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
 import type { UsageSplit } from './usage-ledger.js';
 import type { UsageRadius } from './usage-recorder.js';
 import { recordUsage } from './usage-recorder.js';
@@ -209,6 +210,10 @@ export class Conversation {
   // The agent file a pipeline run works under, when one launched it: the announcement of
   // its outcome names the file beside the declaration. Unset for an ordinary chat.
   agentName: string | undefined = undefined;
+  // Where a pipeline run came from, when one launched this conversation: the pipeline's
+  // name, the agent file it works under and the trigger that started it. Saved with the
+  // session as `source` and listed on its row; unset for an ordinary chat.
+  runSource: RunSource | undefined = undefined;
   // The run's ledger flags, when a pipeline launched or resumed it: a catch-up run covers
   // slots a slept machine missed, a recovered one was picked up after a crash. Set at the
   // launch or the sweep, before the ledger row that repeats them lands; the declaration
@@ -246,6 +251,9 @@ export class Conversation {
   // the session, reset by /clear. `recalled` is this turn's, for /context.
   recall: RecallState = createRecallState();
   itemsCache = new WeakMap<ChatMessage[], BulkyItem[]>();
+  // What `autoHeldNow` read off each `api` list it has seen: the hold asks the history on
+  // every snapshot rebuild, and the list is walked once.
+  private holdCache = new WeakMap<ChatMessage[], boolean>();
   // What the host kept of the bulky items of turns past (./recall-kept.ts), derived from
   // the journal and the image store: built once per change of what it is built from —
   // the key `keptRecallItems` composes — never per call.
@@ -260,6 +268,14 @@ export class Conversation {
   summary = '';
   prompts: string[] = [];
   autoMode: AutoMode = 'ask';
+  // Whether a parent's hold reaches this conversation: set by `startChild` when the parent
+  // held a loaded MCP-served skill (or its spec said `hold`), never lifted — the hold can
+  // only fall when a conversation's own history drops the skill (`autoHeldNow`).
+  heldByParent = false;
+  // The skills list the system prompt carries, frozen at the first request (./skill-model.ts,
+  // `FrozenSkills`): a later change is one quiet note, never a rewritten prompt. A child
+  // keeps it in memory only — a child keeps no state file.
+  skillsList: FrozenSkills | null = null;
   // The model this conversation's requests carry: its own (a child's role, resolved at
   // the start) or `ai.model`; undefined is the provider's own default.
   model: string | undefined = undefined;
@@ -528,6 +544,7 @@ export class Conversation {
         activity: { label: this.toolLabel, phase: this.phase, verb: this.verb, toolCount: this.toolCount, turnTokens: this.turnTokens },
         pendingConfirm: this.confirmDrawn, pendingQuestion: this.questionDrawn,
         queued: this.queuedDrawn, inboxDrawn: this.inboxDrawnReadonly(), autoMode: this.autoMode,
+        autoHeld: this.autoHeldNow(),
         continueOffer: this.continueOffer, emptyAnswer: this.emptyAnswer,
       };
     }
@@ -1453,6 +1470,21 @@ export class Conversation {
     if (save) this.persist();
   }
 
+  // Whether a loaded MCP-served skill holds this conversation at ask: a skill its own
+  // history holds, or a hold its parent handed it. Read from the history, never from the
+  // live finder — a server dropped does not lift it while the skill's text is still in
+  // context. Keyed by the `api` array's identity, as `itemsCache` is: a snapshot rebuild
+  // asks on every drawn change and walks the history once per list.
+  autoHeldNow(): boolean {
+    if (this.heldByParent) return true;
+    let held = this.holdCache.get(this.api);
+    if (held === undefined) {
+      held = holdsMcpSkill(loadedSkillIds(this.api));
+      this.holdCache.set(this.api, held);
+    }
+    return held;
+  }
+
   // How this conversation's work ended: `set_outcome`'s declaration, recorded on the
   // session itself. One note row tells the person and the journal; the field rides the
   // session file. The stamp is the conversation's own — a model cannot send a time —
@@ -1625,10 +1657,15 @@ export class Conversation {
     while (host.parent) host = host.parent;
     const writes = spec.writes ?? 'ask';
     const mayVouch = (!this.parent || this.policy.kind === 'ask' || this.policy.kind === 'allow-writes') && host.deps.canAsk !== false;
+    // The hold reaches every child, whatever its writes: a child is not the way around
+    // it, and a child's own loaded served skill holds it the same way. Read before the
+    // policy, since a held `allow` child's policy is `ask` — no write runs unasked while
+    // the hold stands.
+    const held = spec.hold === true || this.autoHeldNow();
     // `allow`'s writes are said in the log of the conversation at the ROOT, not the
     // starter's: a starter that is itself a child carries a silent `pushLog`, and the
     // line must land somewhere the person can read it.
-    const policy = childPolicy(writes, mayVouch, (line) => host.deps.pushLog(`[bg] ${line}`));
+    const policy = childPolicy(held && writes === 'allow' ? 'ask' : writes, mayVouch, (line) => host.deps.pushLog(`[bg] ${line}`));
     // The scope this child runs under: its own, else the one its parent carries.
     const scope = spec.scope ?? this.scope ?? null;
     const deps: ConversationDeps = {
@@ -1667,6 +1704,7 @@ export class Conversation {
     // A child that may write starts in the auto mode of the conversation that started
     // it (never saved — a child keeps no state file). A `deny` child starts at `ask`.
     if (writes !== 'deny') child.setAutoMode(this.autoMode, false);
+    child.heldByParent = held;
     // The allow-list is inherited: a child of a conversation that has one gets it, and the
     // intersection when it names its own.
     child.toolGroups = this.toolGroups && spec.toolGroups ? spec.toolGroups.filter((g) => this.toolGroups!.includes(g)) : (spec.toolGroups ?? this.toolGroups);
@@ -1721,6 +1759,9 @@ export class Conversation {
     if (!restored) {
       if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'start', ...(fileId ? { id: fileId } : {}), ...(spec.agent ? { agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash } : {}), ...(child.model ? { model: child.model } : {}) });
       if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
+      // What the start says of the skills it preloaded or ignored rides the journal beside
+      // the start line, in the host's `@id: … — …` style (`spec.note`).
+      if (spec.note) about({ t: 'row', role: 'note', text: spec.note });
     }
     // Every started child sleeps after its answer (see `staying`).
     for (const s of spec.skills ?? []) about({ t: 'skill-load', name: s.id, source: s.source, path: s.path, hash: s.hash, by: 'agent', ...(spec.agent ? { agent: spec.agent.id } : {}) });
@@ -1917,6 +1958,9 @@ export class Conversation {
     // child's own turn-start (`startChild`'s `child.send(prompt)`) is the model at work,
     // not the person.
     if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin && this === this.homeSession()) this.leftWakes = 0;
+    // The turn boundary: a skills list that changed since the frozen one is one quiet
+    // note, landing before the turn's request is built so that request reads it.
+    noteSkillsChange(this);
     const turn = () => asConversationWork(this, () => runTurn(this, text, opts));
     return this.kind === 'session' ? asForegroundWork(turn) : turn();
   }

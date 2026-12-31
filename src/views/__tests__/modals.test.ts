@@ -68,6 +68,10 @@ test('the head strip is a note row at the top of what is drawn — never a messa
   expect(note).toBeLessThan(rows.findIndex((r) => r.includes('hello')));
   // Closed, it says how to unfold it — the key from its binding and the screen count.
   expect(rows[note]).toContain('▸ info');
+  // A blank row under it keeps the strip off the conversation, folded as it is open.
+  expect(rows[note + 1]).not.toContain('hello');
+  expect(rows[note + 1].replace(/[│\s]/g, '')).toBe('');
+  expect(rows.findIndex((r) => r.includes('hello'))).toBeGreaterThan(note + 1);
   // Without it the frame is as before — the title bar is never restyled.
   const plain = new TestBackend(80, 24);
   const h2 = await render(h(renderChatModal, { ...baseChat, width: 80, height: 24, messages: [{ role: 'user', content: 'hello' }] }), plain);
@@ -120,15 +124,72 @@ test('the head strip stays closed when opening it would leave fewer than three t
   const head = { where: 'in ~/proj', open: true, details: [{ label: 'model', value: 'm' }, { label: 'shell', value: '~' }], screens: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] };
   const open = chatRoom({ width: 80, height: 24, input: '', head });
   expect(open.headLayout.open).toBe(true);
-  expect(open.headLayout.rows).toBe(2 + 2 + 3);
+  // the where row, the on-screen heading, the details, the screens, the blank row under it
+  expect(open.headLayout.rows).toBe(1 + 1 + 2 + 3 + 1);
   // With room for only some screens the list is capped; with none it closes.
-  const capped = chatRoom({ width: 80, height: 15, input: '', head });
+  const capped = chatRoom({ width: 80, height: 16, input: '', head });
   expect(capped.headLayout.open).toBe(true);
   expect(capped.headLayout.screens).toHaveLength(1);
-  expect(capped.headLayout.rows).toBe(2 + 2 + 1);
+  expect(capped.headLayout.rows).toBe(1 + 1 + 2 + 1 + 1);
   const tiny = chatRoom({ width: 80, height: 10, input: '', head });
   expect(tiny.headLayout.open).toBe(false);
-  expect(tiny.headLayout.rows).toBe(1);
+  // folded: the where row and the blank row under it
+  expect(tiny.headLayout.rows).toBe(2);
+});
+
+test('the open head strip stands on the panel ground in the chat ink; folded it is dim and groundless', async () => {
+  const backend = new TestBackend(100, 24);
+  const theme = { ...baseChat.theme, chat: { ...baseChat.theme.chat, fieldBg: '#262626' } };
+  const head = { where: 'in ~/proj', open: false, details: [{ label: 'model', value: 'deep' }], screens: [] };
+  const folded = await render(
+    h(renderChatModal, { ...baseChat, theme, width: 100, height: 24, messages: [], head, headKey: 'i' }),
+    backend,
+  );
+  folded.unmount();
+  const cellAt = (needle: string, at = 'model') => {
+    const rows = backend.lastFrame.split('\n');
+    const y = rows.findIndex((r) => r.includes(needle));
+    const x = rows[y]!.indexOf(at);
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(x).toBeGreaterThanOrEqual(0);
+    return backend.lastBuffer!.get(x, y).style;
+  };
+  expect(cellAt('▸ info', 'info').dim).toBe(true);
+  expect(cellAt('▸ info', 'info').bg).toBeUndefined();
+
+  const open = await render(
+    h(renderChatModal, { ...baseChat, theme, width: 100, height: 24, messages: [], head: { ...head, open: true }, headKey: 'i' }),
+    backend,
+  );
+  open.unmount();
+  const where = cellAt('▾ info', 'info');
+  const detail = cellAt('· model  deep', 'model');
+  expect(where.dim).not.toBe(true);
+  expect(where.bg).toBe('#262626');
+  expect(detail.dim).not.toBe(true);
+  expect(detail.bg).toBe('#262626');
+});
+
+test('an open head strip with no screen on screen draws no on-screen heading and keeps a blank row under it', async () => {
+  const backend = new TestBackend(100, 24);
+  const head = { where: 'in ~/proj', open: true, details: [{ label: 'model', value: 'deep' }], screens: [] };
+  const room = chatRoom({ width: 100, height: 24, input: '', head });
+  expect(room.headLayout.open).toBe(true);
+  expect(room.headLayout.rows).toBe(1 + 1 + 1);
+  const handle = await render(
+    h(renderChatModal, { ...baseChat, width: 100, height: 24, messages: [{ role: 'user', content: 'hello' }], head, headKey: 'i' }),
+    backend,
+  );
+  handle.unmount();
+  const rows = backend.lastFrame.split('\n');
+  expect(backend.lastFrame).not.toContain('on screen');
+  const detailAt = rows.findIndex((r) => r.includes('· model  deep'));
+  const helloAt = rows.findIndex((r) => r.includes('hello'));
+  expect(detailAt).toBeGreaterThanOrEqual(0);
+  // The row under the details is blank; the transcript follows below it.
+  expect(rows[detailAt + 1]).not.toContain('·');
+  expect(rows[detailAt + 1]).not.toContain('hello');
+  expect(helloAt).toBeGreaterThan(detailAt + 1);
 });
 
 test('chat marks who is speaking with a gutter marker, not a role label', async () => {

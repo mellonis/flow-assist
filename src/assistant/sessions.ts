@@ -57,7 +57,9 @@ import { realOf, within } from './shell.js';
 import { addCalls, callRun, readChange, readParts, type CallRun, type TurnPart } from './step.js';
 import type { ChangeView } from './diff.js';
 import type { ChatMessage, TokenUsage } from './agent.js';
+import type { FrozenSkills } from './skill-model.js';
 import type { Outcome } from './conversation-types.js';
+import type { PipelineSource } from '../server/protocol.js';
 import { OUTCOME_AT, outcomeInput } from './outcome.js';
 import type { PromiseItem } from './plan.js';
 import { KEEP_VIEWS } from './view-memory.js';
@@ -71,6 +73,11 @@ export { projectSessions } from './session-choice.js';
 export { journalPath, journalGzPath, subJournalPath, lockPath } from './session-paths.js';
 
 export const SESSION_VERSION = 1;
+// Where a pipeline run came from: the pipeline's name, the agent file it works under, and
+// the trigger that started it (a person, a schedule entry, a plugin's event or a plugin's
+// own call). A session file keeps it as `source`; absent — an ordinary chat.
+export interface RunSource { kind: 'pipeline'; name: string; agent: string; trigger: PipelineSource }
+
 // What the state file keeps of a long conversation: the summary plus this many latest
 // messages on each side (screen, model). Older turns are what `/compact` is for, and
 // the journal beside the file (./journal.ts) keeps all of it. On the screen side only
@@ -151,8 +158,15 @@ export interface Session {
   imageSeq?: number;                   // the last N given out — numbering goes on from it
   recall?: { stubbed: string[]; turns: number }; // the bulky items sent as stubs (by id) and the turns since the last batch (./recall.ts)
   autoMode?: 'reads' | 'all';          // the auto mode the session was left in (./auto.ts); absent — `ask`
+  // The skills list frozen at the session's first request: the block the prompt carries
+  // and the set the last change note described (./skill-model.ts, `FrozenSkills`).
+  // Additive like the fields above: absent in older sessions, `version` stays 1.
+  skillsList?: FrozenSkills;
   closed?: boolean;                    // left with /clear — its row stays listed
   project?: string | null;             // the project it started in (`projectOf`), decided once; absent — none
+  // Where a pipeline run came from; absent — an ordinary chat. Additive like `outcome`:
+  // `version` stays 1, and a reader that knows no source ignores the key.
+  source?: RunSource;
   answeredAt?: string;                 // when an answer or a background result last came; absent — none yet
   seenAt?: string;                     // when a chat last showed its end (`unseenAnswer`)
   // When the session was archived (`archiveSession`): its row leaves the list and its
@@ -207,6 +221,28 @@ export function projectHome(root: string, project: string | null): string {
   return path.join(root, ...project.split(/[\\/]/).filter((seg) => seg && seg !== '.' && seg !== '..').map((seg) => seg.replace(/:$/, '')));
 }
 const projectRead = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+// A saved trigger, held to the closed source union: a kind no reader knows, or a kind
+// whose own field is missing, reads as no trigger at all (and so no source).
+const pipelineSourceRead = (v: unknown): PipelineSource | null => {
+  if (!v || typeof v !== 'object') return null;
+  const s = v as Record<string, unknown>;
+  switch (s.kind) {
+    case 'person': return { kind: 'person' };
+    case 'schedule': return typeof s.id === 'string' && s.id ? { kind: 'schedule', id: s.id } : null;
+    case 'event': return typeof s.plugin === 'string' && s.plugin && typeof s.key === 'string' && s.key ? { kind: 'event', plugin: s.plugin, key: s.key } : null;
+    case 'plugin': return typeof s.plugin === 'string' && s.plugin ? { kind: 'plugin', plugin: s.plugin } : null;
+    default: return null;
+  }
+};
+// A saved run source, held to its own shape: a value a reader could not name reads as no
+// source — a session is never dropped for it.
+export const runSourceRead = (v: unknown): RunSource | undefined => {
+  if (!v || typeof v !== 'object') return undefined;
+  const r = v as Record<string, unknown>;
+  const trigger = pipelineSourceRead(r.trigger);
+  if (r.kind !== 'pipeline' || typeof r.name !== 'string' || typeof r.agent !== 'string' || !trigger) return undefined;
+  return { kind: 'pipeline', name: r.name, agent: r.agent, trigger };
+};
 
 // Every directory of the tree, the root first. A link is never followed: the tree is
 // ours, and a link in it leads somewhere that is not. A session's `<id>.sub` directory
@@ -600,6 +636,19 @@ const childrenRead = (v: unknown): SavedChild[] | undefined => {
   const rows = (Array.isArray(v) ? v : []).map(childRead).filter((c): c is SavedChild => c !== null);
   return rows.length ? rows : undefined;
 };
+// The frozen skills list as a file keeps it: a string block and a map of string hashes.
+// Anything else — a hand-edited file — reads as no baseline, which the next request takes fresh.
+const skillsListRead = (v: unknown): FrozenSkills | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as { block?: unknown; noted?: unknown };
+  if (typeof o.block !== 'string' || !o.noted || typeof o.noted !== 'object' || Array.isArray(o.noted)) return undefined;
+  const noted: Record<string, string> = {};
+  for (const [id, hash] of Object.entries(o.noted as Record<string, unknown>)) {
+    if (typeof hash !== 'string') return undefined;
+    noted[id] = hash;
+  }
+  return { block: o.block, noted };
+};
 
 export function loadSession(dir: string, id: string): Session | null {
   try {
@@ -635,11 +684,13 @@ export function loadSession(dir: string, id: string): Session | null {
       // Anything but the two modes that change what asks reads as `ask`, which is the
       // field's absence.
       autoMode: s.autoMode === 'reads' || s.autoMode === 'all' ? s.autoMode : undefined,
+      skillsList: skillsListRead(s.skillsList),
       model: typeof s.model === 'string' && s.model.trim() ? s.model.trim() : undefined,
       // The thinking level a saved session named; anything else — an older file's
       // absence included — reads as undefined, the model's own.
       effort: typeof s.effort === 'string' && s.effort.trim() ? s.effort.trim() : undefined,
       project: projectRead(s.project),
+      source: runSourceRead(s.source),
       answeredAt: typeof s.answeredAt === 'string' ? s.answeredAt : '',
       seenAt: typeof s.seenAt === 'string' ? s.seenAt : '',
       archivedAt: typeof s.archivedAt === 'string' && s.archivedAt ? s.archivedAt : undefined,
@@ -682,7 +733,7 @@ export const SEARCH_TEXT_MAX = 64 * 1024;
 // answer nobody here has read (the registry's `unseen` bookkeeping) — carried so a screen
 // counts what the brain owes the person; absent is "not owed". `archived` is the moment
 // the session was archived (`archiveSession`); absent — it is in the list.
-export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; closed?: boolean; archived?: string; outcome?: Outcome; unseen?: boolean; text: string; dir: string; project: string | null }
+export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; closed?: boolean; archived?: string; outcome?: Outcome; source?: RunSource; unseen?: boolean; text: string; dir: string; project: string | null }
 
 // What a session is doing, for the picker to say — the brain's own reading of its live
 // conversations and of what is on disk: `working` and `waiting` are a live conversation
@@ -740,12 +791,14 @@ export function sessionRows(root: string, token: string, deps: LockDeps = {}): S
       const messages = (s.messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
       const lock = lockState(dir, id, token, deps);
       const outcome = outcomeRead(s.outcome);
+      const source = runSourceRead(s.source);
       out.push({
         id, title: (typeof s.title === 'string' && s.title) || sessionTitle(messages), updatedAt: String(s.updatedAt ?? ''),
         turns: messages.filter(bySomeone).length, bytes, lock, text: searchText(messages),
         ...(s.closed === true ? { closed: true } : {}),
         ...(typeof s.archivedAt === 'string' && s.archivedAt ? { archived: s.archivedAt } : {}),
         ...(outcome ? { outcome } : {}),
+        ...(source ? { source } : {}),
         status: lock === 'held' ? 'held' : unseenAnswer(messages, typeof s.answeredAt === 'string' ? s.answeredAt : '', typeof s.seenAt === 'string' ? s.seenAt : '') ? 'done' : 'idle',
         dir, project: projectRead(s.project),
       });

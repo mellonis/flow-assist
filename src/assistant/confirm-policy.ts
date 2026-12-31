@@ -138,7 +138,9 @@ export function configLineOf(name: string, args: string): string | null {
 export function askPerson(c: Conversation, journalId: string): ConfirmWrite {
   return (name: string, argsStr: unknown, info?: { input?: string; inputId?: string; hostShell?: boolean; id?: string }) => new Promise<boolean>((resolve) => {
     // The one place a confirmation may be answered without the person is a rule the
-    // agent file states, then the auto mode (src/assistant/auto.ts). A rule may always
+    // agent file states, then the auto mode (src/assistant/auto.ts). A loaded
+    // MCP-served skill in the history holds `all` at ask, so neither answers — and the
+    // rule's widening is not said, since it is the hold that answers. A rule may always
     // decline; its `accept` is consulted only where the mode already permits, so it can
     // only narrow what `all` would answer — never lift `run_command` without
     // `shell.autoRun`, an unlisted `web_fetch`, `config_set` or a tool's own write flag.
@@ -147,7 +149,7 @@ export function askPerson(c: Conversation, journalId: string): ConfirmWrite {
     // that does not pause must not close the `/context` panel the person is reading.
     // Nothing here relaxes what agentChat asks about: a tool with no write flag never
     // reaches this function, and the trail and the ✎ diff block still show what ran.
-    const run = { autoRun: shellAutoRun(c.deps.config() as { shell?: unknown }), hostShell: info?.hostShell === true };
+    const run = { autoRun: shellAutoRun(c.deps.config() as { shell?: unknown }), hostShell: info?.hostShell === true, held: c.autoHeldNow() };
     const args = typeof argsStr === 'string' ? argsStr : JSON.stringify(argsStr ?? '');
     // The rule's and the mode's answers go into the journal as they are given; the
     // `rule` word says which one answered.
@@ -166,7 +168,10 @@ export function askPerson(c: Conversation, journalId: string): ConfirmWrite {
       resolve(true);
       return;
     }
-    if (rule?.do === 'accept') {
+    // The hold silences the widening line only under `all`: there the hold, not the mode,
+    // is what answers — the line would say the mode does not, and it does. Under `reads`
+    // and `ask` the line is true as ever.
+    if (rule?.do === 'accept' && !(run.held === true && c.autoMode === 'all')) {
       c.reaction.noteWidening(rule, c.autoMode, (line) => c.deps.pushLog(redactSecrets(line)));
     }
     if (autoConfirms(c.autoMode, name, run)) {

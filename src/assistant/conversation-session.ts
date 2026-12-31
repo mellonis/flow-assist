@@ -59,14 +59,17 @@ export const currentProject = (c: Conversation): string | null =>
 
 // A session gets its id — and its lock — when it first has something to keep: its
 // first save, or the first thing its journal records. Its project is decided here too,
-// from where the shell is at that moment, and never again.
+// and never again: the conversation's own (`inheritedProject`) when one is set — a child
+// keeps its parent's, and a run launched without a project keeps none — else where the
+// shell is at that moment.
 export function ensureSessionId(c: Conversation): string {
   if (!c.sessionId) {
     c.sessionId = newSessionId(); c.createdAt = new Date().toISOString(); c.fingerprint = NO_FILE;
     // The project is the conversation's — its workspace and memory too — with or
     // without a sessions directory to keep it in.
     let project: string | null = null;
-    try { project = projectHere(c); } catch { /* no project — the top level */ }
+    if (c.inheritedProject !== undefined) project = c.inheritedProject;
+    else { try { project = projectHere(c); } catch { /* no project — the top level */ } }
     c.sessionProject = project;
     const dir = c.deps.sessionsDir();
     if (dir) {
@@ -205,6 +208,7 @@ export function snapshotSession(c: Conversation): Session {
     ...(promises.length ? { promises } : {}),
     ...(c.verdicts.length ? { verdicts: c.verdicts } : {}),
     ...(c.outcome ? { outcome: c.outcome } : {}),
+    ...(c.runSource ? { source: c.runSource } : {}),
     ...(children.length ? { children } : {}),
     // What the field holds, as a session keeps it: a /command, a !command or a bang
     // level is being run, not drafted (the chat's `ViewPort.draft`).
@@ -216,6 +220,7 @@ export function snapshotSession(c: Conversation): Session {
     images: [...c.images.values()], imageSeq: c.imageSeq,
     recall: saveRecallState(c.recall),
     ...(c.autoMode !== 'ask' ? { autoMode: c.autoMode } : {}), // `ask` is the absence of the field
+    ...(c.skillsList ? { skillsList: c.skillsList } : {}),
     // A named model is the session's choice; whitespace is no model at all, as on the read.
     ...(typeof c.model === 'string' && c.model.trim() ? { model: c.model.trim() } : {}),
     // A named thinking level the same way (./thinking.ts); absent — the model's own.
@@ -637,12 +642,14 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   c.summary = stripToolMarkup(s.summary ?? '');
   c.plan.load(s.plan, s.promises);
   c.outcome = s.outcome;                 // how the session's work ended; absent — it has not said
+  c.runSource = s.source;                // where a pipeline run came from; absent — an ordinary chat
   c.verdicts = s.verdicts ?? [];         // the delivered reviewer verdicts; absent in older sessions
   c.toolSet.load(s.tools);
   c.resetLiveViews(); // no live view tracked: the session's views are as saved
   c.resetImages(s.images ?? [], s.imageSeq ?? 0);
   c.recall = createRecallState(s.recall); // the ids are hashes: they still name the same items
   c.setAutoMode(s.autoMode ?? 'ask', false); // the mode the session was left in; the file already says it
+  c.skillsList = s.skillsList ?? null; // the skills list the session froze at its first request; absent — taken fresh
   c.model = s.model ?? undefined; // the model the session ran; absent — ai.model
   c.effort = s.effort ?? undefined; // the thinking level it named; absent — the model's own
   c.roundTools = false; // no round is being written
@@ -667,7 +674,7 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   // the person may not remember granting. Not repeated when the session ends in the
   // same note (a restart that changed nothing).
   if (c.autoMode !== 'ask') {
-    const note = autoRestored(c.autoMode, shellAutoRun(c.deps.config() as { shell?: unknown }));
+    const note = autoRestored(c.autoMode, shellAutoRun(c.deps.config() as { shell?: unknown }), c.autoHeldNow());
     if (c.currentRows().at(-1)?.content !== note) c.pushNote(note);
   }
   c.project = emptyProject();

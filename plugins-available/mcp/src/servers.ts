@@ -19,9 +19,15 @@
 // The timers never hold the program open (unref'd, so `config set plugins.…` still
 // exits), and `stop` clears them all — the plugin calls it when the program exits.
 
-import { McpError, createMcpClient as createHttp, type Fetcher, type McpClient, type McpTool } from './client.ts';
+import { McpError, createMcpClient as createHttp, type ConnectInfo, type Fetcher, type McpClient, type McpTool } from './client.ts';
 import { createStdioClient } from './stdio.ts';
+import { DEFAULT_EXTENSIONS, EXT, supportedExtensions, type Era, type ExtensionName, type McpExtensions } from './extensions.ts';
 import { inSeconds, specProblem, toolGroup, unknownReadOnly, type ServerSpec } from './index.ts';
+import { goodEventTypes, startEvents, subscriptionsOf } from './events.ts';
+import { bindSkill, listSkills as listServerSkills, type PluginSkill } from './skills.ts';
+import { realTimers, type Timers } from './timers.ts';
+export { realTimers };
+export type { Timers };
 
 export type ServerState = 'connecting' | 'connected' | 'failed' | 'disabled';
 
@@ -29,22 +35,6 @@ export type ServerState = 'connecting' | 'connected' | 'failed' | 'disabled';
 // every `every`.
 export type RetrySchedule = { delays: number[]; every: number };
 export const RETRY: RetrySchedule = { delays: [5_000, 15_000, 60_000], every: 300_000 };
-
-// The clock and the timers — injected, so a test runs the schedule without waiting it.
-export type Timers = {
-  now: () => number;
-  set: (fn: () => void, ms: number) => unknown;
-  clear: (handle: unknown) => void;
-};
-export const realTimers: Timers = {
-  now: () => Date.now(),
-  set: (fn, ms) => {
-    const t = setTimeout(fn, ms);
-    (t as { unref?: () => void }).unref?.();
-    return t;
-  },
-  clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
-};
 
 type Group = ReturnType<typeof toolGroup>;
 
@@ -65,6 +55,13 @@ export type ServerView = {
   // The server's own name and version, once it answered.
   detail?: string;
   unknownReadOnly?: string[];
+  // What the connection speaks and what it supports, once it answered: the era, the
+  // protocol version it settled on, the extensions both sides declared, and how many
+  // skills its last listing held. Each is set only when it has a value.
+  era?: Era;
+  protocolVersion?: string;
+  extensions?: ExtensionName[];
+  skillCount?: number;
 };
 
 type Entry = ServerView & {
@@ -76,6 +73,10 @@ type Entry = ServerView & {
   timer?: unknown;
   client?: McpClient;
   group?: Group;
+  // The skills the last `skills/list` offered, each bound to this connection's client.
+  skillList: PluginSkill[];
+  // The event loops this connection runs, if it serves the person's subscriptions.
+  events?: { stop(): void };
   // `/command mcp remove` took it out of the run: a call from a turn that saw its tools is told
   // so, never that it came back.
   removed?: true;
@@ -94,12 +95,23 @@ export type ManagerDeps = {
   env?: Record<string, string | undefined>;
   schedule?: RetrySchedule;
   timers?: Timers;
+  // Which extensions the client offers its servers; the clean defaults
+  // (`DEFAULT_EXTENSIONS`) when absent.
+  extensions?: McpExtensions;
+  // The manager's own lines: the plugin hands in its `log`, so every line goes through
+  // one prefix and one place.
+  onLog?: (line: string) => void;
   // Something changed that the tool index or the list shows.
   onChange?: (event?: ServerEvent) => void;
   // The server's entry as the plugin's config has it NOW. `restart` and `enable` read
   // it before they connect, so a setting changed since build applies on that attempt;
   // absent (an older host), the entry the manager was built with stands.
   reread?: (name: string) => ServerSpec | undefined;
+  // Where the event cursors live — the host's per-plugin directory. Absent (an older
+  // host, or none given) leaves no cursor file and starts every subscription from now.
+  stateDir?: () => string | undefined;
+  // Where an event a server pushes goes — the host's plugin events. Absent drops them.
+  push?: (event: { kind: string; payload: unknown }) => void;
 };
 
 const expand = (s: string, env: Record<string, string | undefined>) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => env[v] ?? '');
@@ -126,12 +138,17 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   const env = deps.env ?? process.env;
   const schedule = deps.schedule ?? RETRY;
   const timers = deps.timers ?? realTimers;
+  const ext = deps.extensions ?? DEFAULT_EXTENSIONS;
   const entries = new Map<string, Entry>();
   let stopped = false;
 
+  // The manager's own lines go through the plugin's `log`, so every one of them carries
+  // the same prefix and reaches the same place.
+  const note = (line: string) => deps.onLog?.(line);
+
   const make = (name: string, spec: ServerSpec): Entry => ({
     name, spec, transport: spec.command !== undefined ? 'stdio' : 'http',
-    state: spec.enabled === false ? 'disabled' : 'connecting', tools: [], readOnly: 0, gen: 0, attempt: 0,
+    state: spec.enabled === false ? 'disabled' : 'connecting', tools: [], readOnly: 0, skillList: [], gen: 0, attempt: 0,
   });
   for (const { name, spec } of servers) entries.set(name, make(name, spec));
 
@@ -140,23 +157,30 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   // Lets go of whatever the server holds now: its timer, its client, its group.
   const letGo = (e: Entry) => {
     if (e.timer !== undefined) { timers.clear(e.timer); e.timer = undefined; }
+    e.events?.stop();
+    e.events = undefined;
     e.nextAt = undefined;
     const client = e.client;
     e.client = undefined;
     e.group = undefined;
+    e.skillList = [];
+    delete e.skillCount;
     try { client?.close(); } catch { /* already gone */ }
   };
 
   const clientFor = (e: Entry, gen: number): McpClient => {
     const { spec, name } = e;
     const timeouts = { timeoutMs: spec.timeoutMs, connectTimeoutMs: spec.connectTimeoutMs };
+    // What the client declares to this server, where a line about what it met goes, and
+    // the clock a task poll waits on.
+    const protocol = { ...timeouts, extensions: ext, onNote: (line: string) => note(`${name}: ${line}`), timers };
     if (spec.command !== undefined) {
       return createStdioClient({
         name,
         command: spec.command,
         args: spec.args,
         env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([k, v]) => [k, expand(String(v), env)])),
-        ...timeouts,
+        ...protocol,
         onDead: (err) => lost(e, gen, err),
       });
     }
@@ -164,7 +188,7 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       url: expand(spec.url!, env),
       headers: Object.fromEntries(Object.entries(spec.headers ?? {}).map(([k, v]) => [k, expand(String(v), env)])),
       fetch: deps.fetch,
-      ...timeouts,
+      ...protocol,
     });
   };
 
@@ -185,6 +209,7 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   };
 
   const fail = (e: Entry, err: unknown, later: boolean) => {
+    letGo(e);
     const auth = isAuth(err);
     e.state = 'failed';
     e.auth = auth || undefined;
@@ -206,21 +231,85 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
     fail(e, err, true);
   };
 
-  // Is the server there? One question at a time per server. A 404 to the ping is a
+  // What a connection turned out to speak and to support, recorded on the entry: the era,
+  // the version it settled on, and the extensions both sides declared.
+  const record = (e: Entry, info: ConnectInfo): ExtensionName[] => {
+    e.era = info.era;
+    e.protocolVersion = info.protocolVersion;
+    e.extensions = supportedExtensions(info.era, ext, info.extensions);
+    return e.extensions;
+  };
+
+  // The skills a connection that supports the skills extension lists, validated and bound
+  // to its client; a connection that does not support them lists none. A listing that
+  // fails does not take the connection down: its tools work, it lists no skills, and the
+  // line says why.
+  const listSkillsFor = async (e: Entry, client: McpClient, supported: readonly ExtensionName[]): Promise<PluginSkill[]> => {
+    if (!supported.includes('skills')) return [];
+    try {
+      return listServerSkills(e.name, await client.listSkills(), note).map((r) => bindSkill(r, client));
+    } catch (err) {
+      note(`${e.name}: skills unavailable — ${(err as Error)?.message ?? String(err)}`);
+      return [];
+    }
+  };
+
+  // The event loops a connection that supports events runs for the person's
+  // subscriptions: whatever loops an earlier connection left are stopped first, the loops
+  // start only when the connection supports events and the server has subscriptions, and
+  // the event types are read once inside `startEvents`. The handle lives on the entry, so
+  // letting go of the server takes the timers with it.
+  const startEventsFor = (e: Entry, client: McpClient, supported: readonly ExtensionName[]): void => {
+    e.events?.stop();
+    e.events = undefined;
+    if (!supported.includes('events') || !e.spec.events) return;
+    const subs = subscriptionsOf(e.spec);
+    if (!subs.length) return;
+    e.events = startEvents({
+      server: e.name,
+      client,
+      subs,
+      types: async () => goodEventTypes(await client.listEvents(), (line) => note(`${e.name}: ${line}`)),
+      timers,
+      stateDir: deps.stateDir,
+      log: note,
+      push: deps.push ?? (() => {}),
+      retry: schedule,
+    });
+  };
+
+  // Is the server there? One question at a time per server. A 404 to a legacy ping is a
   // session the server forgot: a new one is started (the client drops its session id),
-  // and the call is made again. A server that does not answer is dropped with the
-  // ping's own reason.
+  // and the call is made again. A modern connection has no session, so a 404 there is
+  // the server gone. A server that does not answer is dropped with the ping's own reason.
   const check = (e: Entry, gen: number, client: McpClient & { forgetSession?: () => void }): Promise<Verdict> => {
     e.checking ??= (async (): Promise<Verdict> => {
       try {
         await client.ping();
         return 'kept';
       } catch (err) {
-        if (err instanceof McpError && err.status === 404 && client.forgetSession) {
+        if (err instanceof McpError && err.status === 404 && client.era === 'legacy' && client.forgetSession) {
           try {
             client.forgetSession();
-            await client.initialize();
-            return gen === e.gen ? 'retry' : 'dropped';
+            // The new connection is probed again, so what the entry records is the new
+            // answer's: a server may have moved to another era or dropped an extension,
+            // and its skills are listed again against the new connection.
+            const info = await client.connect();
+            if (gen !== e.gen) return 'dropped';
+            const recorded = record(e, info);
+            const skills = await listSkillsFor(e, client, recorded);
+            // The listing is awaited, so a disable or a restart may land meanwhile: the
+            // generation is checked again, as `connect()` checks its own await, so this
+            // attempt never writes into an entry a later one owns or starts event loops on
+            // a client it closed.
+            if (gen !== e.gen) return 'dropped';
+            e.skillList = skills;
+            if (recorded.includes('skills')) e.skillCount = skills.length;
+            else delete e.skillCount;
+            // The new connection's events: loops an earlier connection ran are stopped,
+            // and a connection that supports events starts its own from a fresh listing.
+            startEventsFor(e, client, recorded);
+            return 'retry';
           } catch (again) { lost(e, gen, again); return 'dropped'; }
         }
         lost(e, gen, err);
@@ -241,6 +330,9 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   async function connect(e: Entry, later: boolean): Promise<void> {
     const problem = specProblem(e.spec);
     if (problem) {
+      letGo(e);
+      e.tools = [];
+      e.readOnly = 0;
       e.state = 'failed';
       e.reason = problem;
       changed({ kind: 'failed', name: e.name, reason: problem, ...(later ? {} : { first: true as const }) });
@@ -256,8 +348,12 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
     e.client = client;
     try {
       // Both steps are bounded by `connectTimeoutMs` each.
-      const info = await client.initialize();
+      const info = await client.connect();
       const tools = await client.listTools();
+      if (gen !== e.gen) { try { client.close(); } catch { /* gone */ } return; }
+      // The skills the connection supports, listed once on every connect: a reconnect
+      // reads a changed listing again, and each skill is bound to this connection's client.
+      const skills = await listSkillsFor(e, client, supportedExtensions(info.era, ext, info.extensions));
       if (gen !== e.gen) { try { client.close(); } catch { /* gone */ } return; }
       const group = toolGroup(e.name, e.spec, client, tools, info.instructions, {
         onFail: (err) => {
@@ -276,9 +372,18 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       e.tools = tools;
       e.readOnly = group.tools.filter((t) => !t.write).length;
       e.detail = `${info.serverName ?? 'server'}${info.serverVersion ? ` ${info.serverVersion}` : ''}`;
+      // What this connection turned out to speak and to support.
+      const recorded = record(e, info);
+      e.skillList = skills;
+      if (recorded.includes('skills')) e.skillCount = skills.length;
       const unknown = unknownReadOnly(e.spec, tools);
       e.unknownReadOnly = unknown.length ? unknown : undefined;
       changed({ kind: 'connected', name: e.name, tools: tools.length, ...(later ? {} : { first: true as const }) });
+      // The person asked for events and this server cannot serve them: the connection
+      // stays, its tools work, and the line is said once per connect.
+      if (ext.events && !recorded.includes('events'))
+        note(`${e.name}: events unavailable — ${info.era === 'legacy' ? 'the server is legacy' : `the server does not advertise ${EXT.events}`}`);
+      startEventsFor(e, client, recorded);
     } catch (err) {
       if (gen !== e.gen) return;
       // A server started as a command that did not make it through the handshake is
@@ -310,7 +415,11 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       return [...entries.values()].flatMap((e) => (e.state === 'connected' && e.group ? [e.group] : []));
     },
     list(): ServerView[] {
-      return [...entries.values()].map(({ spec: _s, gen: _g, attempt: _a, timer: _t, client: _c, group: _gr, checking: _ch, ...view }) => ({ ...view }));
+      return [...entries.values()].map(({ spec: _s, gen: _g, attempt: _a, timer: _t, client: _c, group: _gr, skillList: _sl, events: _ev, checking: _ch, ...view }) => ({ ...view }));
+    },
+    // The skills of the servers connected now, in the order they are configured.
+    skills(): PluginSkill[] {
+      return [...entries.values()].flatMap((e) => e.skillList);
     },
     has: (name: string) => entries.has(name),
     // Off at once: its group goes, a stdio process is stopped, no retry is left.

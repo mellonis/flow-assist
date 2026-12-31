@@ -7,6 +7,8 @@ import path from 'node:path';
 import { stripUp } from './helpers/work-panel';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import { hostStateDir } from '../config/load';
+import { findAgents, resolveAgent } from '../assistant/agent-find';
+import { agentTrustPath, recordAgentStart } from '../assistant/agent-trust';
 import { OUTCOME_AT } from '../assistant/outcome';
 import { acquireLock, journalPath, lockPath, newSessionId, projectHome } from '../assistant/sessions';
 import { BRAIN_GONE } from '../assistant/brain-lost';
@@ -15,7 +17,7 @@ import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-f
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
-afterEach(() => { globalThis.fetch = realFetch; fs.rmSync(path.join(hostStateDir(), 'agents', 'picker-outcome.md'), { force: true }); });
+afterEach(() => { globalThis.fetch = realFetch; fs.rmSync(path.join(hostStateDir(), 'agents', 'picker-outcome.md'), { force: true }); fs.rmSync(path.join(hostStateDir(), 'agents', 'picker-run.md'), { force: true }); fs.rmSync(agentTrustPath(), { force: true }); });
 
 const dirOf = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fa-picker-e2e-'));
 const flat = (s: string) => s.replace(/[\s│╭╮╰╯─]+/g, '');
@@ -720,5 +722,60 @@ test('a busy session\'s outcome cell says working first', async () => {
   expect(rowOf(frame, 'the tidy finished')).toContain('caught up — done — the tidy finished');
   expect(frame).not.toContain('working —');
   expect(frame).not.toContain('idle —');
+  await ui.close();
+});
+
+test("a pipeline run's row says where it came from, keeps its own title, and ⏎ opens it as a live session held here", async () => {
+  const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-picker-run-')));
+  const dir = dirOf();
+  const agent = path.join(hostStateDir(), 'agents', 'picker-run.md');
+  fs.mkdirSync(path.dirname(agent), { recursive: true });
+  fs.writeFileSync(agent, '---\ndescription: picker run pipeline\nauto: reads\nwrites: ask\n---\nRelease the notes.\n');
+  const model = new ScriptedModel();
+  model.script([{ text: 'plain answer' }], [{ hold: true }]);
+  let door: BrainClient | undefined;
+  const ui = await bootApp(model, 220, 40, undefined, { sessions: { dir }, shell: { roots: [project] } }, {
+    startDir: project,
+    brainClient: (local) => (door = local),
+  });
+  await ui.press('F');
+  await ui.type('plain question');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame!.includes('plain answer'), 200, 'the ordinary answer');
+  // A schedule's run starts only an agent file the person has started before.
+  const hit = resolveAgent('picker-run', findAgents({ config: ui.config as never, cwd: project, plugins: [] }));
+  if (!hit.ok) throw new Error(hit.message);
+  if (!recordAgentStart(hit.agent)) throw new Error('could not record trust for @picker-run');
+  const out = await door!.pipelineLaunch({
+    agentFile: 'picker-run', project, pipeline: 'release-notes',
+    dedupeKey: 'picker-run-1', source: { kind: 'schedule', id: '09:00' },
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await settleUntil(() => model.held, 200, "the run's held turn");
+
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle(10);
+  let frame = ui.backend.lastFrame!;
+  // The run's row keeps its own title (`<pipeline> · <trigger>`) and draws the source
+  // line; an ordinary session's row draws no source words.
+  const runRow = rowOf(frame, 'release-notes');
+  expect(runRow).toContain('release-notes · schedule 09:00');
+  expect(runRow).toContain('pipeline · schedule 09:00');
+  expect(runRow).toContain('here');
+  expect(rowOf(frame, 'plain question')).toContain('this chat');
+  expect(rowOf(frame, 'plain question')).not.toContain('pipeline ·');
+
+  // Filter to the run alone: the row keeps its words and the hint offers open.
+  await ui.type('release');
+  await settle();
+  frame = ui.backend.lastFrame!;
+  expect(frame).toContain('Sessions · all · 1 of 2');
+  expect(rowOf(frame, 'release-notes')).toContain('pipeline · schedule 09:00');
+  expect(frame).toContain('⏎ open');
+  // ⏎ on a run the brain drives (shown as `here`) opens it as any live session of this brain.
+  await ui.press('return');
+  await settleUntil(() => (ui.backend.lastFrame ?? '').includes('[Pipeline run: schedule «09:00»'), 200, 'the run opened');
+  expect(ui.backend.lastFrame).not.toContain('Sessions ·');
+  expect(ui.backend.lastFrame).toContain('"release-notes · schedule 09:00"');
   await ui.close();
 });

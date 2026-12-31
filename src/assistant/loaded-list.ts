@@ -8,12 +8,15 @@ import { agentStarterOf, skillsFinderOf } from './conversation-turn.js';
 import { standingOf } from './agent-model.js';
 import { skillChanged, skillTrusted, standingNow, type AgentStanding } from './agent-trust.js';
 import type { FoundAgent, FoundAgents } from './agent-find.js';
-import type { FoundSkill, FoundSkills } from './skill-find.js';
+import type { DiskFoundSkill, FoundSkill, FoundSkills } from './skill-find.js';
 
 // One row of the answer: a found skill or agent, and where it stands — `recorded` (a
 // plugin's always), `changed` (a record under another content), `unrecorded` (never
 // started by the person).
 export type LoadedSkill = FoundSkill & { standing: AgentStanding };
+// A row that stands on a directory: the flows that read a skill's directory again take
+// this, never a served row — a served skill has no directory here.
+export type DiskLoadedSkill = DiskFoundSkill & { standing: AgentStanding };
 export type LoadedAgent = FoundAgent & { standing: AgentStanding };
 export type LoadedSkills = Omit<FoundSkills, 'skills' | 'shadowed'> & { skills: LoadedSkill[]; shadowed: LoadedSkill[] };
 export type LoadedAgents = Omit<FoundAgents, 'agents' | 'shadowed'> & { agents: LoadedAgent[]; shadowed: LoadedAgent[] };

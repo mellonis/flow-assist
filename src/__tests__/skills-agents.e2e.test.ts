@@ -11,6 +11,7 @@ import { agentHash, parseAgentFile } from '../assistant/agent-file.ts';
 import { agentTrusted, agentTrustPath, recordAgentStart, skillKeyOf } from '../assistant/agent-trust.ts';
 import { readJournal, type JournalEvent } from '../assistant/journal.ts';
 import { loadSkillFresh } from '../assistant/skill-file.ts';
+import { scopeHash } from '../assistant/scope-file.ts';
 import { hostStateDir } from '../config/load.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
 import { listTree } from './helpers/session-files';
@@ -180,5 +181,24 @@ test('the skills are read once when no question was asked, twice when one was (a
   const asked = await start('withq', 'skills: alpha\n', true);
   expect(trusted).toBe(1);
   expect(asked).toBe(2);
+  ui.app.unmount();
+});
+
+test('a scope whose mode is none preloads nothing and the note says the file\'s skills were ignored', async () => {
+  const { agents, root, child, ui } = await chat('GO-NONE');
+  person('alpha', 'ALPHA-BODY');
+  const scopeText = '---\ninclude: global\nskills: none\n---\n';
+  const scopeFile = path.join(root, '.flow-assist', 'scopes', 'quiet.md');
+  fs.mkdirSync(path.dirname(scopeFile), { recursive: true });
+  fs.writeFileSync(scopeFile, scopeText);
+  const text = agentDoc('scope: quiet\nskills: alpha\n', 'GO-NONE go');
+  const file = write(path.join(agents, 'job.md'), text);
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [{ id: 'quiet', hash: scopeHash(scopeText) }]);
+  child.script([{ text: 'ok' }]);
+  await ask(ui, '/subagent @job');
+  await settleUntil(() => child.requests.length === 1);
+  expect(firstUser(child.requests[0]!)).toBe('GO-NONE go');
+  await settleUntil(() => frameOf(ui).includes('skills ignored'));
+  expect(frameOf(ui)).toContain("@job: skills ignored — the scope's mode is none");
   ui.app.unmount();
 });

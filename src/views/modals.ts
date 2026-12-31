@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, type PickerScope, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, sourceWords, type PickerScope, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -369,7 +369,7 @@ export const overlay = (width: number, height: number, zIndex = 10) => ({
 // The chat's own frames (the chat box, the session picker, a command panel): the side
 // with the keys wears the accent, and a docked panel without them the idle border. A
 // panel that is not the chat's own keeps the plain border.
-const chatFrameBorder = (m: Record<string, string | undefined>, focused: boolean, plain = false) =>
+export const chatFrameBorder = (m: Record<string, string | undefined>, focused: boolean, plain = false) =>
   plain ? m.border : focused ? m.accent : m.idleBorder;
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -2666,6 +2666,9 @@ export interface ChatHead {
   open: boolean;
   details: ChatHeadDetail[];
   screens: ChatHeadScreen[];
+  // The `on screen` row the keyboard cursor is on (↑/↓ while the strip is open), or
+  // absent — a click still reaches every focusable row.
+  cursor?: number;
 }
 // How the strip is laid out in a box of `boxH` rows with `besides` taken by the rest
 // of the column. `rows` is what the transcript gives up; when the box is too short for
@@ -2675,13 +2678,19 @@ export interface HeadStripLayout { rows: number; open: boolean; screens: ChatHea
 const HEAD_MIN_TRANSCRIPT_ROWS = 3;
 export function headStripLayout(head: ChatHead | null | undefined, boxH: number, besides: number): HeadStripLayout {
   if (!head || head.where === '') return { rows: 0, open: false, screens: [] };
-  if (!head.open) return { rows: 1, open: false, screens: [] };
+  // A blank row under the strip keeps it off the conversation under it, folded or not.
+  if (!head.open) return { rows: 2, open: false, screens: [] };
   const room = boxH - 3 - besides;
-  const base = 2 + head.details.length;
-  const cap = Math.max(0, room - HEAD_MIN_TRANSCRIPT_ROWS - base);
+  const allowance = room - HEAD_MIN_TRANSCRIPT_ROWS;
+  // Where the session is, the details, and the blank row under them. The on-screen group
+  // is its heading plus one row per screen, and is drawn only when there is a screen to
+  // list — an empty group says nothing and costs a row.
+  const fixed = 1 + head.details.length + 1;
+  const groupHeading = head.screens.length > 0 ? 1 : 0;
+  const cap = Math.max(0, allowance - fixed - groupHeading);
   const screens = head.screens.slice(0, Math.min(head.screens.length, cap));
-  const rows = base + screens.length;
-  return rows <= room - HEAD_MIN_TRANSCRIPT_ROWS ? { rows, open: true, screens } : { rows: 1, open: false, screens: [] };
+  const rows = fixed + (screens.length ? 1 + screens.length : 0);
+  return rows <= allowance ? { rows, open: true, screens } : { rows: 2, open: false, screens: [] };
 }
 
 // What `renderChatModal` reads to measure its column; the chat's key handler passes the
@@ -2856,6 +2865,7 @@ export function renderChatModal({
   shellCwd = '',
   autoMode = 'ask',
   autoRun = false,
+  autoHeld = false,
   pendingConfirm = null,
   askNotice = null,
   pendingQuestion = null,
@@ -2987,6 +2997,9 @@ export function renderChatModal({
   // The person's `shell.autoRun`: with `all`, commands run unasked too, and the badge
   // says so.
   autoRun?: boolean;
+  // A loaded MCP-served skill in the conversation's history: `all` asks for every write
+  // and command while it stands, and the badge says so. `held` is the queue's flag.
+  autoHeld?: boolean;
   // `command`: a run_command call — shown whole and wrapped, since the person is
   // deciding on exactly that line.
   pendingConfirm?: ConfirmAsk | null;
@@ -3211,7 +3224,7 @@ export function renderChatModal({
   // The badges that stand to the right of the hint row take their cells from the same
   // line: the tokens fit in what they leave, so a longer table never pushes a badge
   // off the row.
-  const autoText = autoBadge(autoMode, autoRun);
+  const autoText = autoBadge(autoMode, autoRun, autoHeld);
   const rowTail = (bgBadge ? cellWidth(` · ${bgBadge}`) : 0)
     + (waitingElsewhere > 0 ? cellWidth(`  ⏸ ${waitingElsewhere}`) : 0)
     + (unreadElsewhere > 0 ? cellWidth(`  ● ${unreadElsewhere}`) : 0)
@@ -3226,21 +3239,40 @@ export function renderChatModal({
   // head strip: where the chat is, quiet, cut to the width — never a message and never
   // the title bar's own. The transcript gives it its rows and nothing beside the
   // conversation moves.
+  // The strip's rows stand on the panel ground (`fieldBg`) unfolded, in the chat's own
+  // ink — a strip that is asking to be read is not dimmed — and on the chat's own ground
+  // folded. The blank row under it is the CHAT's ground in both states, so it reads as a
+  // gap and never as part of the strip; `headStripLayout` counts it. The ground paints
+  // its own ink, so it sets it.
   const headStrip = head && headLayout.rows > 0
     ? h(Box, { key: 'head', flexDirection: 'column', width: '100%', flexShrink: 0, selectable: false },
-        h(Text, { key: 'head-where', dim: true, wrap: 'truncate', selectable: false },
-          `${head.where}  ${headLayout.open ? '▾' : '▸'} info${!headLayout.open && head.screens.length ? `  ▸ ${head.screens.length} ${head.screens.length === 1 ? 'screen' : 'screens'}` : ''}`),
-        ...(headLayout.open ? [
-          h(Text, { key: 'head-on-screen', dim: true, wrap: 'truncate', selectable: false }, ' · on screen'),
-          ...headLayout.screens.map((s, i) => h(Text, {
-            key: `head-screen-${i}`,
-            wrap: 'truncate',
-            selectable: false,
-            ...(s.current ? { color: m.accent } : {}),
-            ...(s.focus ? {} : { dim: true }),
-          }, ` ${s.current ? '▸' : ' '} ${s.focus ? '⏎' : ' '} ${s.label}`)),
-          ...head.details.map((d, i) => h(Text, { key: `head-detail-${i}`, dim: true, wrap: 'truncate', selectable: false }, ` · ${d.label}  ${d.value}`)),
-        ] : []))
+        h(Box, {
+          key: 'head-rows',
+          flexDirection: 'column',
+          width: '100%',
+          selectable: false,
+          ...(headLayout.open ? { backgroundColor: m.fieldBg, color: m.text } : {}),
+        },
+          h(Text, { key: 'head-where', ...(headLayout.open ? {} : { dim: true }), wrap: 'truncate', selectable: false },
+            `${head.where}  ${headLayout.open ? '▾' : '▸'} info${!headLayout.open && head.screens.length ? `  ▸ ${head.screens.length} ${head.screens.length === 1 ? 'screen' : 'screens'}` : ''}`),
+          ...(headLayout.open ? [
+            // The group of screens the plugins report on screen is drawn only when there is
+            // one: an empty heading says nothing and reads as a promise of a list.
+            ...(headLayout.screens.length ? [
+              h(Text, { key: 'head-on-screen', wrap: 'truncate', selectable: false }, ' · on screen'),
+              ...headLayout.screens.map((s, i) => h(Text, {
+                key: `head-screen-${i}`,
+                wrap: 'truncate',
+                selectable: false,
+                ...(s.current ? { color: m.accent } : {}),
+                ...(s.focus ? {} : { dim: true }),
+                ...(head.cursor === i ? { inverse: true } : {}),
+              }, ` ${s.current ? '▸' : ' '} ${s.focus ? '⏎' : ' '} ${s.label}`)),
+            ] : []),
+            ...head.details.map((d, i) => h(Text, { key: `head-detail-${i}`, wrap: 'truncate', selectable: false }, ` · ${d.label}  ${d.value}`)),
+          ] : [])),
+        // The gap: the chat's own ground in both states (the window paints `m.bg`).
+        h(Text, { key: 'head-gap', selectable: false }, ''))
     : null;
   const chatColumn = h(Box, { key: 'chat-column', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
     headStrip,
@@ -3594,9 +3626,9 @@ export function renderChatModal({
 
 // ─── The session picker (pure render) ─────────────────────────────────────────
 // `/sessions` in the chat's own frame, in the conversation's place — so it is the same
-// wherever the chat is. One row per session, each ONE terminal line: the title
-// (cut), whose it is, when it was last used, its size, how many messages. The state and
-// what a key does are src/assistant/session-picker.ts.
+// wherever the chat is. One row per session, each ONE terminal line: the title (cut),
+// the source line when it is a pipeline run's, whose it is, when it was last used, its
+// size, how many messages. The state and what a key does are src/assistant/session-picker.ts.
 const pickerField = (prompt: string, value: string, caret: number, m: Record<string, string | undefined>) => {
   // The caret cell is the whole cluster at the caret — a flag, an emoji with its
   // modifiers — never one code point of it.
@@ -3700,9 +3732,12 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : status === 'done' ? { text: 'done', style: { color: m.assistantAccent } }
       : null;
+    // A run's row names where it came from — `pipeline · schedule 09:00` and the like;
+    // an ordinary session's row has no source line.
+    const source = sourceWords(r.source);
     // The title is what a person picks by, so it keeps up to half the row; the meta gives
-    // way first (it shrinks far faster), then the declaration, then whose it is — each
-    // cut, never pushed off.
+    // way first (it shrinks far faster), then the declaration, then the source line, then
+    // whose it is — each cut, never pushed off.
     return h(ListRow, { key: r.id, hover: hover && !!pick, onClick: pick ? () => pick(i) : undefined,
       // This chat's own row sits on the person's ground with its own ink (a row that
       // paints a ground sets its ink) — with the cursor's `›` and title over it as ever.
@@ -3711,6 +3746,7 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
       h(Text, { key: 'mark', bold: true, color: m.accent, selectable: false }, active ? '› ' : '  '),
       h(Box, { key: 'title', flexGrow: 1, flexShrink: 1, overflow: 'hidden', minWidth: Math.min(cellWidth(title), Math.floor((inner - 2) / 2)) },
         h(Text, { wrap: 'truncate', bold: active, underline: lit, color: active ? m.accent : undefined }, title)),
+      source ? h(Box, { key: 'source', flexShrink: 10, overflow: 'hidden' }, h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `  ${source}`)) : null,
       declared ? h(Box, { key: 'outcome', flexShrink: 20, overflow: 'hidden' }, h(Text, { ...declared.style, selectable: false, wrap: 'truncate' }, `  ${declared.text}`)) : null,
       mark ? h(Box, { key: 'whose', flexShrink: 1, overflow: 'hidden' }, h(Text, { ...mark.style, selectable: false, wrap: 'truncate' }, `  ${mark.text}`)) : null,
       h(Box, { key: 'meta', flexShrink: 1000, overflow: 'hidden' }, h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `  ${meta}`))] });

@@ -3,6 +3,166 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## 0.4.0 — 2026-12-31
+
+- **MCP extensions, the host's half (#195): two plugin seams, served skills, the frozen
+  list, the hold and `eventId`.** A plugin's shape gains an optional `skills` hook
+  (`skills?: () => PluginSkill[]`) that serves skills to the host's registry, and
+  `host.services.pluginStateDir()` answers the plugin's own directory under the host's state
+  directory (`<hostStateDir()>/plugins/<plugin name>`); both are additive, an older host
+  never calls the hook and reads no directory, and `HOST_API` stays 4. A served skill is a
+  skill of the host's registry named `mcp/<server>/<path…>` (three segments or more, the
+  server read from the id's second segment), read through the plugin's `read()`; it is never
+  preloaded and never resolved by a short name, its `/skill` row names its
+  `MCP server <server>`, and its trust record is its own (`skill:mcp:<server>:<uri>`, held
+  against the listing's hash — trusting the plugin never covers what it serves), shown at the
+  y/n with its URI and file count. The daemon's `/skill` flows run a served skill end to end
+  (the chat routes one to the daemon's `skillLoad`/`skillTrust` verbs), and the journal's
+  `source` is `mcp:<server>`. A session's skills list is frozen at its first request and
+  saved with the session (`Session.skillsList`; `Session.version` stays 1): a later change is
+  one quiet, framed note (`The skills list changed — …`) delivered as a background row, never
+  a system-prompt rewrite, and `/compact` or an automatic compaction re-takes the list. While
+  a conversation's history holds a loaded MCP-served skill, the auto mode is held at ask —
+  `all` runs no write or command, whatever `shell.autoRun` says, the badge reads
+  `auto: writes (held: mcp skill)`, a child started from it keeps the hold, and the brain
+  snapshot carries `autoHeld`. A trigger event's payload gains an optional `eventId` (a
+  non-empty string of at most 200 characters): the dedupe key grows a trailing `:<eventId>`,
+  so two events with the same captures and different ids start two runs while the same id
+  twice starts one, and an `eventId` that is not such a string is dropped with one log line
+  naming the plugin and the rule while the event runs without it. No wire change (`WIRE_V`
+  stays 2); docs/plugins.md, docs/usage.md, docs/safety.md and examples/notes state the
+  contract.
+
+- **MCP extensions, the plugin's half (#195): the `mcp` plugin speaks both MCP eras and
+  the Skills, Tasks and Events extensions.** A connection probes with `server/discover`
+  first: a result naming its `supportedVersions`, or a `-32022` answer, is the modern era
+  (`2026-07-28` — `_meta` on every request and the `MCP-Protocol-Version`, `Mcp-Method` and
+  `Mcp-Name` headers, and no session), and anything else about the probe falls to the
+  legacy `initialize` (`2025-06-18`) whose own error is reported when it fails; a legacy
+  server sees one extra `server/discover` probe and one extra `capabilities.extensions`
+  field in `initialize` when an extension is declared, and nothing else. A modern tool's
+  `x-mcp-header` mirrors its argument in `Mcp-Param-*`, and a `-32020`/`-32001` mismatch
+  re-reads `tools/list` once and makes the call again. `plugins.mcp.extensions.{skills,
+  tasks,events}.enabled` (skills and tasks on, events off) says what the client declares
+  and supports — skills in both eras, tasks and events in the modern one only — and the
+  connected server's log line and `/mcp` row end with the version and `skills <n> · tasks ·
+  events (beta)`. A `tools/call` answered with a task is polled (`tasks/get`, `tasks/cancel`)
+  inside that call, bounded by `timeoutMs`, and the task's result is the call's result. The
+  skills a server serves are listed on every connect and handed to the host's skill registry
+  through the plugin's `skills` hook — id `mcp/<server>/<skill-path>`, read verified against
+  the listing's size and `sha256:` digest and never cached, listed and approved by `/skill`
+  under its `MCP server <server>` source. Events, with
+  `plugins.mcp.extensions.events.enabled` on, are subscriptions written on a server's
+  `events` block (trigger rule, the server's event type, its arguments): checked against
+  `events/list` on every connect, polled on the plugin's own timers with the cursor kept at
+  `<pluginStateDir>/events/<server>/<sha256>.json`, and fired as the trigger rule through
+  `host.services.pushPluginEvent` (the event's id as `eventId`). It reads two additive seams
+  and needs no host change — a host without `shape.skills` gets no served skills and one
+  without `host.services.pluginStateDir` keeps no cursor, `HOST_API` stays 4,
+  `Session.version` stays 1, no wire change (`WIRE_V` stays 2). The plugin's README states
+  the extensions, the `events` block and the lines.
+
+- **Always-on memory telemetry for the TUI client and the brain daemon.** Both processes
+  append a sample a half minute to `<stateDir>/memory-telemetry.jsonl` — `rss`,
+  `heapTotal`, `heapUsed`, `external`, `arrayBuffers`, and one count per registered gauge
+  (`brainClient*.{conversations,rows,draws,screens}` on the client's mirrors,
+  `localBrain*.{conversations,live,children,draws,screens}` on the daemon's door). Gauges
+  hold their owner weakly, so the record never keeps alive what it measures. The record
+  is capped at 2 MiB (newest 4000 lines, trimmed by rename), costs nothing when idle
+  beyond a line a sample, needs no flag and no inspector attached, and is read by
+  `bun scripts/memory-report.ts`.
+  `FLOW_ASSIST_MEMORY_TELEMETRY=0` turns it off for a process.
+  The V8 heap snapshot at a rung of resident memory (1, 2 or 4 GiB, below a 6 GiB
+  ceiling, once per rung per process, into `<stateDir>/memory-snapshots/`) is opt-in with
+  `FLOW_ASSIST_HEAP_SNAPSHOT=1`: written in-process on Bun it takes whole seconds and
+  costs the process its heap's size in resident memory that never comes back, so a
+  long-lived client paid it at every rung it crossed. No wire, config key or
+  plugin-contract change; `HOST_API` stays 4.
+
+- **The daemon's snapshot pushes are coalesced and bounded.** A snapshot is the whole read
+  side of every conversation, and every movement of any conversation asked for one: a
+  streaming turn wrote a megabyte frame several times a second. The fanout now writes one
+  frame per `SNAPSHOT_PUSH_EVERY_MS` (200 ms; the first movement after a quiet spell goes
+  out at once, the ones inside the window share the frame at its end, built then). A peer
+  whose undelivered queue is past `PEER_QUEUE_MAX_BYTES` (8 MiB — a client that stopped
+  reading) has its snapshot pushes dropped instead of queued, and one fresh frame goes out
+  when it catches up; events and replies are queued as before. A child's rows in the
+  snapshot are bounded by bytes as well as by count: the newest rows ride while their
+  text fits `WATCH_ROWS_BYTES` (64 KiB), one row always does. No wire, config key or
+  plugin-contract change.
+
+- **Scopes name the skills they preload (`skills-list:`).** A scope file gains `skills-list:` —
+  comma-separated `<plugin>/<name>` skills (the slash required) that the scope preloads. The
+  names union along the include chain while `skills:` stays the mode — `none`, `listed` or
+  `preload`, last-wins — with a `skills-list:` alone implying `preload` and `skills: none` or
+  `skills: listed` beside it in one file a parse error. Under `preload` a run loads the agent
+  file's own `skills:` names first and then the scope's, framing a skill both name once and
+  naming a scope-named skill `(scope <name>)` in the preloaded note, the start note and a
+  missing, untrusted or oversized refusal; under `none` or `listed` nothing is preloaded and a
+  one-line note says the skills list was ignored. `/scope` lists a scope's
+  `· preload: a/b, c/d` names or its `· skills: none|listed` mode beside names it does not
+  preload; the trust y/n lists the file's skills then the scope's with `(scope <name>)`, saying
+  they are not loaded when the mode preloads none. `docs/usage.md` and `docs/plugins.md` state
+  the key; an older host refuses it as an unknown key and does not offer the scope. `HOST_API`
+  stays 4, `Session.version` stays 1, no wire change.
+
+- **The socket wire is dialect 2 (`@flow-assist/wire` 2.0.0).** The pipeline, schedule and
+  trigger shapes are the ones the daemon speaks — `PipelineSource` carries a plugin's own
+  call (`{ kind: 'plugin', plugin }`), `ScheduleSpec`/`ScheduleRow` are the schedule file's
+  entry (the `pipeline` it names, one of `cron`/`at`/`every`, `args`, `catchUp`, `dryRun`,
+  `timezone`, `project`, and the row's `nextAt`, `spent`, `broken`, `off` and `origin`),
+  and `PipelineLaunchSpec`/`RunRow` name the run's `pipeline`, `sessionId`, `dryRun` and
+  `params`. Seventeen verbs the daemon switches on join the vocabulary — the pipeline
+  definitions, detail, run, can-run and the person's levers (`pipelineList`,
+  `pipelineDetail`, `pipelineRun`, `pipelineCanRun`, `pipelineEnable`, `pipelineDisable`,
+  `pipelineNew`, `pipelineRemove`), the schedule pause lever (`schedulePause`,
+  `scheduleResume`), the trigger bindings (`triggersList`, `triggersPause`,
+  `triggersResume`, `triggersRemove`), `archive`, `unarchive` and `busy` — and
+  `pipelineRuns` takes `pipeline` beside `sourceKey`. A client whose first frame states
+  `v: 1` is refused by name (`the daemon speaks wire 2`) and its connection ends; one that
+  states no dialect speaks the daemon's own. The artifact's `$id` is
+  `https://flow-assist.dev/wire/v2/schema.json`: a consumer re-vendors it and regenerates
+  its client. `HOST_API` stays 4 and the host version stays 0.3.0.
+
+- **Named pipelines, a schedule file, trigger bindings, the pipeline desk and the chat
+  commands (#192).** A pipeline is a YAML file — project `.flow-assist/pipelines/<name>.yaml`,
+  person `pipelines/<name>.yaml` in the config directory, or a plugin's `manifest.pipelines`
+  — naming an agent file, typed `args`, `allow`, `disabled` and `seed`; `/pipeline run <name>
+  [k=v …] [--dry-run]` starts one by name, and `flow-assist pipeline run <agent-file>` stays
+  the manual door by agent file. Schedules live in your own `schedules.yaml` in the config
+  directory: a cron line, an `at` instant or an `every` interval, with `args`, `catchUp:
+  once`, `dryRun`, `timezone`, `project` and an `id` (a uuid is written back when it is
+  absent); `flow-assist schedule add <line> <pipeline>` takes `--at`, `--every`, `--arg`,
+  `--id`, `-p/--project`, `--tz`, `--dry-run` and `--no-catch-up`, and `pause`/`resume` join
+  `list`, `remove` and `history` — an existing schedules registry is migrated into
+  definitions and entries at the daemon's start. Your config's `triggers.<rule>` binds a
+  plugin's event rule to the pipelines it starts (`pipelines`, `paused`, `project`), the
+  event's captures filling the arguments of the same name. The person's levers are
+  `pipelines.disabled`, `schedules.disabled` and `triggers.<rule>.paused`: `/pipeline
+  enable|disable`, `/schedule pause|resume`, `/triggers pause|resume` and the desk's `e`/`p`
+  write them, never a shared file. `P` opens the pipeline desk (Pipelines · Schedules ·
+  Triggers, grouped by project, Tab on `on`/`off`/`all`, a filter, `⏎` a detail and a run's
+  session, `r` run or run again, `e`/`p` enable or pause, `^X` twice to remove what your own
+  files hold, `^N` a new pipeline or schedule entry); `/pipeline list`, `/schedule list` and
+  `/triggers list` open it on their tab, `/pipeline show|status <name>` prints one pipeline's
+  detail, and `/schedule add <line> <pipeline>` speaks the CLI's words. The session picker's
+  row for a pipeline run carries its source — `pipeline · schedule <id>`, `pipeline · event
+  <plugin>/<rule>`, `pipeline · plugin <name>`, `pipeline · you` — and the run's title is its
+  pipeline beside that trigger. A plugin's `manifest.pipelines` and
+  `host.services.pipelines.run`/`canRun` are additive (`HOST_API` stays 4).
+
+- **The unfolded head strip stands on the panel ground and is not dimmed.** It reads as
+  the block it is (where the session is, the screens, the session's details) instead of
+  quiet chrome, one blank row under it keeps it off the conversation, and the `· on screen`
+  group is drawn only when a plugin reports a screen — an empty heading promised a list
+  that was not there.
+
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.4.0`
+  published first, `@flow-assist/remote@0.4.0` second — remote pins the vocabulary
+  package by its exact version (0.4.0), so the vocabulary is on npm before the
+  package that names it. The GitHub release carries the four cross-compiled binaries
+  and the bundled plugins' tarballs. `@flow-assist/wire` is not published.
+
 ## 0.3.0 — 2026-12-30
 
 - **A sticky head strip above the chat (#191).** The where-line (`"title" · last 16:36 ·

@@ -4,9 +4,11 @@
 // passing remark, and every answer with the seat (`ai.reviewer`) off or unset.
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { agentHash } from '../assistant/agent-file.ts';
 import { recordAgentStart, recordSkillLoad } from '../assistant/agent-trust.ts';
+import { scopeHash } from '../assistant/scope-file.ts';
 import { absentGroupsNote } from '../assistant/agent-start.ts';
 import { Conversation } from '../assistant/conversation.ts';
 import { loadSkillFresh } from '../assistant/skill-file.ts';
@@ -19,7 +21,12 @@ import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
-afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
+const made: string[] = [];
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  closeRigs();
+  for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
 const checkScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
@@ -119,8 +126,27 @@ const writeSkill = (rig: Rig, name: string, body: string) => {
   fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\ndescription: ${name} words\n---\n${body}\n`);
   const fresh = loadSkillFresh(dir, { kind: 'project' });
   if (!fresh.ok) throw new Error('the fixture skill is unreadable');
-  recordSkillLoad({ dir, source: { kind: 'project' }, hash: fresh.skill.hash });
+  recordSkillLoad({ dir, path: path.join(dir, 'SKILL.md'), source: { kind: 'project' }, hash: fresh.skill.hash });
 };
+
+// A plugin skill a scope's `skills-list:` names: a plugin directory with its manifest and
+// one skill, removed after the test.
+function pluginWithSkill(name: string, skill: string, body: string): string {
+  const plug = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-rev-plug-')));
+  const dir = path.join(plug, 'skills', skill);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(plug, 'manifest.json'), JSON.stringify({ name, skills: [`skills/${skill}`] }));
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\ndescription: ${skill} words\n---\n${body}\n`);
+  made.push(plug);
+  return plug;
+}
+// A scope file the reviewer file runs under, with the file recorded against that chain.
+function scopedReviewer(rig: Rig, scopeName: string, scopeText: string, doc: string): void {
+  fs.mkdirSync(path.join(rig.root, '.flow-assist', 'scopes'), { recursive: true });
+  fs.writeFileSync(path.join(rig.root, '.flow-assist', 'scopes', `${scopeName}.md`), scopeText);
+  const file = path.join(rig.root, '.flow-assist', 'agents', 'reviewer.md');
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(doc) }, [{ id: scopeName, hash: scopeHash(scopeText) }]);
+}
 
 // The seat's route: an EMPTY record (nothing delivered before the claim), the seat
 // `'on'` unless `reviewer` says otherwise, and `answers` — the conversation's own turns,
@@ -252,6 +278,45 @@ test('a skill the reviewer file names is preloaded into its prompt, after the bo
   expect(prompt).toContain('THE-REVIEW-NOTES');
   expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeGreaterThan(prompt.indexOf(REVIEW_BODY));
   expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeLessThan(prompt.indexOf(AGENT_FOLLOW_UP));
+  expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
+});
+
+
+test('a reviewer file under a scope with skills-list: preloads the scope\'s skills and the journal carries the note', async () => {
+  const plug = pluginWithSkill('tk', 'ticket', 'TICKET-BODY');
+  const scopeText = '---\ninclude: global\nskills-list: tk/ticket\n---\n';
+  const doc = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\nscope: journal\n---\n${REVIEW_BODY}\n`;
+  const { rig, sub } = await routed('The seal is checked.\nVerdict: approve', ['Done.'], {
+    doc,
+    setup: (r) => {
+      scopedReviewer(r, 'journal', scopeText, doc);
+      (r.services as unknown as { agentPlugins: () => unknown }).agentPlugins = () => [{ name: 'tk', dir: plug }];
+    },
+  });
+  expect(spawned(rig)).toEqual(['reviewer']);
+  const prompt = firstUser(sub.requests[0]!);
+  expect(prompt).toContain('TICKET-BODY');
+  expect(prompt.indexOf('TICKET-BODY')).toBeGreaterThan(prompt.indexOf(REVIEW_BODY));
+  expect(prompt.indexOf('TICKET-BODY')).toBeLessThan(prompt.indexOf(AGENT_FOLLOW_UP));
+  const notes = rig.journal().filter((e) => e.t === 'row' && e.role === 'note').map((e) => String(e.text));
+  expect(notes).toContain('@reviewer: skills preloaded — tk/ticket (scope journal)');
+  expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
+});
+
+test('a reviewer file whose scope preloads nothing carries the ignored-skills note in the journal', async () => {
+  const scopeText = '---\ninclude: global\nskills: none\n---\n';
+  const doc = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\nscope: quiet\nskills: review-notes\n---\n${REVIEW_BODY}\n`;
+  const { rig, sub } = await routed('The seal is checked.\nVerdict: approve', ['Done.'], {
+    doc,
+    setup: (r) => {
+      scopedReviewer(r, 'quiet', scopeText, doc);
+      writeSkill(r, 'review-notes', 'THE-REVIEW-NOTES');
+    },
+  });
+  expect(spawned(rig)).toEqual(['reviewer']);
+  expect(firstUser(sub.requests[0]!)).not.toContain('THE-REVIEW-NOTES');
+  const notes = rig.journal().filter((e) => e.t === 'row' && e.role === 'note').map((e) => String(e.text));
+  expect(notes).toContain("@reviewer: skills ignored — the scope's mode is none");
   expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
 });
 

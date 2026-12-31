@@ -700,11 +700,20 @@
   is written. `/skill trust <name>` and `/skill <name> [text]` are refused while a turn
   runs or a question is open (the bare listing is not); the person's message reaches the model as `frameSkill`'s block then the
   text (`SendOptions.skill`) while the row, the journal and ↑ keep the typed line. An agent's
-  `skills:` is resolved at the start by the model's rule (`preloadSkills`; a failure names
-  the skill and the command), framed after the filled prompt and before the follow-up in the
-  first message (`ChildSpec.skills`; `ChildSpec.head` keeps the bodies out of a task's system
-  prompt), at most `PRELOAD_MAX_CHARS` (64 KiB) in all; the person's start reads again after
-  the first-start y/n.
+  `skills:` and the `skills-list:` of the scope it runs under are resolved at the start by the
+  model's rule (`preloadSkills`; a failure names the skill and the command, the scope's name
+  beside a skill the scope named): the file's names first, then the scope's (`preloadNames`),
+  deduped by resolved skill id, so a skill both name is framed once under the file's name and
+  gains no `(scope …)` suffix; a scope-named skill carries `(scope <name>)` in the preload
+  note and in a refusal. The scope's mode decides whether anything preloads: `preload` frames
+  the names, `none` or `listed` frames none and a name — the file's or the scope's — is
+  ignored with a note (`@<id>: the scope's skills list was ignored — the scope's mode is
+  <mode>`, or `@<id>: skills ignored — …` when only the file named skills). The skills are
+  framed after the filled prompt and before the follow-up in the first message
+  (`ChildSpec.skills`; `ChildSpec.head` keeps the bodies out of a task's system prompt;
+  `ChildSpec.note` carries the preload or ignored note, which `startChild` journals as a note
+  row — the reviewer seat's path), at most `PRELOAD_MAX_CHARS` (64 KiB) in all; the person's
+  start reads again after the first-start y/n. A pipeline run preloads no skills.
 - **A child's tool groups are an allow-list** (`Conversation.toolGroups`,
   `AgentOpts.allowGroups`). `tools:` of an agent file gives the child the `core` group
   plus the groups it names; `readTools` in `agent.ts` withholds every other tool of the

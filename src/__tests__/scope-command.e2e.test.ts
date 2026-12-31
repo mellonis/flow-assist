@@ -58,6 +58,7 @@ test('/scope lists the built-ins and the project, person and plugin scopes, and 
     guests: (make) => [Object.assign(make('scopeplug', { name: 'scopeplug' }), { dir: plug })],
   });
   writeFile(path.join(root, '.flow-assist', 'scopes', 'project-one.md'), scopeDoc('Project scope'));
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'skills-one.md'), scopeDoc('Preloads a skill', 'skills-list: plainlog/plainlog\n'));
   writeFile(path.join(hostStateDir(), 'scopes', 'person-one.md'), scopeDoc('Person scope'));
   await ask(ui, '/scope');
   await settleUntil(() => frameOf(ui).includes('/scope project-one'));
@@ -66,6 +67,7 @@ test('/scope lists the built-ins and the project, person and plugin scopes, and 
   expect(f).toContain('/scope bare — no tools');
   expect(f).toContain('· built-in');
   expect(f).toContain('/scope project-one — Project scope · project');
+  expect(f).toContain('/scope skills-one — Preloads a skill · project · preload: plainlog/plainlog');
   expect(f).toContain('/scope person-one — Person scope · person');
   expect(f).toContain('/scope scopeplug/a — From plugin · plugin scopeplug');
   expect(f).not.toContain('· pending');

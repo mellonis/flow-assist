@@ -13,6 +13,7 @@ import { agentHash } from '../assistant/agent-file.ts';
 import { agentTrustPath, recordAgentStart, skillKeyOf } from '../assistant/agent-trust.ts';
 import { loadSkillFresh } from '../assistant/skill-file.ts';
 import { SKILLS_LINE } from '../assistant/skill-model.ts';
+import { scopeHash } from '../assistant/scope-file.ts';
 import { hostStateDir } from '../config/load.ts';
 import { ScriptedModel, firstUser, handoff } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
@@ -249,4 +250,78 @@ test('the preload is capped at 64 KiB in all: the start fails naming the skill t
   expect(answer).toContain('the skill «c» takes the preload past 64 KiB');
   expect(answer).not.toContain('Background task started');
   expect(child.requests).toHaveLength(1);
+});
+
+// ── a scope's `skills-list:` beside the file's `skills:`
+test('a scope\'s skills-list: preloads beside the file\'s skills, deduped by resolved id, and the note names each origin', async () => {
+  const { model, child, rig } = rigFor('GO-SC');
+  const plug = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-sk-plug-')));
+  try {
+    write(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'tk', skills: ['skills/ticket', 'skills/notes'] }));
+    const skillFile = (name: string, body: string) => write(path.join(plug, 'skills', name, 'SKILL.md'), skillDoc(name, body));
+    skillFile('ticket', 'TICKET-BODY');
+    skillFile('notes', 'NOTES-BODY');
+    (rig.services as unknown as { agentPlugins: () => unknown }).agentPlugins = () => [{ name: 'tk', dir: plug }];
+    // The scope names the skill the file names short, then one only the scope names.
+    const scopeText = '---\ninclude: global\nskills-list: tk/ticket, tk/notes\n---\n';
+    write(path.join(rig.root, '.flow-assist', 'scopes', 'journal.md'), scopeText);
+    const text = `---\ndescription: A test agent\nscope: journal\nskills: ticket\n---\nGO-SC go\n`;
+    const file = write(path.join(rig.root, '.flow-assist', 'agents', 'job.md'), text);
+    recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [{ id: 'journal', hash: scopeHash(scopeText) }]);
+    child.script([{ text: 'child done' }]);
+    const answer = await call(rig, model, { agent: 'job' });
+    expect(answer).toContain('@job: skills preloaded — tk/ticket, tk/notes (scope journal)');
+    await rig.until(() => child.requests.length === 1);
+    await childDone(rig);
+    const first = firstUser(child.requests[0]!);
+    expect(first.indexOf('TICKET-BODY')).toBeGreaterThan(first.indexOf('GO-SC go'));
+    expect(first.indexOf('TICKET-BODY')).toBeLessThan(first.indexOf('NOTES-BODY'));
+    // One framed ticket: the file's short name resolved to the scope's skill.
+    expect(first.split('TICKET-BODY')).toHaveLength(2);
+    expect(rig.journal().filter((e) => e.t === 'skill-load').map((e) => e.name)).toEqual(['tk/ticket', 'tk/notes']);
+  } finally { fs.rmSync(plug, { recursive: true, force: true }); }
+});
+
+test('a scope whose mode is none preloads nothing and the answer says the file\'s skills were ignored', async () => {
+  const { model, child, rig } = rigFor('GO-IGN');
+  person('alpha', 'ALPHA-BODY');
+  const scopeText = '---\ninclude: global\nskills: none\n---\n';
+  write(path.join(rig.root, '.flow-assist', 'scopes', 'quiet.md'), scopeText);
+  const text = `---\ndescription: A test agent\nscope: quiet\nskills: alpha\n---\nGO-IGN go\n`;
+  const file = write(path.join(rig.root, '.flow-assist', 'agents', 'job.md'), text);
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [{ id: 'quiet', hash: scopeHash(scopeText) }]);
+  child.script([{ text: 'ok' }]);
+  const answer = await call(rig, model, { agent: 'job' });
+  expect(answer).toContain("@job: skills ignored — the scope's mode is none");
+  await rig.until(() => child.requests.length === 1);
+  await childDone(rig);
+  expect(firstUser(child.requests[0]!)).toBe('GO-IGN go');
+  expect(rig.journal().filter((e) => e.t === 'skill-load')).toEqual([]);
+});
+
+test('a scope that names skills while its mode is none notes the ignored list instead of preloading', async () => {
+  const { model, child, rig } = rigFor('GO-IGNS');
+  const plug = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-sk-plug-')));
+  try {
+    write(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'tk', skills: ['skills/ticket'] }));
+    write(path.join(plug, 'skills', 'ticket', 'SKILL.md'), skillDoc('ticket', 'TICKET-BODY'));
+    (rig.services as unknown as { agentPlugins: () => unknown }).agentPlugins = () => [{ name: 'tk', dir: plug }];
+    const offText = '---\ninclude: global\nskills: none\n---\n';
+    const scopeText = '---\ninclude: off\nskills-list: tk/ticket\n---\n';
+    write(path.join(rig.root, '.flow-assist', 'scopes', 'off.md'), offText);
+    write(path.join(rig.root, '.flow-assist', 'scopes', 'journal.md'), scopeText);
+    const text = `---\ndescription: A test agent\nscope: journal\n---\nGO-IGNS go\n`;
+    const file = write(path.join(rig.root, '.flow-assist', 'agents', 'job.md'), text);
+    recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [
+      { id: 'journal', hash: scopeHash(scopeText) },
+      { id: 'off', hash: scopeHash(offText) },
+    ]);
+    child.script([{ text: 'ok' }]);
+    const answer = await call(rig, model, { agent: 'job' });
+    expect(answer).toContain("@job: the scope's skills list was ignored — the scope's mode is none");
+    await rig.until(() => child.requests.length === 1);
+    await childDone(rig);
+    expect(firstUser(child.requests[0]!)).toBe('GO-IGNS go');
+    expect(rig.journal().filter((e) => e.t === 'skill-load')).toEqual([]);
+  } finally { fs.rmSync(plug, { recursive: true, force: true }); }
 });

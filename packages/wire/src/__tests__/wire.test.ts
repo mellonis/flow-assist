@@ -61,7 +61,8 @@ const conversation = {
 // verbs and the write side, with the keys each one carries.
 const requests: Record<string, Record<string, unknown>> = {
   subscribe: { op: 'subscribe' },
-  // The first frame of a connection states the dialect; a wagon-1 client sends none.
+  // The first frame of a connection states the dialect; a client that states none speaks
+  // the daemon's own.
   'subscribe/preamble': { v: WIRE_V, op: 'subscribe' },
   events: { op: 'events' },
   snapshot: { n: 1, op: 'snapshot' },
@@ -107,13 +108,50 @@ const requests: Record<string, Record<string, unknown>> = {
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },
+  // A launch that names its pipeline, and a rehearsal: the pipeline's name rides the claim
+  // and the ledger row, `dryRun` marks a run that writes nothing.
+  'pipelineLaunch/named': { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'schedule', id: 'sch-1' }, pipeline: 'nightly-tidy', dryRun: true, caughtUp: true, params: { scope: 'all' } } },
+  // A plugin's own call is a launch source beside its event lanes.
+  'pipelineLaunch/plugin': { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', dedupeKey: 'plugin:feed:7', source: { kind: 'plugin', plugin: 'feed' }, pipeline: 'nightly-tidy', dryRun: true } },
+  // A launch with no project: the run starts in the shell's default directory.
+  'pipelineLaunch/no-project': { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', dedupeKey: 'manual-1', source: { kind: 'person' } } },
   pipelineTrigger: { n: 97, op: 'pipelineTrigger', spec: { dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'event', plugin: 'feed', key: 'item-7' }, facts: [{ label: 'item', text: 'changed' }] } },
+  // A plugin's own call is a source of its own beside its event lanes.
+  'pipelineTrigger/plugin': { n: 97, op: 'pipelineTrigger', spec: { dedupeKey: 'plugin:feed:7', source: { kind: 'plugin', plugin: 'feed' } } },
   pipelineRuns: { n: 92, op: 'pipelineRuns', sourceKey: 'schedule:nightly' },
   'pipelineRuns/all': { n: 93, op: 'pipelineRuns' },
+  // `pipeline` narrows the ledger to the rows carrying a pipeline's name, across every lane.
+  'pipelineRuns/pipeline': { n: 128, op: 'pipelineRuns', pipeline: 'nightly-tidy' },
   pipelineRecover: { n: 98, op: 'pipelineRecover' },
-  scheduleAdd: { n: 94, op: 'scheduleAdd', spec: { line: '0 4 * * *', tz: 'Europe/Moscow', agentFile: 'nightly', project: '/project', enabled: true } },
+  // The definitions the daemon reads, one definition's detail, the person's own run and
+  // the door's answer before it, and the person's own levers over a definition.
+  pipelineList: { n: 120, op: 'pipelineList', project: '/project' },
+  pipelineDetail: { n: 121, op: 'pipelineDetail', name: 'nightly-tidy', project: '/project' },
+  pipelineRun: { n: 122, op: 'pipelineRun', name: 'nightly-tidy', args: { scope: 'all', times: 3, force: true }, opts: { dryRun: true, dedupeKey: 'manual-2026-12-05', project: '/project' } },
+  'pipelineRun/bare': { n: 122, op: 'pipelineRun', name: 'nightly-tidy', args: {} },
+  pipelineCanRun: { n: 123, op: 'pipelineCanRun', name: 'nightly-tidy', project: '/project' },
+  pipelineEnable: { n: 124, op: 'pipelineEnable', name: 'nightly-tidy' },
+  pipelineDisable: { n: 125, op: 'pipelineDisable', name: 'nightly-tidy', project: '/project' },
+  pipelineNew: { n: 126, op: 'pipelineNew', name: 'nightly-tidy' },
+  pipelineRemove: { n: 127, op: 'pipelineRemove', name: 'nightly-tidy', project: '/project' },
+  // A schedule entry names the pipeline it runs: one of a cron line, a wall time or an
+  // interval, with the zone, arguments, catch-up, rehearsal and project around them.
+  scheduleAdd: { n: 94, op: 'scheduleAdd', spec: { pipeline: 'nightly-tidy', cron: '0 4 * * *', timezone: 'Europe/Moscow', project: '/project', enabled: true } },
+  'scheduleAdd/args': { n: 94, op: 'scheduleAdd', spec: { id: 'sch-1', pipeline: 'release-notes', at: '2026-12-06T04:00', args: { scope: 'all' }, catchUp: 'once', dryRun: true } },
+  'scheduleAdd/every': { n: 94, op: 'scheduleAdd', spec: { pipeline: 'pool-watch', every: '15m' } },
   scheduleRemove: { n: 95, op: 'scheduleRemove', id: 'sch-1' },
   scheduleList: { n: 96, op: 'scheduleList' },
+  schedulePause: { n: 129, op: 'schedulePause', id: 'sch-1' },
+  scheduleResume: { n: 130, op: 'scheduleResume', id: 'sch-1' },
+  // The person's trigger bindings: the read, the pause lever, and a binding removed.
+  triggersList: { n: 131, op: 'triggersList' },
+  triggersPause: { n: 132, op: 'triggersPause', rule: 'repo-release' },
+  triggersResume: { n: 133, op: 'triggersResume', rule: 'repo-release' },
+  triggersRemove: { n: 134, op: 'triggersRemove', rule: 'repo-release' },
+  // A parked session's journals compressed and put back, and what a kill would end.
+  archive: { n: 135, op: 'archive', id: 's1' },
+  unarchive: { n: 136, op: 'unarchive', id: 's1' },
+  busy: { n: 137, op: 'busy' },
   rename: { n: 27, op: 'rename', id: 's1', title: 'A new name' },
   moveToProject: { n: 28, op: 'moveToProject', id: 's1', project: '/project/b' },
   remove: { n: 29, op: 'remove', id: 's1' },
@@ -203,13 +241,120 @@ const replies: Record<string, Record<string, unknown>> = {
   pipelineRuns: {
     n: 92,
     ok: true,
-    runs: [{ sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', endedAt: '2026-12-05T04:01:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', deferrals: [], driver: 'auto', handedBack: true }],
+    runs: [
+      { sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', endedAt: '2026-12-05T04:01:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', deferrals: [], driver: 'auto', handedBack: true, pipeline: 'nightly-tidy', sessionId: 's1', params: { scope: 'all' } },
+      { sourceKey: 'person', dedupeKey: 'manual-2026-12-05', startedAt: '2026-12-05T09:00:00.000Z', deferrals: [], pipeline: 'nightly-tidy', dryRun: true },
+    ],
     live: [{ sessionId: 's1', title: 'the nightly tidy', sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', agent: 'nightly', driver: 'auto', startedAt: '2026-12-05T04:00:00.000Z', deferrals: 1 }],
   },
   pipelineRecover: { n: 98, ok: true, recovered: ['s1'] },
+  // `pipelineList`: the definitions the daemon read, the entries a project file shadows
+  // and the files that could not be read — a broken definition listed with its reason.
+  pipelineList: {
+    n: 120,
+    ok: true,
+    rows: [
+      {
+        name: 'nightly-tidy',
+        agent: 'nightly',
+        def: {
+          name: 'nightly-tidy',
+          description: 'The nightly tidy',
+          agent: 'nightly',
+          args: { scope: { type: 'string', required: true, description: 'what to tidy' }, times: { type: 'number', default: 1 } },
+          allow: '*',
+          disabled: false,
+          seed: 'tidy the cache',
+          origin: { kind: 'person', path: '/state/pipelines/nightly-tidy.yaml' },
+        },
+        origin: { kind: 'person', path: '/state/pipelines/nightly-tidy.yaml' },
+        off: 'you',
+      },
+      { name: 'broken-one', broken: 'the file name «broken-one» is not a pipeline name', origin: { kind: 'project', path: '/project/.flow-assist/pipelines/broken-one.yaml' }, off: 'file' },
+    ],
+    shadowed: [{ name: 'nightly-tidy', origin: { kind: 'person', path: '/state/pipelines/nightly-tidy.yaml' } }],
+    errors: [{ path: '/project/.flow-assist/pipelines/broken.yaml', message: 'the file name «broken» is not a pipeline name — letters, digits and - before .yaml' }],
+  },
+  // `pipelineDetail`: the definition, the agent file it names, the schedule entries that
+  // start it and its ledger rows — and the schedule read's own error when it could not
+  // read them, so the entry, the agent and the runs still show.
+  pipelineDetail: {
+    n: 121,
+    ok: true,
+    entry: {
+      name: 'nightly-tidy',
+      agent: 'nightly',
+      def: {
+        name: 'nightly-tidy',
+        agent: 'nightly',
+        args: { scope: { type: 'string', required: true } },
+        allow: ['feed'],
+        disabled: false,
+        origin: { kind: 'person', path: '/state/pipelines/nightly-tidy.yaml' },
+      },
+      origin: { kind: 'person', path: '/state/pipelines/nightly-tidy.yaml' },
+    },
+    agent: {
+      id: 'nightly',
+      name: 'nightly',
+      description: 'The nightly tidy',
+      params: [{ name: 'scope', optional: false }],
+      tools: ['shell'],
+      scope: 'project',
+      skills: ['review'],
+      auto: 'reads',
+      model: 'fast',
+      writes: 'ask',
+      onAsk: [{ match: { tool: 'run_command', kind: 'y/n', pattern: 'rm .*' }, do: 'decline' }],
+      body: 'Tidy {{scope}}.\n',
+      path: '/state/agents/nightly.md',
+      source: { kind: 'person' },
+      hash: 'abc123',
+    },
+    schedules: [{ id: 'sch-1', pipeline: 'nightly-tidy', cron: '0 4 * * *', timezone: 'Europe/Moscow', origin: { kind: 'person', path: '/state/schedules.yaml' } }],
+    scheduleError: 'schedules: the file cannot be read',
+    runs: [{ sourceKey: 'schedule:sch-1', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', deferrals: [], verdict: 'outcome', outcomeStatus: 'done', pipeline: 'nightly-tidy', sessionId: 's1' }],
+  },
+  'pipelineDetail/plain': { n: 121, ok: true, entry: { name: 'nightly-tidy' }, schedules: [], runs: [] },
+  // `pipelineRun`: the door's whole result under `result` — the session it started, or its
+  // reason and words; a frame refused by its shape refuses the plain way.
+  'pipelineRun/started': { n: 122, ok: true, result: { ok: true, sessionId: 's1' } },
+  'pipelineRun/refused': { n: 122, ok: true, result: { ok: false, reason: 'cap-reached', message: 'every concurrency lane is busy' } },
+  'pipelineRun/invalid-args': { n: 122, ok: true, result: { ok: false, reason: 'invalid-args', message: 'times must be a number' } },
+  // `pipelineCanRun`: the door's answer under `can`, its `ok` never standing in for the
+  // reply's own.
+  'pipelineCanRun/yes': { n: 123, ok: true, can: { ok: true } },
+  'pipelineCanRun/no': { n: 123, ok: true, can: { ok: false, reason: 'agent-not-found', message: 'the agent file «nightly» is not trusted' } },
+  'pipelineEnable/on': { n: 124, ok: true },
+  'pipelineDisable/off': { n: 125, ok: true },
+  'pipelineNew/made': { n: 126, ok: true },
+  'pipelineRemove/gone': { n: 127, ok: true },
   scheduleAdd: { n: 94, ok: true, id: 'sch-1' },
   scheduleRemove: { n: 95, ok: true },
-  scheduleList: { n: 96, ok: true, schedules: [{ id: 'sch-1', line: '0 4 * * *', tz: 'Europe/Moscow', agentFile: 'nightly', project: '/project', enabled: true, nextAt: '2026-12-05T01:00:00.000Z' }] },
+  schedulePause: { n: 129, ok: true },
+  scheduleResume: { n: 130, ok: true },
+  // `triggersList`: the person's bindings, one row per rule, sorted by rule.
+  triggersList: { n: 131, ok: true, triggers: [{ rule: 'repo-release', pipelines: ['release-notes'], paused: false, project: '/project' }, { rule: 'issue-opened', pipelines: ['triage'], paused: true }] },
+  triggersPause: { n: 132, ok: true },
+  triggersResume: { n: 133, ok: true },
+  triggersRemove: { n: 134, ok: true },
+  archive: { n: 135, ok: true },
+  unarchive: { n: 136, ok: true },
+  // `busy`: the words a kill of this daemon would end, one line per thing running.
+  busy: { n: 137, ok: true, running: ['a turn is running in «the nightly tidy»', 'a child is working — «review»', 'a job is running — «sleep 30»'] },
+  'busy/none': { n: 137, ok: true, running: [] },
+  // `scheduleList`: the entries as the daemon lists them — the spec with its id, the next
+  // planned instant (null on a spent one-shot or nothing planned yet), the reason a broken
+  // entry cannot fire, the lever that turned it off and the file it was read from.
+  scheduleList: {
+    n: 96,
+    ok: true,
+    schedules: [
+      { id: 'sch-1', pipeline: 'nightly-tidy', cron: '0 4 * * *', timezone: 'Europe/Moscow', project: '/project', args: { scope: 'all' }, catchUp: 'once', enabled: true, nextAt: '2026-12-05T01:00:00.000Z', origin: { kind: 'person', path: '/state/schedules.yaml' } },
+      { id: 'sch-2', pipeline: 'release-notes', at: '2026-12-06T04:00', dryRun: true, spent: true, nextAt: null, off: 'you', origin: { kind: 'person', path: '/state/schedules.yaml' } },
+      { id: 'sch-3', pipeline: 'broken-one', every: '15m', broken: 'the pipeline «broken-one» is broken: no agent file', off: 'file', origin: { kind: 'person', path: '/state/schedules.yaml' } },
+    ],
+  },
   takeBackLast: { n: 35, ok: true, text: 'next' },
   'takeBackLast/none': { n: 37, ok: true, text: null },
   takeBackAllOwn: { n: 38, ok: true, ownTexts: ['first', 'second'] },
@@ -706,18 +851,28 @@ test('the checked-in schema.json is what gen produces from the source', () => {
   expect(document.version).toBe(WIRE_V);
 });
 
-test('the wire-1 baseline gates the artifact to additive-only growth', () => {
-  // The dialect-1 freeze point — the artifact before the plugin wire grew; re-frozen deliberately at a dialect bump.
-  const baseline = JSON.parse(readFileSync(new URL('./wire-1-baseline.json', import.meta.url), 'utf8'));
+test(`the wire-${WIRE_V} baseline gates the artifact to additive-only growth`, () => {
+  // The dialect's freeze point — the artifact as the dialect opened; re-frozen deliberately
+  // at a dialect bump. Within one dialect number the checked-in schema only grows, so a
+  // consumer pinned to the frozen baseline never breaks.
+  const baseline = JSON.parse(readFileSync(new URL(`./wire-${WIRE_V}-baseline.json`, import.meta.url), 'utf8'));
   const checkedIn = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8'));
-  // Within one dialect number the checked-in schema only grows, so a consumer pinned to
-  // the frozen baseline never breaks.
   expect(breakingDiff(baseline, checkedIn)).toEqual([]);
   // Control: the gate detects breakage by construction — the bus's `value` made required
   // is a breaking change it must report.
   const tampered = structuredClone(checkedIn) as { $defs: { OkReply: { required: string[] } } };
   tampered.$defs.OkReply.required.push('value');
   expect(breakingDiff(baseline, tampered).length).toBeGreaterThan(0);
+});
+
+test('a dialect-1 baseline is history, never the gate of the current dialect', () => {
+  // The dialect bump is the deliberate migration that lets a breaking change through: the
+  // dialect-1 artifact keeps what dialect 1 said and the current artifact is not required
+  // to be compatible with it.
+  const old = JSON.parse(readFileSync(new URL('./wire-1-baseline.json', import.meta.url), 'utf8')) as { version?: unknown };
+  expect(old.version).toBe(1);
+  const checkedIn = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8'));
+  expect(breakingDiff(old, checkedIn).length).toBeGreaterThan(0);
 });
 
 test("the package version's major matches the wire dialect", () => {

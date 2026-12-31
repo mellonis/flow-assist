@@ -16,10 +16,11 @@ import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
+import { telemetryGauge } from '../assistant/memory-telemetry.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOutcome } from './protocol.js';
-import { emptyDraw, NO_ROWS } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CanRun, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, FoundAgent, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineDetailReply, PipelineEntry, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleEntryRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackAllOwnOutcome, TakeBackOutcome, TriggerRow, WriteOutcome } from './protocol.js';
+import { CAN_RUN_REASONS, emptyDraw, NO_ROWS, PIPELINE_RUN_REASONS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
 // not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
@@ -124,15 +125,26 @@ const isMemoryData = (v: unknown): v is MemoryData => {
   return Array.isArray(d.global) && d.global.every(row) && Array.isArray(d.project) && d.project.every(row) && typeof d.projectLabel === 'string';
 };
 
-// A schedule row a reply must carry whole: a malformed list is refused, never drawn with
+// A schedule entry a reply must carry whole: a malformed list is refused, never drawn with
 // holes (the same rule as the engine state and the job rows).
-const isScheduleRows = (v: unknown): v is ScheduleRow[] => Array.isArray(v) && v.every((row) => {
+const isScheduleRows = (v: unknown): v is ScheduleEntryRow[] => Array.isArray(v) && v.every((row) => {
   if (!row || typeof row !== 'object') return false;
-  const r = row as { id?: unknown; line?: unknown; tz?: unknown; agentFile?: unknown; project?: unknown; enabled?: unknown; draftSeed?: unknown; nextAt?: unknown };
-  return typeof r.id === 'string' && typeof r.line === 'string' && typeof r.tz === 'string'
-    && typeof r.agentFile === 'string' && typeof r.project === 'string' && typeof r.enabled === 'boolean'
-    && (r.draftSeed === undefined || typeof r.draftSeed === 'string')
-    && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string');
+  const r = row as { id?: unknown; pipeline?: unknown; cron?: unknown; at?: unknown; every?: unknown; nextAt?: unknown; spent?: unknown; broken?: unknown; off?: unknown };
+  return typeof r.id === 'string' && typeof r.pipeline === 'string'
+    && [r.cron, r.at, r.every, r.broken].every((x) => x === undefined || typeof x === 'string')
+    && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string')
+    && (r.spent === undefined || typeof r.spent === 'boolean')
+    && (r.off === undefined || r.off === 'file' || r.off === 'you');
+});
+
+// A trigger binding a reply must carry whole: a malformed list is refused, never drawn
+// with holes (the same rule as the schedule entries and the job rows).
+const isTriggerRows = (v: unknown): v is TriggerRow[] => Array.isArray(v) && v.every((row) => {
+  if (!row || typeof row !== 'object') return false;
+  const r = row as { rule?: unknown; pipelines?: unknown; paused?: unknown; project?: unknown };
+  return typeof r.rule === 'string' && Array.isArray(r.pipelines) && r.pipelines.every((n) => typeof n === 'string')
+    && typeof r.paused === 'boolean'
+    && (r.project === undefined || typeof r.project === 'string');
 });
 
 const isEngineState = (v: unknown): v is EngineState => {
@@ -261,6 +273,34 @@ const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}
   ...(typeof body.n === 'number' ? { n: body.n } : {}),
 });
 
+// Whether a reply's word is one of the door's reasons: the lists come from `./protocol.ts`,
+// the same ones the unions are derived from, so a reason added there is read here too.
+function reasonOf<T extends string>(list: readonly T[], value: unknown): T | null {
+  return typeof value === 'string' && (list as readonly string[]).includes(value) ? value as T : null;
+}
+
+// The door's run result as the daemon's reply carries it: the session a started run lives
+// in, or a refusal's reason and message; anything else is no result at all.
+function runResultOf(value: unknown): PipelineRunResult | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (v.ok === true) return typeof v.sessionId === 'string' && v.sessionId ? { ok: true, sessionId: v.sessionId } : null;
+  if (v.ok !== false || typeof v.message !== 'string') return null;
+  const reason = reasonOf(PIPELINE_RUN_REASONS, v.reason);
+  return reason === null ? null : { ok: false, reason, message: v.message };
+}
+
+// The door's `canRun` word as the daemon's reply carries it: yes, or a refusal's reason
+// and message; anything else is no answer at all.
+function canRunOf(value: unknown): CanRun | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (v.ok === true) return { ok: true };
+  if (v.ok !== false || typeof v.message !== 'string') return null;
+  const reason = reasonOf(CAN_RUN_REASONS, v.reason);
+  return reason === null ? null : { ok: false, reason, message: v.message };
+}
+
 // What a reply means to the caller that waits for it: `take` reads what the verb's answer
 // carried (`attach`'s conversations and rows; the rest answer as accepted), `fail` is the
 // daemon's readable refusal — a verb it cannot carry, or a stale answer. A `read` is asked
@@ -292,6 +332,9 @@ export const BUSY_ASK_MS = 2_000;
 // How many socket clients this process has built: the counted reading's name carries the
 // number, so two live clients never share one reading.
 let leakClients = 0;
+// The same count for the memory telemetry's gauges, which are registered without the
+// counted reading's flag.
+let gaugedClients = 0;
 
 export class SocketBrainClient implements BrainClient {
   private conn: ClientSocket | null = null;
@@ -362,7 +405,23 @@ export class SocketBrainClient implements BrainClient {
 
   constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect, private readonly waitMs: number = PLUGIN_CALL_MS) {
     if (leakCountsOn()) this.installLeakReading();
+    this.installMemoryGauges();
     this.open();
+  }
+
+  // The sample's view of this client's mirrors — entry counts only, cheap enough to read
+  // at every telemetry sample (src/assistant/memory-telemetry.ts). The counted reading
+  // above reports bytes, on demand; these say whether a cache keeps growing at all.
+  private installMemoryGauges(): void {
+    const name = `brainClient${++gaugedClients}`;
+    telemetryGauge(`${name}.conversations`, this, (c) => c.rowsById.size);
+    telemetryGauge(`${name}.rows`, this, (c) => {
+      let n = 0;
+      for (const rows of c.rowsById.values()) n += rows.length;
+      return n;
+    });
+    telemetryGauge(`${name}.draws`, this, (c) => c.draws.size);
+    telemetryGauge(`${name}.screens`, this, (c) => c.screens.size);
   }
 
   // The counted reading of this client's transcript caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
@@ -913,10 +972,10 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply> {
+  pipelineRuns(sourceKey?: string, pipeline?: string): Promise<PipelineRunsReply> {
     return new Promise<PipelineRunsReply>((resolve, reject) => {
       const n = ++this.seq;
-      const body = { n, op: 'pipelineRuns', ...(sourceKey === undefined ? {} : { sourceKey }) };
+      const body = { n, op: 'pipelineRuns', ...(sourceKey === undefined ? {} : { sourceKey }), ...(pipeline === undefined ? {} : { pipeline }) };
       this.pending.set(n, {
         body,
         read: true,
@@ -931,6 +990,135 @@ export class SocketBrainClient implements BrainClient {
       });
       this.push(body);
     });
+  }
+
+  // The pipeline definitions the daemon reads: a READ, asked again after a drop. A reply
+  // without the three lists is refused, never shown as "no pipelines".
+  pipelineList(project?: string): Promise<PipelineListReply> {
+    return new Promise<PipelineListReply>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineList', ...(project === undefined ? {} : { project }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!Array.isArray(got.rows) || !Array.isArray(got.shadowed) || !Array.isArray(got.errors)) {
+            reject(new Error('pipelineList: the daemon answered without the definitions'));
+            return;
+          }
+          resolve({
+            ok: true,
+            rows: got.rows as PipelineEntry[],
+            shadowed: got.shadowed as PipelineListReply['shadowed'],
+            errors: got.errors as PipelineListReply['errors'],
+          });
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // One pipeline's detail: a READ, asked again after a drop. The daemon's refusal (a name
+  // no definition carries) is the reply's own `refused`; a reply without an entry is one.
+  pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply> {
+    return new Promise<PipelineDetailReply>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineDetail', name, ...(project === undefined ? {} : { project }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!got.entry || typeof got.entry !== 'object' || Array.isArray(got.entry)) {
+            resolve({ refused: 'pipelineDetail: the daemon answered without the pipeline' });
+            return;
+          }
+          resolve({
+            ok: true,
+            entry: got.entry as PipelineEntry,
+            ...(got.agent && typeof got.agent === 'object' && !Array.isArray(got.agent) ? { agent: got.agent as FoundAgent } : {}),
+            schedules: Array.isArray(got.schedules) ? got.schedules as ScheduleEntryRow[] : [],
+            ...(typeof got.scheduleError === 'string' && got.scheduleError ? { scheduleError: got.scheduleError } : {}),
+            runs: Array.isArray(got.runs) ? got.runs as RunRow[] : [],
+          });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'pipelineDetail: the daemon refused the request' }),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The person's own run of a pipeline by name: an ACTION, sent once — a frame lost with
+  // the connection is never repeated, and the caller is told the request's fate is
+  // unknown, since the run may already have started. The daemon answers the door's whole
+  // result, its `reason` included; a request it refused by its shape answers
+  // `invalid-args` in the daemon's own words.
+  pipelineRun(name: string, args: Record<string, unknown>, opts?: PipelineRunOptions): Promise<PipelineRunResult> {
+    return new Promise<PipelineRunResult>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineRun', name, args, ...(opts === undefined ? {} : { opts }) };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          const result = runResultOf(got.result);
+          if (!result) { reject(new Error('pipelineRun: the daemon answered without a result')); return; }
+          resolve(result);
+        },
+        refused: (got) => resolve({ ok: false, reason: 'invalid-args', message: typeof got.error === 'string' ? got.error : 'pipelineRun: the daemon refused the request' }),
+        fail: (e) => reject(new Error(`pipelineRun: ${e.message}`)),
+        lost: () => reject(new Error('pipelineRun: the request was lost with the connection')),
+      });
+      this.push(body);
+    });
+  }
+
+  // Whether the person may run the pipeline now: a READ, asked again after a drop.
+  pipelineCanRun(name: string, project?: string): Promise<CanRun> {
+    return new Promise<CanRun>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineCanRun', name, ...(project === undefined ? {} : { project }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          const can = canRunOf(got.can);
+          if (!can) { reject(new Error('pipelineCanRun: the daemon answered without the door\'s word')); return; }
+          resolve(can);
+        },
+        // A request the daemon refused by its shape names no pipeline at all.
+        refused: (got) => resolve({ ok: false, reason: 'not-found', message: typeof got.error === 'string' ? got.error : 'pipelineCanRun: the daemon refused the request' }),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // A pipeline's own lever is an action, like a schedule's pause: it goes out once and
+  // answers the write family's fate — applied, or refused in the brain's own words (a
+  // name no definition carries, a list the settings file would not take).
+  pipelineEnable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineEnable', { op: 'pipelineEnable', name, ...(project === undefined ? {} : { project }) });
+  }
+
+  pipelineDisable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineDisable', { op: 'pipelineDisable', name, ...(project === undefined ? {} : { project }) });
+  }
+
+  // A definition removed from the person's own files: an action like the levers, answered
+  // with the write family's fate (a refusal in the brain's own words, the file to edit
+  // among them).
+  pipelineRemove(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineRemove', { op: 'pipelineRemove', name, ...(project === undefined ? {} : { project }) });
+  }
+
+  // A new person-level definition: an action, answered with the write family's fate (a
+  // name a file already carries refused with that file).
+  pipelineNew(name: string, project?: string): Promise<WriteOutcome> {
+    return this.writeOp('pipelineNew', { op: 'pipelineNew', name, ...(project === undefined ? {} : { project }) });
   }
 
   // The pickup sweep: an action — the daemon resumes the open runs and names the sessions.
@@ -951,9 +1139,10 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  // A schedule's add is an action: its reply names the id, and a frame that dies with the
-  // connection is never repeated (a second add is another schedule, not the one asked for).
-  // The refusal is the brain's own words — a bad line, zone, project or trust record.
+  // A schedule entry's add is an action: its reply names the id, and a frame that dies with
+  // the connection is never repeated (a second add is another entry, not the one asked
+  // for). The refusal is the brain's own words — a bad kind, pipeline, argument or trust
+  // record.
   scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
     return new Promise<{ ok: true; id: string } | { refused: string }>((resolve) => {
       const n = ++this.seq;
@@ -979,10 +1168,19 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('scheduleRemove', { op: 'scheduleRemove', id });
   }
 
-  // The registry is a READ: a drop asks the daemon again, and the answer is what the file
-  // holds then. A reply without whole rows is refused, never shown as "no schedules".
-  scheduleList(): Promise<ScheduleRow[]> {
-    return new Promise<ScheduleRow[]>((resolve, reject) => {
+  schedulePause(id: string): Promise<WriteOutcome> {
+    return this.writeOp('schedulePause', { op: 'schedulePause', id });
+  }
+
+  scheduleResume(id: string): Promise<WriteOutcome> {
+    return this.writeOp('scheduleResume', { op: 'scheduleResume', id });
+  }
+
+  // The entries are a READ: a drop asks the daemon again, and the answer is what the file
+  // and the state hold then. A reply without whole rows is refused, never shown as "no
+  // schedules".
+  scheduleList(): Promise<ScheduleEntryRow[]> {
+    return new Promise<ScheduleEntryRow[]>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'scheduleList' };
       this.pending.set(n, {
@@ -1001,6 +1199,48 @@ export class SocketBrainClient implements BrainClient {
       this.push(body);
     });
   }
+
+  // A binding's pause is an action, like a schedule's: it goes out once and answers the
+  // write family's fate — applied, or refused in the brain's own words (a rule name it
+  // cannot take).
+  triggersPause(rule: string): Promise<WriteOutcome> {
+    return this.writeOp('triggersPause', { op: 'triggersPause', rule });
+  }
+
+  triggersResume(rule: string): Promise<WriteOutcome> {
+    return this.writeOp('triggersResume', { op: 'triggersResume', rule });
+  }
+
+  // A binding removed from the person's config: an action, answered with the write
+  // family's fate.
+  triggersRemove(rule: string): Promise<WriteOutcome> {
+    return this.writeOp('triggersRemove', { op: 'triggersRemove', rule });
+  }
+
+  // The person's bindings are a READ: a drop asks the daemon again, and the answer is
+  // what their config holds then. A reply without whole rows is refused, never shown as
+  // "no bindings".
+  triggersList(): Promise<TriggerRow[]> {
+    return new Promise<TriggerRow[]>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'triggersList' };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!isTriggerRows(got.triggers)) {
+            reject(new Error('triggersList: the daemon answered without the triggers'));
+            return;
+          }
+          resolve(got.triggers);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
   // The brain's session list is a READ: a drop asks the daemon again on the next
   // connection, and the answer is whatever the brain holds then.
   sessions(): Promise<SessionRow[]> {

@@ -3,18 +3,49 @@
 The flow-assist daemon's socket wire as a versioned contract. One frame is one JSON line;
 `src/server/protocol.ts` is the host's own reading of the same frames.
 
-- `WIRE_V` — the wire dialect, and the package's MAJOR: `1.x.y` speaks wire 1. A client
-  states it as `v` on its connection's first frame; absent means 1 (a wagon-1 client), and
-  another value is refused by name (`the daemon speaks wire 1`) before the connection ends.
+- `WIRE_V` — the wire dialect, and the package's MAJOR: `2.x.y` speaks wire 2. A client
+  states it as `v` on its connection's first frame; absent means the daemon's own dialect,
+  and another value is refused by name (`the daemon speaks wire 2`) before the connection
+  ends.
 - `wireSchemas` — the zod schemas (`frame`, `request`, `reply`, `push`) the daemon and its
   clients exchange.
 - `schema.json` — the artifact a client in another language generates its stubs from.
   The checked-in file is what `bun run gen` renders from the zod source, byte for byte.
-  Its `$id` (`https://flow-assist.dev/wire/v1/schema.json`) is an identifier, not a
+  Its `$id` (`https://flow-assist.dev/wire/v2/schema.json`) is an identifier, not a
   served address: nothing hosts it, and a consumer reads the file it vendored.
 - `breakingDiff(before, after)` — the compatibility check over two artifacts: an empty
   list means compatible. Additions are compatible inside a dialect; a breaking change
   belongs to a `WIRE_V` bump.
+
+**Dialect 2** is the pipelines wave's contract. A client whose first frame states `v: 1`
+is refused by name (`the daemon speaks wire 2`) and the connection ends. What the dialect
+states:
+
+- `PipelineSource` carries a fourth kind — `{ kind: 'plugin', plugin }`, a plugin's own
+  call, a ledger lane of its own beside its event lanes.
+- `ScheduleSpec` is one entry of the person's schedule file: the `pipeline` it names,
+  exactly one of `cron`, `at` or `every`, and the optional `timezone`, `args`, `catchUp`
+  (`'once'`), `dryRun` (`true`), `enabled`, `project` and `id`. `ScheduleRow` is that entry
+  as `scheduleList` answers it, with its `id`, the instant the daemon next plans it for
+  (`nextAt`), `spent`, the reason a broken entry cannot fire (`broken`), the lever that
+  turned it off (`off`: `'file'` or `'you'`) and the file it was read from (`origin`).
+- `PipelineLaunchSpec` and `RunRow` carry the run's own names: `pipeline`, `sessionId`,
+  `dryRun` and `params`.
+- The verbs the daemon switches on are in the request union: `pipelineList`,
+  `pipelineDetail`, `pipelineRun`, `pipelineCanRun`, `pipelineEnable`, `pipelineDisable`,
+  `pipelineNew`, `pipelineRemove`, `schedulePause`, `scheduleResume`, `triggersList`,
+  `triggersPause`, `triggersResume`, `triggersRemove`, `archive`, `unarchive` and `busy`,
+  with `pipeline` beside `sourceKey` on `pipelineRuns`. Their answers ride the one ok
+  reply: the definitions under `rows` beside `shadowed` and `errors`, `entry`, `agent`,
+  `schedules` with `scheduleError`, `result`, `can`, `triggers` and `running`.
+- The pipeline definitions' own shapes: `PipelineEntry` and `PipelineDef` (with
+  `PipelineOrigin` and `ArgSpec`), the agent file a definition names (`FoundAgentRow`), the
+  person's bindings (`TriggerRow`), and the door's words (`CanRun`, `PipelineRunResult` with
+  `CanRunReason` and `PipelineRunReason`).
+
+The artifact feeds the web's vendored copy (`flow-assist-web/wire`), re-vendored at each
+bump: `bun run gen` in that tree's `wire/src/gen.ts` renders it there and the generated
+client is regenerated from the new `version`.
 
 Inside a dialect the wire only grows: new ops and new optional properties are additive;
 removing or renaming a property, changing a type, tightening `required`, or shrinking an
@@ -124,7 +155,7 @@ sent, and no notification adds a required key or renames one.
 `send`, `enqueue` and `resume` are PERSON-VOICED: they write what the person writes —
 except `send` with `opts.fromInbox`, which lands the text as a `bg` DATA row for the inbox
 (the follow-up turn), not as the person's words. `send` and `enqueue` carry an OPTIONAL
-`origin`; absent means a wagon-1 client and today's behaviour. `resume` writes the
+`origin`; absent means a client that states none. `resume` writes the
 person's own words into a living session (idle → a turn, working → the person's queue; a
 closed one is refused) and requires `origin`. On every
 person-voiced verb a declared `origin` must be `person`: `plugin` is refused (post the data

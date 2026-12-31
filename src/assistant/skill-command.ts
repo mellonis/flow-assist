@@ -2,7 +2,7 @@
 // person is asked before a project skill is loaded or trusted. Pure text in, text out; the
 // chat resolves, asks, records and sends.
 import type { FoundSkill, FoundSkills } from './skill-find.js';
-import type { Skill } from './skill-file.js';
+import type { Skill, SkillSource } from './skill-file.js';
 import { formatBytes } from './session-picker.js';
 
 export type SkillLine =
@@ -64,7 +64,13 @@ export const skillTyped = (id: string, text: string): string => (text ? `/skill 
 export type SkillState = 'trusted' | 'changed' | 'new' | 'plugin';
 
 const sourceText = (s: Pick<Skill, 'source'> & { plugin?: string | null }): string =>
-  s.source.kind === 'plugin' ? `plugin ${s.plugin ?? s.source.plugin ?? ''}`.trim() : s.source.kind;
+  s.source.kind === 'plugin' ? `plugin ${s.plugin ?? s.source.plugin ?? ''}`.trim()
+  : s.source.kind === 'mcp' ? `MCP server ${s.source.server}`
+  : s.source.kind;
+
+// What a message's and the journal's `source` says of a skill: its kind, or `mcp:<server>`
+// for a skill a plugin serves.
+export const skillSourceWire = (s: SkillSource): string => (s.kind === 'mcp' ? `mcp:${s.server}` : s.kind);
 
 const STATE_TEXT: Record<SkillState, string> = {
   trusted: 'trusted',
@@ -94,19 +100,36 @@ export function skillListing(found: FoundSkills, stateOf: (s: FoundSkill) => Ski
   return blocks.join('\n\n');
 }
 
-// What the person is asked before a project skill is loaded (`trust` false) or recorded
-// without loading (`trust` true): where it is, how many files and how much, and what
-// the answer does.
-export function skillTrustRequest(skill: Pick<Skill, 'description' | 'path' | 'files' | 'bytes'>, id: string, changed: boolean, trust: boolean): { title: string; line: string; hint: string } {
+// What the person is asked before a project skill, or a served one, is loaded (`trust`
+// false) or recorded without loading (`trust` true). A disk skill: where it is, how many
+// files and how much. A served one: its MCP server, its URI and its file count — the
+// plugin holds the bytes, so there is no size here.
+export type SkillForAsk =
+  | { source?: SkillSource; description: string; path: string; files: number; bytes: number }
+  | { source: { kind: 'mcp'; server: string }; description: string; path: string; files: number };
+
+export function skillTrustRequest(skill: SkillForAsk, id: string, changed: boolean, trust: boolean): { title: string; line: string; hint: string } {
   const verb = trust ? 'trust it' : 'load it';
+  const hint = trust ? 'y lets the model load this content · n records nothing · Esc keeps the line' : 'y sends it and lets the model load this content · n sends nothing · Esc keeps the line';
+  const files = `${skill.files} file${skill.files === 1 ? '' : 's'}`;
+  if (!('bytes' in skill)) {
+    const server = skill.source.server;
+    return {
+      title: changed
+        ? `⚠ the skill «${id}» changed since you loaded it (MCP server ${server}) — ${verb}? (y/n)`
+        : `⚠ the skill «${id}» comes from the MCP server ${server} — ${verb}? (y/n)`,
+      line: [`${id} — ${skill.description}`, `source: MCP server ${server}`, `path: ${skill.path}`, files].join('\n'),
+      hint,
+    };
+  }
   return {
     title: `⚠ ${changed ? `skill «${id}» changed since you last loaded it` : `skill «${id}» is a project skill you have not loaded`} — ${verb}? (y/n)`,
     line: [
       `${id} — ${skill.description}`,
       'source: project',
       `path: ${skill.path}`,
-      `${skill.files} file${skill.files === 1 ? '' : 's'}, ${formatBytes(skill.bytes)}`,
+      `${files}, ${formatBytes(skill.bytes)}`,
     ].join('\n'),
-    hint: trust ? 'y lets the model load this content · n records nothing · Esc keeps the line' : 'y sends it and lets the model load this content · n sends nothing · Esc keeps the line',
+    hint,
   };
 }

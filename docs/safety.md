@@ -37,7 +37,11 @@ says so (`auto: writes — restored with this session`, with `writes + commands`
 `shell.autoRun` is on). A session saved by an older version, or in `ask`, opens asking
 and says nothing. `/clear`, `/new` and a new task start asking. Two things always ask,
 whatever you set — reading a page from a host that is not on `web.allowlist`, and the
-assistant's `config_set`. A command the assistant runs (`run_command`) asks too, unless
+assistant's `config_set`. A conversation whose history holds a loaded MCP-served skill is
+held at ask — under `all` it runs no write or command, whatever `shell.autoRun` says, and
+its hint line reads `auto: writes (held: mcp skill)` (under `reads` the line stays
+`auto: reads`) — and the hold ends when the skill leaves the history (`/compact`, `/clear`,
+`/new`). A command the assistant runs (`run_command`) asks too, unless
 you also said so yourself: `config set shell.autoRun true` (or `:config set --session
 shell.autoRun true` for this run) together with `auto: writes` lets commands run without
 the y/n, and the hint line then says `auto: writes + commands`.

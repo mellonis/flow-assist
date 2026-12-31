@@ -10,7 +10,7 @@
 import { editorReducer } from '@flowtty/core';
 import { keyGlyph } from '../playback/keys.js';
 import { ARM_MS, armStep } from '../runtime/exit-keys.js';
-import type { SessionRow, SessionStatus } from './sessions.js';
+import type { RunSource, SessionRow, SessionStatus } from './sessions.js';
 
 export type PickerKey = { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; text?: string };
 export type PickerMode = 'list' | 'rename';
@@ -88,6 +88,19 @@ export function pickerReload(state: PickerState, rows: SessionRow[], notice = ''
   const id = pickerSelected(state)?.id;
   const at = id === undefined ? -1 : matches.findIndex((r) => r.id === id);
   return { ...next, cursor: at >= 0 ? at : Math.min(state.cursor, Math.max(0, matches.length - 1)) };
+}
+
+// Where a pipeline run came from, in the picker's own line: `pipeline` beside the trigger
+// the run's title names — a schedule entry by its id, an event by its plugin and rule, a
+// plugin by its name, a person as `you`. An ordinary session has no source and so no line.
+export function sourceWords(source: RunSource | undefined): string | null {
+  if (!source) return null;
+  const trigger = source.trigger;
+  const words = trigger.kind === 'person' ? 'you'
+    : trigger.kind === 'schedule' ? `schedule ${trigger.id}`
+    : trigger.kind === 'event' ? `event ${trigger.plugin}/${trigger.key}`
+    : `plugin ${trigger.plugin}`;
+  return `pipeline · ${words}`;
 }
 
 // A row's status as drawn is the brain's own: its live conversations' work, a genuine

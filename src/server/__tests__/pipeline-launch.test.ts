@@ -10,7 +10,8 @@ import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { agentTrustPath } from '../../assistant/agent-trust.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
-import { dedupePath, readDedupe, readRuns } from '../../assistant/runs-ledger.ts';
+import { appendRun, dedupePath, readDedupe, readRuns } from '../../assistant/runs-ledger.ts';
+import { schedulesFilePath } from '../../assistant/schedule-file.ts';
 import { hostStateDir } from '../../config/load.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent, PipelineLaunchSpec, RowData } from '../protocol.ts';
@@ -343,4 +344,167 @@ test('a launch refuses a parameter the file never declared, and a required one l
   const bare = await client.pipelineLaunch(spec('launch-params-refuse', rig.root, 'launch-params-refuse-3'));
   if (!('refused' in bare)) throw new Error('a launch filled no parameter and was taken');
   expect(bare.refused).toContain('needs parameters (ticket)');
+});
+
+// ─── the door on the wire: the list, the detail, the person's run and canRun ──────
+
+// A definition in the project the rig's shell starts in: the project-level pipeline file
+// the verbs read for the project they are given.
+function projectPipeline(project: string, name: string, lines: string[]): string {
+  const dir = path.join(project, '.flow-assist', 'pipelines');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.yaml`);
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+  return file;
+}
+
+// An agent file whose one parameter is `version`, optional: the definition below declares
+// it as its one argument with a pattern, so a wrong version is the binding's refusal.
+function agentFileVersioned(name: string): string {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\nparams: version?\n---\nWrite the release notes for version {{version}}.\n`);
+  agentFiles.push(file);
+  return file;
+}
+
+// The definition the verbs below name: `release-notes`, one patterned argument, the agent
+// file it runs under.
+const releaseNotes = (agent: string): string[] => [
+  'description: Write the release notes for a version',
+  `agent: ${agent}`,
+  'args:',
+  '  version:',
+  '    type: string',
+  '    required: true',
+  '    pattern: "^[0-9]+[.][0-9]+[.][0-9]+$"',
+];
+
+test("the brain's door lists a project pipeline, runs it by name and shows its agent and runs", async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'notes written' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFileVersioned('verbs-list-agent');
+  agentFile('verbs-other-agent');
+  projectPipeline(rig.root, 'release-notes', releaseNotes('verbs-list-agent'));
+
+  projectPipeline(rig.root, 'other-notes', ['description: Another pipeline', 'agent: verbs-other-agent']);
+  // Two schedule entries: one naming this pipeline and one naming another.
+  const ours = await client.scheduleAdd({ pipeline: 'release-notes', cron: '0 9 * * *', timezone: 'UTC', project: rig.root, args: { version: '1.2.3' } });
+  const other = await client.scheduleAdd({ pipeline: 'other-notes', cron: '0 9 * * *', timezone: 'UTC', project: rig.root });
+  if ('refused' in ours) throw new Error(ours.refused);
+  if ('refused' in other) throw new Error(other.refused);
+  try {
+    const listed = await client.pipelineList(rig.root);
+    expect(listed.rows.find((p) => p.name === 'release-notes')).toMatchObject({
+      agent: 'verbs-list-agent',
+      def: { description: 'Write the release notes for a version' },
+    });
+    // A project-level definition is read for its project: with none, it is not listed.
+    expect((await client.pipelineList()).rows.map((p) => p.name)).not.toContain('release-notes');
+
+    const ran = await client.pipelineRun('release-notes', { version: '1.2.3' }, { project: rig.root });
+    if (!ran.ok) throw new Error(ran.message);
+    expect(ran.ok).toBe(true);
+    expect(ran.sessionId).toBeTruthy();
+    await rig.until(() => readRuns('person').some((r) => r.pipeline === 'release-notes'));
+
+    // The detail is one read: the entry, the agent it names and the runs that carry its name.
+    const shown = await client.pipelineDetail('release-notes', rig.root);
+    if ('refused' in shown) throw new Error(shown.refused);
+    expect(shown.ok).toBe(true);
+    expect(shown.entry.name).toBe('release-notes');
+    expect(shown.agent?.id).toBe('verbs-list-agent');
+    expect(shown.runs.length).toBeGreaterThan(0);
+    expect(shown.runs.every((r) => r.pipeline === 'release-notes')).toBe(true);
+    // The schedules that start this pipeline: the entry naming it, and only that one.
+    expect(shown.schedules.map((s) => s.id)).toEqual([ours.id]);
+    expect(shown.scheduleError).toBeUndefined();
+    // A name no definition carries is refused in the daemon's own words.
+    expect(await client.pipelineDetail('no-such', rig.root)).toEqual({ refused: expect.stringContaining('no-such') });
+  } finally {
+    await client.scheduleRemove(ours.id);
+    await client.scheduleRemove(other.id);
+  }
+});
+
+// An unreadable schedule file is never shown as no schedules: the detail still carries the
+// entry, the agent and the runs that were read, and says why no schedule came with them.
+test('a pipeline detail survives an unreadable schedule file', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'notes written' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFileVersioned('verbs-unreadable-agent');
+  projectPipeline(rig.root, 'release-notes', releaseNotes('verbs-unreadable-agent'));
+
+  const ran = await client.pipelineRun('release-notes', { version: '1.2.3' }, { project: rig.root });
+  if (!ran.ok) throw new Error(ran.message);
+  await rig.until(() => readRuns('person').some((r) => r.pipeline === 'release-notes'));
+
+  const file = schedulesFilePath();
+  let kept: string | null = null;
+  try { kept = fs.readFileSync(file, 'utf8'); } catch { /* no registry yet */ }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{ not the registry\n', { mode: 0o600 });
+  try {
+    const shown = await client.pipelineDetail('release-notes', rig.root);
+    if ('refused' in shown) throw new Error(shown.refused);
+    expect(shown.entry.name).toBe('release-notes');
+    expect(shown.agent?.id).toBe('verbs-unreadable-agent');
+    expect(shown.runs.length).toBeGreaterThan(0);
+    expect(shown.schedules).toEqual([]);
+    expect(shown.scheduleError).toContain('cannot be read');
+  } finally {
+    if (kept === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, kept, { mode: 0o600 });
+  }
+});
+
+test("the person's run asks the door: a bad argument is invalid-args and canRun answers yes", async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'never' } }]);
+  const { rig, client } = brainOn(model);
+  agentFileVersioned('verbs-refuse-agent');
+  projectPipeline(rig.root, 'release-notes', releaseNotes('verbs-refuse-agent'));
+
+  expect(await client.pipelineCanRun('release-notes', rig.root)).toEqual({ ok: true });
+  expect(await client.pipelineCanRun('no-such', rig.root)).toEqual({ ok: false, reason: 'not-found', message: expect.stringContaining('no-such') });
+  // With no project the project-level definition is not read: the name is not found.
+  expect(await client.pipelineCanRun('release-notes')).toEqual({ ok: false, reason: 'not-found', message: expect.any(String) });
+
+  // The claims the registry holds for this pipeline now: a refused run adds none.
+  const claims = readDedupe().filter((c) => c.pipeline === 'release-notes').length;
+  const offPattern = await client.pipelineRun('release-notes', { version: '1.2' }, { project: rig.root });
+  expect(offPattern).toEqual({ ok: false, reason: 'invalid-args', message: expect.stringContaining('version') });
+  const unknown = await client.pipelineRun('release-notes', { channel: 'beta' }, { project: rig.root });
+  expect(unknown).toEqual({ ok: false, reason: 'invalid-args', message: expect.stringContaining('channel') });
+  expect(readDedupe().filter((c) => c.pipeline === 'release-notes')).toHaveLength(claims);
+  expect(model.requests).toHaveLength(0);
+});
+
+test('the pipeline filter reads every lane and keeps the rows that carry the name', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'nothing to do' }]);
+  const { client } = brainOn(model);
+  const row = (sourceKey: string, dedupeKey: string, pipeline: string) => ({
+    sourceKey,
+    dedupeKey,
+    startedAt: '2027-01-01T08:00:00.000Z',
+    endedAt: '2027-01-01T08:00:01.000Z',
+    verdict: 'outcome' as const,
+    outcomeStatus: 'done' as const,
+    summary: 'done',
+    deferrals: [],
+    pipeline,
+  });
+  appendRun(row('schedule:nightly', 'schedule:nightly@2027-01-01T09:00:00.000Z', 'lane-only'), 50);
+  appendRun(row('person', 'person:lane-only:1', 'lane-only'), 50);
+  appendRun(row('person', 'person:lane-other:1', 'lane-other'), 50);
+
+  const got = await client.pipelineRuns(undefined, 'lane-only');
+  expect(got.rows.map((r) => r.dedupeKey).sort()).toEqual(['person:lane-only:1', 'schedule:nightly@2027-01-01T09:00:00.000Z']);
+  expect((await client.pipelineRuns(undefined, 'no-such-pipeline')).rows).toEqual([]);
+  // A source lane and the pipeline filter together narrow both.
+  expect((await client.pipelineRuns('schedule:nightly', 'lane-only')).rows.map((r) => r.dedupeKey)).toEqual(['schedule:nightly@2027-01-01T09:00:00.000Z']);
 });

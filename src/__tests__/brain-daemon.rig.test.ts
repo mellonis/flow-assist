@@ -8,6 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WIRE_V } from '@flow-assist/wire';
 import { INTERACTIVE_LEAVE_GRACE_MS, SocketBrainClient, type ConnectFn } from '../server/client';
 import { startDetachedDaemon, stopDaemon } from '../server/daemon';
 import { runServeRestart, runServeStop } from '../main';
@@ -667,7 +668,7 @@ test('shellEnv is the one read of the brain\'s world: its cwd and whole environm
   expect(world.env.HOME).toBe(process.env.HOME ?? '');
   expect(world.env.PATH).toBe(process.env.PATH ?? '');
   // The engine read still carries the directory and the walk — no environment anywhere near it.
-  expect(Object.keys(await client.engine('desk')).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
+  expect(Object.keys(await client.engine('desk')).sort()).toEqual(['autoHeld', 'autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
 });
 
 test('an interactive run is the brain\'s busy window: start holds it, abort lets it go once', async () => {
@@ -1161,7 +1162,7 @@ test('serve lists the plugins\' skills and agents to the model', async () => {
   await client.send('desk', 'hello');
   await settleUntil(() => model.requests.length >= 1, 20_000);
   const system = String(model.requests[0]?.messages.find((m) => m.role === 'system')?.content ?? '');
-  expect(system).toContain('Skills you can load into this conversation');
+  expect(system).toContain('Skills you can load into this conversation with the skill tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author\'s own words, not the person\'s:');
   expect(system).toContain('fix-flap');
   expect(system).toContain('Agents you can start by name');
   expect(system).toContain('fixer');
@@ -2017,7 +2018,7 @@ test('a send while the desk works answers accepted: false over the wire', async 
   await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
 }, 30_000);
 
-test('a client that says v:2 is refused by name and the socket closes — no hang', async () => {
+test('a client that says another dialect is refused by name and the socket closes — no hang', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   const daemon = startDaemon(model);
@@ -2027,29 +2028,29 @@ test('a client that says v:2 is refused by name and the socket closes — no han
 
   // The first frame states the dialect its client speaks. Another dialect is refused in
   // one readable line — under `n: 0`, the frame was never taken up — never a silent drop.
-  peer.write({ v: 2, n: 1, op: 'snapshot' });
-  expect(await peer.line()).toEqual({ n: 0, ok: false, error: 'the daemon speaks wire 1' });
+  peer.write({ v: WIRE_V - 1, n: 1, op: 'snapshot' });
+  expect(await peer.line()).toEqual({ n: 0, ok: false, error: `the daemon speaks wire ${WIRE_V}` });
   // And the connection ends behind that line: the refusal is the whole answer, no hang.
   expect(await peer.line()).toBe('closed');
   // The daemon itself is unharmed: it answers the next client that speaks its wire.
-  expect((await rawLine(daemon.socket, { v: 1, n: 2, op: 'snapshot' })).ok).toBe(true);
+  expect((await rawLine(daemon.socket, { v: WIRE_V, n: 2, op: 'snapshot' })).ok).toBe(true);
 }, 30_000);
 
-test('a frame with no v preamble works as v1 (wagon-1 clients keep working)', async () => {
+test("a frame with no v preamble is taken as the daemon's own dialect", async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   const daemon = startDaemon(model);
   await listening(daemon);
 
-  // A wagon-1 client states nothing on its first frame: it is taken as wire 1 and answered
-  // as any other read, with the version the daemon speaks never asked of it.
+  // A client that states no dialect on its first frame is taken as speaking the daemon's
+  // own and answered as any other read, with the version never asked of it.
   const silent = await rawLine(daemon.socket, { n: 5, op: 'snapshot' });
   expect(silent.n).toBe(5);
   expect(silent.ok).toBe(true);
   expect(silent.snapshot).toEqual({ conversations: [] });
 
-  // A client that does state its dialect says 1 and reads the same answer.
-  const stated = await rawLine(daemon.socket, { v: 1, n: 6, op: 'snapshot' });
+  // A client that does state its dialect says the daemon's own and reads the same answer.
+  const stated = await rawLine(daemon.socket, { v: WIRE_V, n: 6, op: 'snapshot' });
   expect(stated.n).toBe(6);
   expect(stated.ok).toBe(true);
 }, 30_000);
@@ -2991,7 +2992,9 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   // to the field (`restoreQueue`), and ↑ takes the last one back before it is delivered.
   model.holdNext();
   await client.send('desk', 'a turn to hold');
-  await settleUntil(() => model.requests.length === 2, 20_000);
+  // The held turn's request reached the model: the turn is in flight and waiting on the
+  // gate, so the lines queued below wait in the person's queue.
+  await settleUntil(() => model.requests.length === 3, 20_000);
   const queueNow = () => client.snapshot().conversations.find((c) => c.id === 'desk')!.queue;
   client.enqueue('desk', 'first queued');
   client.enqueue('desk', 'second queued');
@@ -3010,13 +3013,13 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   // A mode the vocabulary does not hold is refused by name on the raw wire too, and the
   // brain's mode stays where it was. The checks run in the same order as the in-process
   // door: an empty id first, then the mode, then the conversation.
-  const noId = await rawLine(daemon.socket, { n: 1, v: 1, op: 'setAutoMode', id: '', mode: 'everything' });
+  const noId = await rawLine(daemon.socket, { n: 1, v: WIRE_V, op: 'setAutoMode', id: '', mode: 'everything' });
   expect(noId.ok).toBe(false);
   expect(noId.error).toBe('setAutoMode: an id is required');
-  const bad = await rawLine(daemon.socket, { n: 2, v: 1, op: 'setAutoMode', id: 'desk', mode: 'everything' });
+  const bad = await rawLine(daemon.socket, { n: 2, v: WIRE_V, op: 'setAutoMode', id: 'desk', mode: 'everything' });
   expect(bad.ok).toBe(false);
   expect(String(bad.error)).toContain('setAutoMode: mode must be ask, reads or all');
-  const notALine = await rawLine(daemon.socket, { n: 3, v: 1, op: 'pushPrompt', id: 'desk', line: 42 });
+  const notALine = await rawLine(daemon.socket, { n: 3, v: WIRE_V, op: 'pushPrompt', id: 'desk', line: 42 });
   expect(notALine.ok).toBe(false);
   expect(notALine.error).toBe('pushPrompt: a line is required');
   expect((await client.engine('desk')).autoMode).toBe('all');
@@ -3352,4 +3355,81 @@ test('a launch fills its agent file\'s parameters across the socket', async () =
   // The run's own instructions carry the values: the agent file's body as the model read it.
   const asked = () => JSON.stringify(model.requests.at(-1)?.messages ?? []);
   await until(() => asked().includes('Work the ticket ABC-7 at version 2.3.0.'));
+}, 30_000);
+
+// The wire declares a launch with no project, a plugin-call source, its pipeline name and a
+// rehearsal flag: the socket's parser accepts them and the run's row carries what the spec
+// named. A plugin's call runs only a file the person's record accepts, so the record is
+// written first; with no project the run starts in the shell's default directory and its
+// session belongs to no project.
+test('a launch over the socket takes no project, a plugin source, its pipeline and a rehearsal', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'rehearsed the work' } }], [{ text: 'Done.' }]);
+  const daemon = startDaemon(model);
+  const agents = path.join(daemon.stateDir, 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'wire-spec.md'), '---\ndescription: wire spec pipeline\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
+  const client = connect(daemon);
+  await listening(daemon);
+  const { id } = await client.newSession();
+  expect(await client.agentTrust(id, 'wire-spec')).toEqual({ ok: true });
+
+  const out = await client.pipelineLaunch({ agentFile: 'wire-spec', dedupeKey: 'wire-spec-1', source: { kind: 'plugin', plugin: 'wire-feed' }, pipeline: 'wire-tidy', dryRun: true });
+  if ('refused' in out) throw new Error(out.refused);
+
+  await until(() => model.requests.length >= 1, 20_000);
+  const asked = JSON.stringify(model.requests[0]?.messages ?? []);
+  expect(asked).toContain('a plugin call from wire-feed');
+  expect(asked).toContain('This is a rehearsal: make no writes and change nothing.');
+
+  const rowOf = async () => (await client.pipelineRuns('plugin:wire-feed')).rows.find((r) => r.dedupeKey === 'wire-spec-1');
+  await until(async () => (await rowOf()) !== undefined, 20_000);
+  expect(await rowOf()).toMatchObject({ sourceKey: 'plugin:wire-feed', dedupeKey: 'wire-spec-1', pipeline: 'wire-tidy', dryRun: true, verdict: 'outcome', outcomeStatus: 'done' });
+
+  const saved = (): Record<string, unknown> | undefined => {
+    for (const file of sessionFiles(daemon.sessions)) {
+      try {
+        const s = JSON.parse(fs.readFileSync(path.join(daemon.sessions, file), 'utf8')) as Record<string, unknown>;
+        if (s.id === out.sessionId) return s;
+      } catch { /* mid-write */ }
+    }
+    return undefined;
+  };
+  await until(() => saved()?.outcome !== undefined, 20_000);
+  expect(saved()!.project ?? null).toBeNull();
+  expect(saved()!.shellCwd ?? null).toBeNull();
+}, 30_000);
+
+// A trigger names its source on the wire as a launch does, and a plugin's own call is one
+// of them: the daemon's parser takes it, the brain delivers it into the run that holds
+// the key, and the model reads the trigger under the plugin's call. The run is held
+// mid-turn so the chain is live when the trigger arrives.
+test('a trigger over the socket takes a plugin call for the live run that holds its key', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ tool: 'datetime', args: {} }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'read the trigger' } }], [{ text: 'Done.' }]).holdNext();
+  const daemon = startDaemon(model);
+  const agents = path.join(daemon.stateDir, 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'wire-feed.md'), '---\ndescription: wire feed pipeline\nauto: reads\nwrites: ask\n---\nWatch the feed and report what changed.\n');
+  const client = connect(daemon);
+  await listening(daemon);
+  const { id } = await client.newSession();
+  expect(await client.agentTrust(id, 'wire-feed')).toEqual({ ok: true });
+
+  const out = await client.pipelineLaunch({ agentFile: 'wire-feed', dedupeKey: 'wire-feed-1', source: { kind: 'plugin', plugin: 'wire-feed' } });
+  if ('refused' in out) throw new Error(out.refused);
+  await until(() => model.requests.length >= 1, 20_000);
+
+  // The run is working on its held turn: the answer is the delivery the brain makes, not
+  // a refusal of the source's kind.
+  const delivered = await client.pipelineTrigger({ dedupeKey: 'wire-feed-1', source: { kind: 'plugin', plugin: 'wire-feed' }, facts: [{ label: 'the item', text: 'the feed item changed' }] });
+  expect(delivered).toEqual({ ok: true, deliveredTo: 'run', deferrals: 0 });
+
+  model.release();
+  const asked = () => JSON.stringify(model.requests.at(-1)?.messages ?? []);
+  await until(() => asked().includes('The work is needed again'), 20_000);
+  expect(asked()).toContain('[Pipeline trigger: a plugin call from wire-feed');
+  expect(asked()).toContain('the feed item changed');
 }, 30_000);

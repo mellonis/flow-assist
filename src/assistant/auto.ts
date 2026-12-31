@@ -43,6 +43,9 @@
 // started it (a `writes: 'deny'` child at `ask`), and the chat's `/auto` never changes it
 // afterwards. A `deny` child declines writes by construction — it is given a confirmation
 // that always answers no. Nor is the person's own `!command`: they typed it.
+// A loaded MCP-served skill in a conversation's history holds it at ask: `all` answers
+// nothing while the skill's text is in context (`held`, read from the history by
+// `autoHeldNow` in src/assistant/conversation.ts), and the badge and the sentences say so.
 
 export type AutoMode = 'ask' | 'reads' | 'all';
 
@@ -70,22 +73,28 @@ export function autoCommand(arg: string): AutoMode | 'cycle' | null {
 // writes stop asking, and that is the word the person is looking for. With
 // `shell.autoRun` as well, commands stop asking too, and the line says so — short
 // enough to stay whole on a narrow row, and no wider than the truth: an unlisted
-// web_fetch and config_set still ask.
-export function autoBadge(mode: AutoMode, autoRun: boolean): string {
+// web_fetch and config_set still ask. While a loaded MCP-served skill holds the
+// conversation (`held`), `all` asks for every write and command, and the line says so;
+// `reads` and `ask` are untouched by the hold.
+export function autoBadge(mode: AutoMode, autoRun: boolean, held = false): string {
   if (mode === 'reads') return 'auto: reads';
-  if (mode === 'all') return autoRun ? 'auto: writes + commands' : 'auto: writes';
+  if (mode === 'all') {
+    if (held) return 'auto: writes (held: mcp skill)';
+    return autoRun ? 'auto: writes + commands' : 'auto: writes';
+  }
   return '';
 }
 
 // The note said when a saved session is opened in a mode other than `ask`.
-export function autoRestored(mode: AutoMode, autoRun: boolean): string {
-  return `${autoBadge(mode, autoRun)} — restored with this session`;
+export function autoRestored(mode: AutoMode, autoRun: boolean, held = false): string {
+  return `${autoBadge(mode, autoRun, held)} — restored with this session`;
 }
 
 // The sentence said when the mode changes.
-export function autoSaid(mode: AutoMode, autoRun: boolean): string {
+export function autoSaid(mode: AutoMode, autoRun: boolean, held = false): string {
   if (mode === 'reads') return 'auto: reads — reads run, every write still asks';
   if (mode === 'all') {
+    if (held) return 'auto: writes (held: mcp skill) — an MCP-served skill is loaded in this conversation, so every write and command still asks';
     return autoRun
       ? 'auto: writes + commands — writes and commands run without asking (shell.autoRun); an unlisted web_fetch and config_set still ask'
       : 'auto: writes — writes run without asking; run_command, shell_kill, an unlisted web_fetch and config_set still ask';
@@ -99,7 +108,11 @@ export function autoSaid(mode: AutoMode, autoRun: boolean): string {
 // person's `shell.autoRun`) lifts `run_command` only when `hostShell` says the call is
 // the host's own shell tool.
 const NEVER_AUTO = ['run_command', 'shell_kill', 'web_fetch', 'config_set'];
-export type AutoRun = { autoRun: boolean; hostShell: boolean };
+// `held`: the conversation's history holds a loaded MCP-served skill (`autoHeldNow`,
+// src/assistant/conversation.ts), so `all` asks for every write as `ask` does — the
+// hold short-circuits before `neverAutomatic`, and the `shell.autoRun` lift never
+// applies while it stands.
+export type AutoRun = { autoRun: boolean; hostShell: boolean; held?: boolean };
 export function neverAutomatic(name: string, { autoRun, hostShell }: AutoRun): boolean {
   if (autoRun && hostShell && (name === 'run_command' || name === 'shell_kill')) return false;
   return NEVER_AUTO.some((n) => name === n || name.endsWith(`:${n}`));
@@ -107,7 +120,8 @@ export function neverAutomatic(name: string, { autoRun, hostShell }: AutoRun): b
 
 // Does the mode answer this confirmation for the person? Only a write ever reaches
 // here (the host asks about nothing else), so only `all` can say yes — and not for the
-// calls above.
+// calls above, nor while a loaded MCP-served skill holds the conversation.
 export function autoConfirms(mode: AutoMode, name: string, run: AutoRun): boolean {
+  if (run.held === true) return false;
   return mode === 'all' && !neverAutomatic(name, run);
 }

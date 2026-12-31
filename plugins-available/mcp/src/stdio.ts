@@ -263,6 +263,9 @@ export function createStdioClient(opts: StdioClientOptions) {
   const protocol = createProtocol(transport, opts);
   return {
     ...protocol,
+    // Spread copies a getter's value once; the era is read through to the protocol, so a
+    // `connect()` settled after this object was made is what `era` answers.
+    get era() { return protocol.era; },
     get pid() { return child?.pid; },
   };
 }

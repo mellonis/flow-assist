@@ -199,6 +199,19 @@ test('the config directory is a flow-assist folder under XDG_CONFIG_HOME, never 
   expect(configDir({ XDG_CONFIG_HOME: '' }, '/home/me')).toBe('/home/me/.config/flow-assist');
 });
 
+// The person's lever over the daemon's pipelines: a list of pipeline names that never
+// fire. A declared key of the `pipelines` object, so `config set pipelines.disabled …`
+// reaches it — the object strips a key its shape does not name.
+test('config set pipelines.disabled takes a list of pipeline names — and the model may not set it', () => {
+  expect(validateConfigWriteValue(hostConfigSchema, 'pipelines.disabled', ['weekly-review'])).toEqual({ ok: true, value: ['weekly-review'] });
+  expect(validateConfigWriteValue(hostConfigSchema, 'pipelines.disabled', [])).toEqual({ ok: true, value: [] });
+  expect(validateConfigWriteValue(hostConfigSchema, 'pipelines.disabled', 'weekly-review').ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'pipelines.disabled', [1]).ok).toBe(false);
+  expect(hostConfigSchema.safeParse({ pipelines: { disabled: ['weekly-review'] } }).success).toBe(true);
+  // Unmarked: the person's alone, and each launch reads it.
+  expect(configMarks(hostConfigSchema, 'pipelines.disabled')).toMatchObject({ maySet: null, maySave: null, restart: false });
+});
+
 // A plugin's key is checked by the plugin's own schema — `config set`, `:config set`
 // and the model's config tool all resolve `plugins.<name>.<key>` through it, so none
 // of them disagree on which keys exist.

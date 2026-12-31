@@ -1,6 +1,6 @@
 {
   "name": "repo",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "hostApi": 4,
   "description": "Local clones + git context",
   "tools": ["repo"],

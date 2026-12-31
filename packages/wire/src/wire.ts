@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 /** The wire dialect this package describes. The package's MAJOR equals it. */
-export const WIRE_V = 1;
+export const WIRE_V = 2;
 
 // Who wrote a message into a living session: the person's own voice, a plugin's (data,
 // framed as such), a process a model's command started — which never writes the person's
@@ -63,9 +63,9 @@ const QueuedData = z.looseObject({
   // a sibling child (whose `{ sibling }` carries its label); absent is the person's own
   // line. A line another agent wrote never draws as the person's typed text.
   by: z.union([z.literal('model'), z.looseObject({ sibling: z.string() })]).optional(),
-  // The per-line hold of the wire-1 shape, SENT BY NOBODY today: ⇥'s hold is the queue's
-  // own flag (`held` on the snapshot), and a client that still reads `hold` reads false
-  // on every line — the honest "no line is held by itself" of the queue rule.
+  // The per-line hold, SENT BY NOBODY: ⇥'s hold is the queue's own flag (`held` on the
+  // snapshot), and a client that reads `hold` reads false on every line — the honest "no
+  // line is held by itself" of the queue rule.
   hold: z.boolean().optional(),
 }).meta({ id: 'QueuedData', description: "A message queued while something ran: who wrote it (absent is the person), and whether it names an image. ⇥'s hold is the queue's own flag (`held` on the snapshot), never a field of a line." });
 
@@ -590,14 +590,16 @@ const AnswerOutcome = z.discriminatedUnion('ok', [
 
 // ─── a pipeline ─────────────────────────────────────────────────────────────
 
-// Where a run came from: the person, a schedule slot, or a plugin that saw an event. The
-// source's own id names the ledger's lane; a launch's dedupeKey is what stops the same
-// work twice.
+// Where a run came from: the person, a schedule slot, a plugin that saw an event, or a
+// plugin's own call. The source's own id names the ledger's lane — a plugin's call is a
+// lane of its own beside the event lanes — and a launch's dedupeKey is what stops the
+// same work twice.
 const PipelineSource = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('person') }),
   z.looseObject({ kind: z.literal('schedule'), id: z.string() }),
   z.looseObject({ kind: z.literal('event'), plugin: z.string(), key: z.string() }),
-]).meta({ id: 'PipelineSource', description: 'Where a pipeline run came from: the person, a schedule slot, or a plugin event.' });
+  z.looseObject({ kind: z.literal('plugin'), plugin: z.string() }),
+]).meta({ id: 'PipelineSource', description: 'Where a pipeline run came from: the person, a schedule slot, a plugin event, or a plugin\u2019s own call.' });
 
 // One fact a source supplies for its launch: a label and its text, capped and cleaned as a
 // screen's item is, and framed for the model as DATA.
@@ -609,7 +611,8 @@ const PipelineFact = z.looseObject({
 // What every launch door lands.
 const PipelineLaunchSpec = z.looseObject({
   agentFile: z.string(),
-  project: z.string(),
+  // The project the run starts in; absent — the run has no project.
+  project: z.string().optional(),
   dedupeKey: z.string(),
   source: PipelineSource,
   // The agent file's parameters by name: what a door knows and the file declares. A name
@@ -620,7 +623,13 @@ const PipelineLaunchSpec = z.looseObject({
   facts: z.array(PipelineFact).optional(),
   // A run that covers slots a slept machine missed.
   caughtUp: z.boolean().optional(),
-}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, the source with its seed, and the parameters the door fills.' });
+  // The pipeline the door ran, when it names one — the name the run's claim and its
+  // ledger row carry.
+  pipeline: z.string().optional(),
+  // A rehearsal: the launch message frames the rehearsal fact and tells the model to
+  // change nothing, and the ledger row is marked `dryRun: true`.
+  dryRun: z.boolean().optional(),
+}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its optional project, the work key, the source with its seed, and the parameters the door fills.' });
 
 // A trigger for a chain that is already live: the key and source the launch claimed, with
 // the facts the source supplies now. It delivers to the run; it never starts one.
@@ -630,30 +639,134 @@ const PipelineTriggerSpec = z.looseObject({
   facts: z.array(PipelineFact).optional(),
 }).meta({ id: 'PipelineTriggerSpec', description: 'A trigger for a live pipeline chain: the same key and source, with the facts it brings now.' });
 
-// A schedule: the cron-subset line and its zone, the agent file and project its run works
-// in, an optional seed, and whether it fires. The row adds the id and the next instant.
-const ScheduleSpec = z.looseObject({
-  line: z.string(),
-  tz: z.string(),
-  agentFile: z.string(),
-  project: z.string(),
-  // The agent file's parameters by name, filled into every run this entry starts.
-  params: z.record(z.string(), z.string()).optional(),
-  draftSeed: z.string().optional(),
-  enabled: z.boolean(),
-}).meta({ id: 'ScheduleSpec', description: 'One schedule: a cron-subset line, its zone, its agent file and project, its parameters and whether it fires.' });
+// Where a definition was read from: the project's file, the person's, or a plugin's — its
+// `path` the file, and the plugin that holds it on a plugin's.
+const PipelineOrigin = z.looseObject({
+  kind: z.enum(['project', 'person', 'plugin']),
+  path: z.string(),
+  plugin: z.string().optional(),
+}).meta({ id: 'PipelineOrigin', description: 'Where a pipeline definition was read from: the project, the person, or a plugin.' });
+
+// One argument a pipeline definition declares: its type, whether a launch must supply it,
+// and the checks its value must pass.
+const ArgSpec = z.looseObject({
+  type: z.enum(['string', 'number', 'boolean']),
+  required: z.boolean().optional(),
+  default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  pattern: z.string().optional(),
+  enum: z.array(z.string()).optional(),
+  description: z.string().optional(),
+}).meta({ id: 'ArgSpec', description: 'One argument a pipeline definition declares.' });
+
+// A pipeline definition as its file holds it: the agent file its run works under, the
+// arguments it declares, which plugins may start it (`*` — any), whether its own file
+// turns it off, and the seed its launch passes as the draft.
+const PipelineDef = z.looseObject({
+  name: z.string(),
+  description: z.string().optional(),
+  agent: z.string(),
+  args: z.record(z.string(), ArgSpec),
+  allow: z.union([z.literal('*'), z.array(z.string())]),
+  disabled: z.boolean(),
+  seed: z.string().optional(),
+  origin: PipelineOrigin,
+}).meta({ id: 'PipelineDef', description: 'One pipeline definition as its file holds it.' });
+
+// One definition as the daemon reads it: exactly one of `def` and `broken` — a definition
+// that cannot be used keeps its name and says why, and `off` is the lever that turns the
+// pipeline off (`file` — its own `disabled: true`; `you` — the person's list).
+const PipelineEntry = z.looseObject({
+  name: z.string(),
+  agent: z.string().optional(),
+  def: PipelineDef.optional(),
+  broken: z.string().optional(),
+  origin: PipelineOrigin.optional(),
+  off: z.enum(['file', 'you']).optional(),
+}).meta({ id: 'PipelineEntry', description: 'One pipeline definition as the daemon reads it, with the lever that turns it off.' });
+
+// One argument value a person's own run gives a pipeline: the names the definition
+// declares, each a value of any JSON type (the door binds it to the declared type).
+const PipelineRunArgs = z.record(z.string(), z.unknown());
+
+// What a person's own run asks beside the pipeline's name and its arguments: a rehearsal
+// that writes nothing, a dedupe key the caller fixes (a run otherwise takes a fresh one
+// per call), and the project the run starts in — absent, the run has no project.
+const PipelineRunOpts = z.looseObject({
+  dryRun: z.boolean().optional(),
+  dedupeKey: z.string().optional(),
+  project: z.string().optional(),
+}).meta({ id: 'PipelineRunOpts', description: 'What a person\u2019s own run of a pipeline asks beside its name and arguments.' });
+
+// The reasons the door refuses a pipeline with: `canRun` answers the first five, and a run
+// adds `invalid-args` when the caller's values do not bind to the definition's arguments.
+const CanRunReason = z.enum(['not-found', 'not-allowed', 'disabled', 'agent-not-found', 'cap-reached'])
+  .meta({ id: 'CanRunReason', description: 'Why a pipeline may not run for this caller.' });
+const PipelineRunReason = z.enum(['not-found', 'not-allowed', 'disabled', 'agent-not-found', 'cap-reached', 'invalid-args'])
+  .meta({ id: 'PipelineRunReason', description: 'Why a pipeline run did not start.' });
+
+// Whether a pipeline may run for this caller at all.
+const CanRun = z.discriminatedUnion('ok', [
+  z.looseObject({ ok: z.literal(true) }),
+  z.looseObject({ ok: z.literal(false), reason: CanRunReason, message: z.string() }),
+]).meta({ id: 'CanRun', description: 'Whether a pipeline may run for this caller: yes, or the reason and the door\u2019s own words.' });
+
+// What a run through the door did: the session it started, or why it did not start.
+const PipelineRunResult = z.discriminatedUnion('ok', [
+  z.looseObject({ ok: z.literal(true), sessionId: z.string() }),
+  z.looseObject({ ok: z.literal(false), reason: PipelineRunReason, message: z.string() }),
+]).meta({ id: 'PipelineRunResult', description: 'What a person\u2019s own run of a pipeline did: the session it started, or why it did not.' });
+
+// A trigger binding as the person's config holds it: the rule a plugin's event names, the
+// pipelines the event starts, whether the person paused the binding, and the project the
+// runs start in (absent — no project).
+const TriggerRow = z.looseObject({
+  rule: z.string(),
+  pipelines: z.array(z.string()),
+  paused: z.boolean(),
+  project: z.string().optional(),
+}).meta({ id: 'TriggerRow', description: 'One trigger binding as the person\u2019s config holds it.' });
+
+// A schedule entry as the person's file holds it: the pipeline it names, exactly one of
+// the three kinds, and the optional fields around them — the zone a cron line or a bare
+// wall time reads on, the pipeline's arguments, the one catch-up run a missed window
+// gets, a rehearsal, whether the entry is on for everyone sharing the file, and the
+// project the run starts in. The person's `add` is the trust act.
+const scheduleSpecShape = {
+  // The entry's id, when the person names one; the person's `add` hands one back.
+  id: z.string().optional(),
+  pipeline: z.string(),
+  // Exactly one of the three kinds names a real schedule: a cron-subset line, a wall
+  // clock time, or an interval.
+  cron: z.string().optional(),
+  at: z.string().optional(),
+  every: z.string().optional(),
+  // The zone a cron line or a bare wall time reads on.
+  timezone: z.string().optional(),
+  // The pipeline's arguments by name, filled into every run this entry starts; a value is
+  // literal text.
+  args: z.record(z.string(), z.string()).optional(),
+  // The one catch-up run a missed window gets, and a rehearsal that writes nothing.
+  catchUp: z.literal('once').optional(),
+  dryRun: z.literal(true).optional(),
+  enabled: z.boolean().optional(),
+  project: z.string().optional(),
+};
+const ScheduleSpec = z.looseObject(scheduleSpecShape)
+  .meta({ id: 'ScheduleSpec', description: "One schedule entry: the pipeline it names, exactly one of a cron line, a wall time or an interval, and the fields around them." });
+// One entry as the daemon lists it: the spec with its id, the instant the daemon's state
+// next plans it for (null — a spent one-shot, or nothing planned yet), whether a one-shot
+// is spent, the reason a broken entry cannot fire, and which lever turned it off.
 const ScheduleRow = z.looseObject({
+  ...scheduleSpecShape,
   id: z.string(),
-  line: z.string(),
-  tz: z.string(),
-  agentFile: z.string(),
-  project: z.string(),
-  params: z.record(z.string(), z.string()).optional(),
-  draftSeed: z.string().optional(),
-  enabled: z.boolean(),
-  // The next planned instant, ISO; null is a line that never matches a real date.
   nextAt: z.string().nullable().optional(),
-}).meta({ id: 'ScheduleRow', description: 'One schedule as the registry holds it, with its parameters and its next planned instant.' });
+  spent: z.boolean().optional(),
+  broken: z.string().optional(),
+  off: z.enum(['file', 'you']).optional(),
+  // Where the entry was read from: the file the daemon read, and the plugin that holds it
+  // when a plugin's.
+  origin: z.looseObject({ kind: z.string(), path: z.string(), plugin: z.string().optional() }).optional(),
+}).meta({ id: 'ScheduleRow', description: "One schedule entry as the daemon lists it, with its id, its next planned instant and the lever that turned it off." });
 
 // One finished run, as the runs ledger keeps it.
 const RunRow = z.looseObject({
@@ -673,6 +786,13 @@ const RunRow = z.looseObject({
   // left and the daemon resumed says `auto` beside `handedBack`.
   driver: z.enum(['auto', 'person']).optional(),
   handedBack: z.boolean().optional(),
+  // The run's own names: the pipeline the door ran (absent when it named none), the
+  // session the run lived in, a rehearsal, and the parameter values the launch supplied,
+  // so a ledger row re-runs as it ran.
+  pipeline: z.string().optional(),
+  sessionId: z.string().optional(),
+  dryRun: z.literal(true).optional(),
+  params: z.record(z.string(), z.string()).optional(),
 }).meta({ id: 'RunRow', description: 'One finished pipeline run, as the runs ledger keeps it.' });
 
 // A run the daemon drives now, before its ledger row lands: the claim's identity and the
@@ -697,10 +817,10 @@ const PipelineLiveRow = z.looseObject({
 
 const envelope = {
   n: z.number().optional(),
-  // The dialect a client speaks, on the connection's FIRST frame only; absent means 1 (a
-  // wagon-1 client). Another value is refused by name and the connection ends.
+  // The dialect a client speaks, on the connection's FIRST frame only; absent means this
+  // daemon's own dialect. Another value is refused by name and the connection ends.
   v: z.number().optional().meta({
-    description: "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+    description: "The wire dialect, on the connection's first frame only; absent means this daemon's own dialect. Another value is refused by name and the connection ends.",
   }),
 };
 const request = (shape: z.ZodRawShape) => z.looseObject({ ...envelope, ...shape });
@@ -778,6 +898,10 @@ const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'Sessi
 // The brain's own housekeeping on the sessions it owns: prune past `sessions.keep`,
 // sweep journals past `sessions.journalDays`. The screen asks; the brain deletes.
 const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'MaintainRequest', description: "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them." });
+// What a kill of the daemon would end, as the `serve --stop` and `serve --restart` guards
+// ask before they signal: the running turns, the children below them and the background
+// jobs, each named in one line under `running` — `[]` is nothing in flight.
+const BusyRequest = request({ op: z.literal('busy') }).meta({ id: 'BusyRequest', description: 'What a kill of the daemon would end, one line per thing running.' });
 // The `/export` verb — the person's command, whole, on the daemon: the session's journal
 // is read and the document is written HERE (the machine the files are on), `exportMarkdown`
 // with each subagent's journal folded where it began. `path` is what the person typed —
@@ -804,12 +928,41 @@ const PipelineLaunchRequest = request({ op: z.literal('pipelineLaunch'), spec: P
   .meta({ id: 'PipelineLaunchRequest', description: 'A pipeline launch: a headless session the brain drives to its declared outcome.' });
 const PipelineTriggerRequest = request({ op: z.literal('pipelineTrigger'), spec: PipelineTriggerSpec })
   .meta({ id: 'PipelineTriggerRequest', description: 'A trigger for a live pipeline chain: a message into its run, never a second run.' });
-const PipelineRunsRequest = request({ op: z.literal('pipelineRuns'), sourceKey: z.string().optional() })
-  .meta({ id: 'PipelineRunsRequest', description: "The runs ledger: one source's finished runs, or every source's." });
+const PipelineRunsRequest = request({ op: z.literal('pipelineRuns'), sourceKey: z.string().optional(), pipeline: z.string().optional() })
+  .meta({ id: 'PipelineRunsRequest', description: "The runs ledger: one source's finished runs, or every source's; `pipeline` narrows the rows to those carrying a pipeline's name, across every lane its doors use." });
 // The pickup sweep: the daemon resumes the pipeline runs its record says are still open
 // and names the sessions, or the runs it held out in its own words.
 const PipelineRecoverRequest = request({ op: z.literal('pipelineRecover') })
   .meta({ id: 'PipelineRecoverRequest', description: 'Resume the pipeline runs a crash left open; the answer names the sessions or the hold-outs.' });
+// The pipeline definitions the daemon reads: every entry, the person's entries a project
+// file shadows and the files that could not be read — for `project` when one is named,
+// else the person's and the plugins' own. `project` is where the definitions are read
+// from, never where a run starts.
+const PipelineListRequest = request({ op: z.literal('pipelineList'), project: z.string().optional() })
+  .meta({ id: 'PipelineListRequest', description: 'The pipeline definitions the daemon reads, with the shadowed entries and the files that could not be read.' });
+// One pipeline by name: its definition, the agent file it names, the schedule entries
+// that start it and its ledger rows. A name no definition carries is refused.
+const PipelineDetailRequest = request({ op: z.literal('pipelineDetail'), name: z.string(), project: z.string().optional() })
+  .meta({ id: 'PipelineDetailRequest', description: "One pipeline: its definition, the agent file it names, its schedule entries and its runs." });
+// The person's own run of a pipeline by name: the arguments bound to the definition's own,
+// the door's checks, the launch. `opts.project` is where the run starts in; absent, the
+// run has no project.
+const PipelineRunRequest = request({ op: z.literal('pipelineRun'), name: z.string(), args: PipelineRunArgs, opts: PipelineRunOpts.optional() })
+  .meta({ id: 'PipelineRunRequest', description: "The person's own run of a pipeline by name, with its arguments and the run's options." });
+// Whether the person may run the pipeline now, in `project` when one is named.
+const PipelineCanRunRequest = request({ op: z.literal('pipelineCanRun'), name: z.string(), project: z.string().optional() })
+  .meta({ id: 'PipelineCanRunRequest', description: 'Whether the person may run a pipeline now, and the door\u2019s reason when not.' });
+// The person's levers over a pipeline: its name in their `pipelines.disabled` list
+// (`enable` takes it out), a stub definition written in their own files, and a definition
+// removed from their own files. The definition file is never edited by a lever.
+const PipelineEnableRequest = request({ op: z.literal('pipelineEnable'), name: z.string(), project: z.string().optional() })
+  .meta({ id: 'PipelineEnableRequest', description: 'Take a pipeline out of the person\u2019s disabled list.' });
+const PipelineDisableRequest = request({ op: z.literal('pipelineDisable'), name: z.string(), project: z.string().optional() })
+  .meta({ id: 'PipelineDisableRequest', description: 'Name a pipeline in the person\u2019s disabled list.' });
+const PipelineNewRequest = request({ op: z.literal('pipelineNew'), name: z.string(), project: z.string().optional() })
+  .meta({ id: 'PipelineNewRequest', description: 'Write a stub pipeline definition in the person\u2019s own files.' });
+const PipelineRemoveRequest = request({ op: z.literal('pipelineRemove'), name: z.string(), project: z.string().optional() })
+  .meta({ id: 'PipelineRemoveRequest', description: 'Remove a pipeline definition from the person\u2019s own files.' });
 // A schedule's management: the person's add (which records trust in the agent file), a
 // remove by id, and the registry read. The daemon's tick fires the due slots.
 const ScheduleAddRequest = request({ op: z.literal('scheduleAdd'), spec: ScheduleSpec })
@@ -817,10 +970,31 @@ const ScheduleAddRequest = request({ op: z.literal('scheduleAdd'), spec: Schedul
 const ScheduleRemoveRequest = request({ op: z.literal('scheduleRemove'), id: z.string() })
   .meta({ id: 'ScheduleRemoveRequest', description: 'Remove one schedule by its id.' });
 const ScheduleListRequest = request({ op: z.literal('scheduleList') })
-  .meta({ id: 'ScheduleListRequest', description: 'The schedules registry, oldest first, with each next planned instant.' });
+  .meta({ id: 'ScheduleListRequest', description: "The person's schedule entries, oldest first, with each next planned instant." });
+// The person's own pause lever over a schedule entry: its id in their `schedules.disabled`
+// list (`resume` takes it out); the shared entry file is never edited.
+const SchedulePauseRequest = request({ op: z.literal('schedulePause'), id: z.string() })
+  .meta({ id: 'SchedulePauseRequest', description: "Name a schedule entry in the person's disabled list." });
+const ScheduleResumeRequest = request({ op: z.literal('scheduleResume'), id: z.string() })
+  .meta({ id: 'ScheduleResumeRequest', description: "Take a schedule entry out of the person's disabled list." });
+// The person's trigger bindings: the `triggers` subtree of their own config, one row per
+// rule; pause and resume write `triggers.<rule>.paused`, and remove unsets the rule.
+const TriggersListRequest = request({ op: z.literal('triggersList') })
+  .meta({ id: 'TriggersListRequest', description: "The person's trigger bindings, one row per rule, sorted by rule." });
+const TriggersPauseRequest = request({ op: z.literal('triggersPause'), rule: z.string() })
+  .meta({ id: 'TriggersPauseRequest', description: "Pause one trigger binding by its rule's name." });
+const TriggersResumeRequest = request({ op: z.literal('triggersResume'), rule: z.string() })
+  .meta({ id: 'TriggersResumeRequest', description: "Resume one trigger binding by its rule's name." });
+const TriggersRemoveRequest = request({ op: z.literal('triggersRemove'), rule: z.string() })
+  .meta({ id: 'TriggersRemoveRequest', description: "Take one trigger binding out of the person's config." });
 const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
 const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
 const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
+// A parked session's journals compressed and its state file stamped archived, and the
+// reverse: the journals put back and the stamp dropped. Each answers the write family's
+// fate, never an empty answer.
+const ArchiveRequest = request({ op: z.literal('archive'), id: z.string() }).meta({ id: 'ArchiveRequest', description: "Compress a parked session's journals and stamp its state file archived." });
+const UnarchiveRequest = request({ op: z.literal('unarchive'), id: z.string() }).meta({ id: 'UnarchiveRequest', description: "Put an archived session's journals back and drop the archive stamp." });
 // What a fresh session carries over from the chat it replaces: the history the field walks,
 // the turn counter, the last verb, and the list as the chat last drew it. The brain sets it
 // on the new conversation; the client keeps no copy.
@@ -1004,6 +1178,33 @@ const LoadedAgentRow = z.looseObject({
   standing: z.enum(['recorded', 'unrecorded', 'changed']),
 }).meta({ id: 'LoadedAgentRow', description: "One agent file a conversation's model may start, with its standing against the person's trust record." });
 
+// One agent file a pipeline definition names, resolved where the run would start in: the
+// agent file's own fields (`id` is what `@` takes) with no standing of its own.
+const FoundAgentRow = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  params: z.array(z.looseObject({ name: z.string(), optional: z.boolean() })),
+  tools: z.array(z.string()).nullable(),
+  scope: z.string().optional(),
+  skills: z.array(z.string()),
+  auto: z.enum(['ask', 'reads', 'all']),
+  model: z.string().optional(),
+  writes: z.enum(['allow', 'ask', 'deny']).nullable(),
+  onAsk: z.array(z.looseObject({
+    match: z.looseObject({
+      tool: z.string().optional(),
+      kind: z.enum(['y/n', 'question']).optional(),
+      pattern: z.string().optional(),
+    }),
+    do: z.union([z.literal('decline'), z.literal('accept'), z.looseObject({ answer: z.string() })]),
+  })),
+  body: z.string(),
+  path: z.string(),
+  source: FileSource,
+  hash: z.string(),
+}).meta({ id: 'FoundAgentRow', description: 'One agent file a pipeline definition names, with the fields the agent file holds.' });
+
 const LoadedListData = z.looseObject({
   skills: z.looseObject({
     skills: z.array(LoadedSkillRow),
@@ -1107,9 +1308,12 @@ export const WireRequest = z.discriminatedUnion('op', [
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest, LoadedListRequest,
   SkillLoadRequest, SkillTrustRequest, AgentTrustRequest,
   PluginListRequest, PluginTrustRequest, PluginRemoveRequest,
-  SessionsRequest, MaintainRequest, ExportSessionRequest, UsageRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
+  SessionsRequest, MaintainRequest, BusyRequest, ExportSessionRequest, UsageRequest, RenameRequest, MoveToProjectRequest, RemoveRequest, ArchiveRequest, UnarchiveRequest,
   PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
-  ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
+  PipelineListRequest, PipelineDetailRequest, PipelineRunRequest, PipelineCanRunRequest,
+  PipelineEnableRequest, PipelineDisableRequest, PipelineNewRequest, PipelineRemoveRequest,
+  ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest, SchedulePauseRequest, ScheduleResumeRequest,
+  TriggersListRequest, TriggersPauseRequest, TriggersResumeRequest, TriggersRemoveRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
@@ -1129,7 +1333,9 @@ const OkReply = z.looseObject({
   accepted: z.boolean().optional(),
   snapshot: BrainSnapshot.optional(),
   conversations: z.array(ConversationInfo).optional(),
-  rows: z.array(AttachedRows).optional(),
+  // The transcript an `attach` reclaims — and, on `pipelineList`'s answer, the pipeline
+  // definitions the daemon read. The two share the key and never a frame.
+  rows: z.array(z.union([AttachedRows, PipelineEntry])).optional(),
   sessions: z.array(SessionRow).optional(),
   // `maintain`'s answer: how many session files and journals the brain's pass removed.
   pruned: z.number().optional(),
@@ -1144,8 +1350,28 @@ const OkReply = z.looseObject({
   // A pickup sweep's answer: the sessions it resumed. A held-out run is a refusal, never
   // a made-up empty list.
   recovered: z.array(z.string()).optional(),
-  // The schedules registry, oldest first.
+  // The person's schedule entries, oldest first — `pipelineDetail`'s answer carries the
+  // entries that start its pipeline under the same key.
   schedules: z.array(ScheduleRow).optional(),
+  // `pipelineList`'s answer: the definitions the daemon read, the person's entries a
+  // project file shadows, and the files that could not be read at all.
+  shadowed: z.array(z.looseObject({ name: z.string(), origin: PipelineOrigin })).optional(),
+  errors: z.array(z.looseObject({ path: z.string(), message: z.string() })).optional(),
+  // `pipelineDetail`'s answer: the definition, the agent file it names (absent when it
+  // names none or does not resolve) and why the schedule entries could not be read.
+  entry: PipelineEntry.optional(),
+  agent: FoundAgentRow.optional(),
+  scheduleError: z.string().optional(),
+  // `pipelineRun`'s answer: what the door did, its refusal and reason included.
+  result: PipelineRunResult.optional(),
+  // `pipelineCanRun`'s answer: whether the person may run it now, under a key of its own
+  // so its `ok` never stands in for the reply's.
+  can: CanRun.optional(),
+  // `triggersList`'s answer: the person's trigger bindings, one row per rule.
+  triggers: z.array(TriggerRow).optional(),
+  // `busy`'s answer: one line per thing a kill of the daemon would end, `[]` when nothing
+  // is running.
+  running: z.array(z.string()).optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
   context: ContextData.optional(),
@@ -1245,4 +1471,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };
+export { Attached, BrainEvent, BrainSnapshot, CanRun, ConversationInfo, EndData, FoundAgentRow, Outcome, PipelineDef, PipelineEntry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineOrigin, PipelineRunOpts, PipelineRunResult, PipelineSource, PipelineTriggerSpec, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem, TriggerRow };

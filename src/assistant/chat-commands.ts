@@ -20,6 +20,7 @@ export type ChatCommand = HistoryCommand & ChatCommandDef;
 export const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'compact', description: 'fold the conversation into a handoff summary' },
   { name: 'context', description: 'what fills the model\'s context' },
+  { name: 'info', description: 'the head strip: what is on screen and the session\'s details' },
   { name: 'usage', description: 'tokens spent — this session and by day/model', values: ['export', 'all', 'days:N', 'since:YYYY-MM-DD'] },
   { name: 'btw', description: 'ask a side question without entering the conversation' },
   { name: 'diff', description: 'working-tree changes in a split panel' },
@@ -28,6 +29,9 @@ export const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'scope', description: 'the scope the next /subagent start uses' },
   { name: 'status', description: 'the session\'s status: the tree of what runs beside it' },
   { name: 'work', description: 'the subagents and shells running beside the chat' },
+  { name: 'pipeline', description: 'the pipelines: list, show, run, status, enable or disable one', values: ['list', 'show', 'run', 'status', 'enable', 'disable'] },
+  { name: 'schedule', description: 'the schedules that start pipelines: list, add, pause, resume or remove one', values: ['list', 'add', 'pause', 'resume', 'remove'] },
+  { name: 'triggers', description: 'the bindings that start pipelines on a plugin\'s event: list, pause or resume one', values: ['list', 'pause', 'resume'] },
   { name: 'command', description: 'run a plugin\'s command: /command <name> [args…]' },
   { name: 'skill', description: 'list the skills, or send a turn with one' },
   { name: 'copy', description: 'copy an answer to the clipboard' },

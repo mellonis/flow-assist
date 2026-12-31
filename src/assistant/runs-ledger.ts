@@ -41,6 +41,9 @@ export interface DedupeRecord {
   // did before the crash — the session file keeps no copy of them. Absent for a run
   // launched without any (a schedule, a file with no parameters).
   params?: Record<string, string>;
+  // The pipeline the run was launched as, when its door named one — the name the runs
+  // are read by, across every lane its doors use. Absent for a launch that names none.
+  pipeline?: string;
   // The pickup sweep stamped the claim before it resumed the run: the record says the
   // work was recovered, and the run's own row carries the same stamp.
   recovered?: boolean;
@@ -51,7 +54,8 @@ const runsDir = (): string => path.join(pipelinesDir(), 'runs');
 export const dedupePath = (): string => path.join(pipelinesDir(), 'dedupe.json');
 
 // The source as its ledger names it: one id per source, whatever kind it is. A schedule's
-// is its own id, an event's its plugin and key, the person's the single `person` lane.
+// is its own id, an event's its plugin and key, a plugin's call its own lane named for
+// the plugin, the person's the single `person` lane.
 export function sourceKeyOf(source: PipelineSource): string {
   switch (source.kind) {
     case 'person':
@@ -60,6 +64,8 @@ export function sourceKeyOf(source: PipelineSource): string {
       return `schedule:${source.id}`;
     case 'event':
       return `event:${source.plugin}:${source.key}`;
+    case 'plugin':
+      return `plugin:${source.plugin}`;
   }
 }
 
@@ -304,16 +310,19 @@ const DEFERRAL_REASON_MAX = CONTEXT_TEXT_MAX;
 
 // One finished run appended, and the source's ledger held to its bound: past `keep` rows
 // the oldest go, so the file is a window on the runs, never an unbounded log. The text the
-// model and a trigger wrote is redacted before it is written; the ids stay as they are —
-// they are the lanes a reader asks by. `endedAt` is the row's APPEND MOMENT, not the run's
-// real end: recovery reads it to say how far back the kept window reaches, so a stamp near
-// the end would make the window look younger than it is and reopen the attestation window
-// non-conservatively.
+// model and a trigger wrote, and the argument values a launch was given, are redacted
+// before they are written; the ids stay as they are — they are the lanes a reader asks by.
+// `endedAt` is the row's APPEND MOMENT, not the run's real end: recovery reads it to say
+// how far back the kept window reaches, so a stamp near the end would make the window look
+// younger than it is and reopen the attestation window non-conservatively.
 export function appendRun(row: RunRow, keep: number): void {
   const file = runsFile(row.sourceKey);
   const safe: RunRow = {
     ...row,
     ...(row.summary ? { summary: redactSecrets(row.summary) } : {}),
+    ...(row.params
+      ? { params: Object.fromEntries(Object.entries(row.params).map(([name, value]) => [name, redactSecrets(value)])) }
+      : {}),
     deferrals: row.deferrals.map((d) => ({ ...d, reason: redactSecrets(d.reason).slice(0, DEFERRAL_REASON_MAX) })),
   };
   const existing = parseRows(file);

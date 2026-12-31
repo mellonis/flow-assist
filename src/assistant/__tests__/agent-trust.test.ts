@@ -7,10 +7,10 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agentChanged, agentKey, agentMovedNote, agentTrustPath, agentTrusted, recordAgentStart, recordRefusedNote, standingNow } from '../agent-trust.ts';
+import { agentChanged, agentKey, agentMovedNote, agentTrustPath, agentTrustRequest, agentTrusted, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillKeyOf, skillTrusted, standingNow, trustedSkillsNow } from '../agent-trust.ts';
 import { parseAgentFile } from '../agent-file.ts';
 import { findScopes } from '../scope-find.ts';
-import { scopeChainOf } from '../scope-resolve.ts';
+import { resolveAgentScope, scopeChainOf } from '../scope-resolve.ts';
 import { planAgentStart } from '../agent-model.ts';
 
 const made: string[] = [];
@@ -177,4 +177,68 @@ test('a plugin scope is not a file of the trust record — a plugin\'s scope fol
   const found = findScopes({ config: { shell: { roots: [w.root] } }, cwd: w.root, plugins: [{ name: 'tk', dir: plug }], personDir: path.join(w.root, 'person') });
   const chain = scopeChainOf(agent, found);
   expect(chain.map((c) => c.id)).toEqual(['local']);
+});
+
+// ── a skill a plugin serves: its own record, never its plugin's trust
+test('a served skill\'s record is keyed by its server and URI, and trusts only the listing\'s hash', () => {
+  // The record names the resource the person approved — `skill:mcp:<server>:<uri>`, the
+  // format docs/plugins.md describes — and never the plugin's own trust.
+  const served = (hash: string) => ({ path: 'skill://git-workflow/SKILL.md', source: { kind: 'mcp' as const, server: 'webstorm' }, hash });
+  expect(skillKeyOf(served('a'.repeat(64)))).toBe('skill:mcp:webstorm:skill://git-workflow/SKILL.md');
+  // No record at all: nothing is trusted and nothing reads as changed.
+  expect(trustedSkillsNow()(served('a'.repeat(64)))).toBe(false);
+  expect(skillTrusted(served('a'.repeat(64)))).toBe(false);
+  expect(skillChanged(served('a'.repeat(64)))).toBe(false);
+  // The person's record of this very listing: the one hash it holds is trusted.
+  expect(recordSkillLoad(served('a'.repeat(64)))).toBe(true);
+  const files = (JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string> }).files;
+  expect(files['skill:mcp:webstorm:skill://git-workflow/SKILL.md']).toBe('a'.repeat(64));
+  expect(trustedSkillsNow()(served('a'.repeat(64)))).toBe(true);
+  expect(skillTrusted(served('a'.repeat(64)))).toBe(true);
+  expect(skillChanged(served('a'.repeat(64)))).toBe(false);
+  // The listing moved to another hash: the record trusts nothing and the skill reads as changed.
+  expect(trustedSkillsNow()(served('b'.repeat(64)))).toBe(false);
+  expect(skillTrusted(served('b'.repeat(64)))).toBe(false);
+  expect(skillChanged(served('b'.repeat(64)))).toBe(true);
+});
+
+// ── the trust ask names the scope's skills-list beside the file's own
+test('the trust ask lists the file\'s skills first, then the scope\'s with (scope <name>)', () => {
+  const w = world();
+  w.scope('journal', doc('include: global\nskills: preload\nskills-list: plainlog/plainlog\n'));
+  const agent = w.agent('job', doc('scope: journal\nskills: notes/base\n'));
+  const scope = resolveAgentScope('journal', w.found());
+  if (!scope.ok) throw new Error(scope.message);
+  const { line } = agentTrustRequest(agent, 'job', 'ask', false, scope.scope);
+  expect(line).toContain('skills: notes/base, plainlog/plainlog (scope journal) (loaded into its first message)');
+});
+
+test('the trust ask has no skills line when neither the file nor the scope names one', () => {
+  const w = world();
+  w.scope('journal', doc('include: global\n'));
+  const agent = w.agent('job', doc('scope: journal\n'));
+  const scope = resolveAgentScope('journal', w.found());
+  if (!scope.ok) throw new Error(scope.message);
+  expect(agentTrustRequest(agent, 'job', 'ask', false, scope.scope).line).not.toContain('skills:');
+  expect(agentTrustRequest(agent, 'job', 'ask', false).line).not.toContain('skills:');
+});
+
+test('the trust ask lists the scope\'s names even when its mode is none or listed, and says they are not loaded', () => {
+  const w = world();
+  w.scope('off', doc('skills: none\n'));
+  w.scope('quiet', doc('include: global\nskills: listed\n'));
+  w.scope('journal-none', doc('include: off\nskills-list: plainlog/plainlog\n'));
+  w.scope('journal-listed', doc('include: quiet\nskills-list: plainlog/plainlog\n'));
+  const a = w.agent('a', doc('scope: journal-none\n'));
+  const b = w.agent('b', doc('scope: journal-listed\n'));
+  const none = resolveAgentScope('journal-none', w.found());
+  const listed = resolveAgentScope('journal-listed', w.found());
+  if (!none.ok || !listed.ok) throw new Error('the scope did not resolve');
+  expect(none.scope.skills).toBe('none');
+  expect(none.scope.preload).toEqual(['plainlog/plainlog']);
+  expect(listed.scope.skills).toBe('listed');
+  expect(agentTrustRequest(a, 'a', 'ask', false, none.scope).line)
+    .toContain('skills: plainlog/plainlog (scope journal-none) (not loaded — the scope\'s mode is none)');
+  expect(agentTrustRequest(b, 'b', 'ask', false, listed.scope).line)
+    .toContain('skills: plainlog/plainlog (scope journal-listed) (not loaded — the scope\'s mode is listed)');
 });

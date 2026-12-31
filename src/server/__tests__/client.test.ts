@@ -926,3 +926,158 @@ test('a closed client settles send, askUser and askConfirm instead of parking th
   // Nothing was written for them: the socket ended with the close.
   expect(conns).toHaveLength(1);
 });
+
+// The pipeline door's verbs on the wire: the daemon's reply shapes for the list, the
+// detail, the person's run and canRun, and the pipeline filter's frame beside them.
+test('schedule pause and resume cross the wire, and a daemon refusal keeps its words', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const paused = client.schedulePause('morning-digest');
+  const refused = client.scheduleResume('bad id');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'scheduleResume'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string; id?: string })
+    .filter((f) => String(f.op).startsWith('schedule'));
+  expect(sent.map((f) => f.op)).toEqual(['schedulePause', 'scheduleResume']);
+  expect(sent.map((f) => f.id)).toEqual(['morning-digest', 'bad id']);
+  conns[0]!.say({ n: sent[0]!.n, ok: true });
+  conns[0]!.say({ n: sent[1]!.n, ok: false, error: 'scheduleResume: the id «bad id» is not an id — letters, digits and - only' });
+  expect(await paused).toEqual({ ok: true });
+  expect(await refused).toEqual({ refused: 'scheduleResume: the id «bad id» is not an id — letters, digits and - only' });
+});
+
+// The trigger bindings on the wire: pause and resume carry the rule name and keep the
+// brain's refusal in its own words, and the list is a read whose answer must carry whole
+// rows (a malformed or missing list is refused, never shown as "no bindings").
+test('triggers list, pause and resume cross the wire, and a malformed list is refused', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const listed = client.triggersList();
+  const paused = client.triggersPause('release-watcher');
+  const refused = client.triggersResume('bad.rule');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'triggersResume'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string; rule?: string })
+    .filter((f) => String(f.op).startsWith('triggers'));
+  expect(sent.map((f) => f.op)).toEqual(['triggersList', 'triggersPause', 'triggersResume']);
+  expect(sent.slice(1).map((f) => f.rule)).toEqual(['release-watcher', 'bad.rule']);
+  conns[0]!.say({ n: sent[0]!.n, ok: true, triggers: [{ rule: 'release-watcher', pipelines: ['release-notes'], paused: false }] });
+  conns[0]!.say({ n: sent[1]!.n, ok: true });
+  conns[0]!.say({ n: sent[2]!.n, ok: false, error: 'triggersResume: the rule «bad.rule» is not a rule name — a plain word, no "." or "/" in it' });
+  expect(await listed).toEqual([{ rule: 'release-watcher', pipelines: ['release-notes'], paused: false }]);
+  expect(await paused).toEqual({ ok: true });
+  expect(await refused).toEqual({ refused: 'triggersResume: the rule «bad.rule» is not a rule name — a plain word, no "." or "/" in it' });
+
+  // A reply with no well-formed rows is refused: the door never invents an empty list.
+  const { conns: conns2, connect: connect2 } = wire();
+  const second = new SocketBrainClient('sock', connect2);
+  clients.push(second);
+  await waitUntil(() => conns2[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const bad = second.triggersList();
+  await waitUntil(() => conns2[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'triggersList'), 2_000, 'the list');
+  const frame = conns2[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'triggersList')!;
+  conns2[0]!.say({ n: frame.n, ok: true, triggers: [{ rule: 'x', pipelines: 'nope', paused: false }] });
+  await expect(bad).rejects.toThrow('triggersList: the daemon answered without the triggers');
+});
+
+// The person's own lever over a pipeline is an action, like a schedule's pause: the name
+// and the project ride the frame, the daemon's refusal crosses in its own words, and the
+// bare `ok` is the applied write.
+test('the pipeline lever verbs cross the wire: enable and disable carry the name and keep the brain\'s words', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const off = client.pipelineDisable('release-notes', '/proj');
+  const on = client.pipelineEnable('gone');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'pipelineEnable'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string } & Record<string, unknown>)
+    .filter((f) => f.op === 'pipelineDisable' || f.op === 'pipelineEnable');
+  expect(sent.map((f) => f.op)).toEqual(['pipelineDisable', 'pipelineEnable']);
+  expect(sent[0]).toMatchObject({ name: 'release-notes', project: '/proj' });
+  expect(sent[1]).toMatchObject({ name: 'gone' });
+  expect(sent[1]!.project).toBeUndefined();
+  conns[0]!.say({ n: sent[0]!.n, ok: true });
+  conns[0]!.say({ n: sent[1]!.n, ok: false, error: 'pipelineEnable: no pipeline named «gone»' });
+  expect(await off).toEqual({ ok: true });
+  expect(await on).toEqual({ refused: 'pipelineEnable: no pipeline named «gone»' });
+});
+
+// The desk's new and remove verbs are actions like the levers: the name rides the frame
+// and the daemon's refusal crosses in its own words.
+test('pipelineNew, pipelineRemove and triggersRemove cross the wire with their names', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const made = client.pipelineNew('fresh', '/proj');
+  const removed = client.pipelineRemove('release-notes', '/proj');
+  const unbound = client.triggersRemove('release-watcher');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'triggersRemove'), 2_000, 'the verbs');
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string } & Record<string, unknown>)
+    .filter((f) => f.op === 'pipelineNew' || f.op === 'pipelineRemove' || f.op === 'triggersRemove');
+  expect(sent.map((f) => f.op)).toEqual(['pipelineNew', 'pipelineRemove', 'triggersRemove']);
+  expect(sent[0]).toMatchObject({ name: 'fresh', project: '/proj' });
+  expect(sent[1]).toMatchObject({ name: 'release-notes', project: '/proj' });
+  expect(sent[2]).toMatchObject({ rule: 'release-watcher' });
+  conns[0]!.say({ n: sent[0]!.n, ok: true });
+  conns[0]!.say({ n: sent[1]!.n, ok: true });
+  conns[0]!.say({ n: sent[2]!.n, ok: false, error: 'triggersRemove: no binding named «release-watcher»' });
+  expect(await made).toEqual({ ok: true });
+  expect(await removed).toEqual({ ok: true });
+  expect(await unbound).toEqual({ refused: 'triggersRemove: no binding named «release-watcher»' });
+});
+
+test('the pipeline door verbs cross the wire: list, detail, run, canRun and the pipeline filter', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const list = client.pipelineList('/proj');
+  const detail = client.pipelineDetail('release-notes', '/proj');
+  const ran = client.pipelineRun('release-notes', { version: '1.2.3' }, { project: '/proj' });
+  const bad = client.pipelineRun('release-notes', {}, { project: '/proj' });
+  const can = client.pipelineCanRun('release-notes', '/proj');
+  const runs = client.pipelineRuns(undefined, 'release-notes');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'pipelineRuns'), 2_000, 'the verbs');
+
+  const sent = conns[0]!.lines()
+    .map((l) => JSON.parse(l) as { n?: number; op?: string } & Record<string, unknown>)
+    .filter((f) => String(f.op).startsWith('pipeline'));
+  expect(sent.map((f) => f.op)).toEqual(['pipelineList', 'pipelineDetail', 'pipelineRun', 'pipelineRun', 'pipelineCanRun', 'pipelineRuns']);
+  expect(sent[0]).toMatchObject({ project: '/proj' });
+  expect(sent[1]).toMatchObject({ name: 'release-notes', project: '/proj' });
+  expect(sent[2]).toMatchObject({ name: 'release-notes', args: { version: '1.2.3' }, opts: { project: '/proj' } });
+  // The pipeline filter names the pipeline and no lane: the read spans every lane.
+  expect(sent[5]).toMatchObject({ pipeline: 'release-notes' });
+  expect(sent[5]!.sourceKey).toBeUndefined();
+
+  const nOf = (i: number): number => sent[i]!.n!;
+  conns[0]!.say({ n: nOf(0), ok: true, rows: [{ name: 'release-notes', agent: 'job' }], shadowed: [], errors: [] });
+  conns[0]!.say({ n: nOf(1), ok: true, entry: { name: 'release-notes' }, schedules: [], scheduleError: 'the schedules registry /x cannot be read', runs: [] });
+  conns[0]!.say({ n: nOf(2), ok: true, result: { ok: true, sessionId: 's-1' } });
+  conns[0]!.say({ n: nOf(3), ok: true, result: { ok: false, reason: 'invalid-args', message: 'the argument «version» is required and no value was given' } });
+  conns[0]!.say({ n: nOf(4), ok: true, can: { ok: false, reason: 'disabled', message: 'the pipeline «release-notes» is disabled in its definition' } });
+  conns[0]!.say({ n: nOf(5), ok: true, runs: [{ sourceKey: 'person', dedupeKey: 'k', startedAt: '2027-01-01T00:00:00.000Z', deferrals: [], pipeline: 'release-notes' }] });
+
+  expect(await list).toEqual({ ok: true, rows: [{ name: 'release-notes', agent: 'job' }], shadowed: [], errors: [] });
+  expect(await detail).toMatchObject({ ok: true, entry: { name: 'release-notes' }, schedules: [], scheduleError: expect.stringContaining('cannot be read'), runs: [] });
+  expect(await ran).toEqual({ ok: true, sessionId: 's-1' });
+  expect(await bad).toEqual({ ok: false, reason: 'invalid-args', message: expect.stringContaining('version') });
+  expect(await can).toEqual({ ok: false, reason: 'disabled', message: expect.stringContaining('disabled') });
+  expect((await runs).rows.map((r) => r.pipeline)).toEqual(['release-notes']);
+});

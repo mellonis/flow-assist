@@ -186,7 +186,9 @@ test('a server that answers 401 is not tried again: the reason names the token',
     // The line is written after the 401 sets the server aside; any second attempt would
     // have to precede it.
     await settleUntil(() => lines.join('\n').includes('the server refuses the token'));
-    expect(asked).toBe(1);
+    // The probe and the handshake each reach the server once: that is the whole cost of
+    // the probe to a legacy server.
+    expect(asked).toBe(2);
     expect(lines.join('\n')).toContain('tracker: not connected — HTTP 401 — the server refuses the token');
   } finally {
     locked.stop(true);

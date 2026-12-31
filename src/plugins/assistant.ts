@@ -59,7 +59,7 @@ import { memoryFilePath } from '../runtime/services/memory.js';
 import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../assistant/workspace.js';
 import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
-import type { ContextItem } from '../assistant/screen-context.js';
+import { sameFocus, type ContextItem } from '../assistant/screen-context.js';
 import { replyForOpen } from '../runtime/screens.js';
 import { ChatTarget } from '../runtime/chat-target.js';
 import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
@@ -75,7 +75,7 @@ import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPa
 import { quietWorkRow, workRows, workTabLabel, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
 import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, SessionRow, WriteOutcome } from '../server/protocol.js';
+import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, RunRow, SessionRow, SkillLoadOutcome, WriteOutcome } from '../server/protocol.js';
 import type { PromiseItem, TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
@@ -91,10 +91,10 @@ import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, max
 import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, parseModelRef, providerNameOf, providersOf, resolveModelRef, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
-import { preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
-import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
+import type { DiskLoadedSkill, LoadedAgents, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
 import { parseSkillLine, SKILL_DEFAULT_TEXT, skillBusy, skillListing, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillTrustedNote, skillTrustRequest, skillTyped, type SkillState } from '../assistant/skill-command.js';
@@ -109,6 +109,12 @@ import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, fa
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
 import { scopeClearNote, scopeCompletions, scopeListing, scopeSetNote } from '../assistant/scope-command.js';
+import { parsePipelineLine, parseScheduleWords, parseTriggersLine, pipelineCommand, scheduleCommand, triggersCommand } from '../assistant/pipeline-command.js';
+// The pipeline desk: the pure state machine (`pipeline-desk.ts`) and its drawn view
+// (`views/pipeline-desk.ts`), drawn in the chat's own frame as the session picker is.
+import { deskStep, openDesk, type DeskData, type DeskIntent, type DeskRow, type DeskState, type DeskTab } from '../assistant/pipeline-desk.js';
+import { deskKey, renderPipelineDesk, type PipelineDeskDetail } from '../views/pipeline-desk.js';
+import { hostStateDir } from '../config/load.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -322,6 +328,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // session in one list to jump between. A capital, as `chat`'s F and `log`'s L: it
     // acts where the chat does not have the keyboard (a letter would type into the
     // field), and `/work` opens the same panel from inside the chat.
+    // `pipelineDesk` (P) opens the pipeline desk on its Pipelines tab — the same capital
+    // rule as `work`, and `/pipeline list`, `/schedule list` and `/triggers list` open it
+    // on their tab from inside the chat.
     // `toEnd` (End) brings the conversation back to its end from wherever it was
     // scrolled to — when End has nothing to do in the field (see the chat's handler).
     // `attachPanel` (Ctrl+T) opens the attachment panel under the field — one row per
@@ -346,7 +355,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
-      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], headInfo: 'ctrl+g', toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
+      chat: 'F', sessions: 'ctrl+s', work: 'J', pipelineDesk: 'P', details: ['ctrl+o', 'ctrl+r'], headInfo: 'ctrl+g', toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
       btwFork: 'ctrl+f', btwCopy: 'c',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
@@ -724,7 +733,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 host.notify();
                 return;
               }
-              (host.services as Record<string, any>).showMessage?.(autoSaid(mode, shellAutoRun(host.config as { shell?: unknown })));
+              (host.services as Record<string, any>).showMessage?.(autoSaid(mode, shellAutoRun(host.config as { shell?: unknown }), snap.autoHeld === true));
             });
           };
           // The child the chat is watching, if any: its rows are drawn where the list is, and
@@ -779,6 +788,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const streaming = snap.busy !== null;
           const { label: toolLabel, phase, verb, toolCount, turnTokens } = snap.activity;
           const { continueOffer, queued, autoMode } = snap;
+          // A snapshot from an older brain carries no `autoHeld`: absent reads as not held.
+          const autoHeld = snap.autoHeld === true;
           const pendingAsk = snap.pendingConfirm;
           const pendingQuestion = snap.pendingQuestion;
           // The empty-answer line names the key that opens the reasoning, as bound when drawn.
@@ -942,6 +953,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             pickerRef.current = next; setPickerState(next); if (!next) markSeenRef.current(); host.notify();
           };
+          // The pipeline desk: the definitions, the schedule entries, the trigger bindings
+          // and the runs the brain read for it when it opened, drawn in the conversation's
+          // place as the picker is (../assistant/pipeline-desk.ts holds the state, the
+          // view draws it). The ref is for the key handler, the state for the render; the
+          // data is a ref because the render reads it through `desk` alone. `deskDetail`
+          // is the open pipeline's `pipelineDetail` answer — the detail panel's lines.
+          // null — closed.
+          const deskRef = ui.useRef<DeskState | null>(null);
+          const [desk, setDeskState] = ui.useState<DeskState | null>(null);
+          const deskDataRef = ui.useRef<DeskData | null>(null);
+          const [deskDetail, setDeskDetail] = ui.useState<PipelineDeskDetail | null>(null);
+          // A read started before the desk closes (or another opening) must not reopen it.
+          const deskOpenSeq = ui.useRef(0);
+          const setDesk = (value: DeskState | null) => {
+            if (!value) { deskOpenSeq.current++; deskDataRef.current = null; setDeskDetail(null); }
+            deskRef.current = value; setDeskState(value); host.notify();
+          };
           // The brain's session list, what the attention badge counts: every row carries
           // the brain's own attention state — `unseen` (a put-away answer nobody here has
           // read) and the status of a session that waits. A PARKED session has no live
@@ -988,6 +1016,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               mine.add(c.id);
               if (c.sessionId) mine.add(c.sessionId);
             }
+            // The mapping moves only the lock word: every other field a row carries — a
+            // run's `source` among them — travels as the brain listed it.
             return read.map((r) => (r.lock === 'ours' && !mine.has(r.id) ? { ...r, lock: 'here' } : r));
           };
           // The brain's list, as the picker draws it; every read is a fresh answer — and
@@ -1119,7 +1149,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The head strip's folded state and the last screen its rows focused: the strip
           // draws the current screen from that key, else the first focusable row.
           const [headOpen, setHeadOpen] = ui.useState(false);
-          const lastFocusedRef = ui.useRef<string | null>(null);
+          const lastFocusedRef = ui.useRef<{ screen: string; params?: Record<string, unknown> } | null>(null);
+          // The strip's keyboard cursor: the screen row under it while the strip is open,
+          // or -1. ↑/↓ walk the rows and ⏎ opens the one under the cursor.
+          const [headCursor, setHeadCursor] = ui.useState(-1);
           // What the head strip drew in the last frame: the rows and the screens a click
           // maps to (filled from `chatRoom`'s layout on every draw).
           const headLayoutRef = ui.useRef<{ rows: number; open: boolean; screens: ChatHeadScreen[] }>({ rows: 0, open: false, screens: [] });
@@ -1404,12 +1437,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (stripLayout.open && at >= 2 && at < 2 + stripLayout.screens.length) {
                   const focus = stripLayout.screens[at - 2]?.focus;
                   if (focus) {
-                    lastFocusedRef.current = focus.screen;
+                    lastFocusedRef.current = focus;
                     const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
                     const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
                     host.notify();
                     void pending?.then((res) => {
-                      if (res.screen) lastFocusedRef.current = res.screen;
+                      if (res.screen) lastFocusedRef.current = focus;
                       if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
                       host.notify();
                     });
@@ -1757,7 +1790,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // known).
           const endClaimedRef = ui.useRef<{ id: string; end: boolean } | null>(null);
           ui.useEffect(() => {
-            const end = openRef.current && !pickerRef.current && !pagerRef.current && !panelRef.current && !watchRef.current;
+            const end = openRef.current && !pickerRef.current && !deskRef.current && !pagerRef.current && !panelRef.current && !watchRef.current;
             const id = convRef.current?.id ?? '';
             const held = endClaimedRef.current;
             if (held && held.id === id && held.end === end) return;
@@ -2647,7 +2680,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // every notice it gives.
             setError(null);
             // The picker takes the conversation's place, where a pager left open while
-            // the plugin had the keys stands: the pager goes, and so does a panel.
+            // the plugin had the keys stands: the pager goes, and so does a panel. The
+            // pipeline desk that stood there before it goes too.
+            setDesk(null);
             setPager(null);
             dropPanel();
             closeDiff();
@@ -2743,6 +2778,179 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   (fate) => showWrite(fate, `Unarchived «${titleOf(a.id)}»`, titleOf(a.id)),
                   pickerReadFailed,
                 );
+                return;
+              }
+            }
+          };
+          // ── The pipeline desk (../assistant/pipeline-desk.ts) ─────────────────────
+          // Where the chat is: the session's project is where the definitions are read
+          // and where a run starts — read off the draw, not a render's snapshot, so a
+          // read that answers after a switch belongs to the session on screen then.
+          const deskProject = (): string | null => client.draw(convId()).project ?? null;
+          // One read of everything the desk draws: the definitions (for the project the
+          // session is in), the person's schedule entries and bindings, every run the
+          // ledger keeps (grouped by the pipeline each carries) and the person's own
+          // disabled lists. It is asked when the desk opens and after an intent that
+          // changes what it shows — never per keystroke, never once per row.
+          const readDeskData = async (): Promise<DeskData> => {
+            const project = deskProject();
+            const [list, schedules, triggers, runs] = await Promise.all([
+              client.pipelineList(project ?? undefined),
+              client.scheduleList(),
+              client.triggersList(),
+              client.pipelineRuns(),
+            ]);
+            const byPipeline: Record<string, RunRow[]> = {};
+            for (const run of runs.rows) {
+              if (typeof run.pipeline === 'string' && run.pipeline) (byPipeline[run.pipeline] ??= []).push(run);
+            }
+            const cfg = host.config as { pipelines?: { disabled?: unknown }; schedules?: { disabled?: unknown } };
+            const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+            return {
+              pipelines: list.rows,
+              schedules,
+              triggers,
+              runs: byPipeline,
+              project,
+              disabled: { pipelines: names(cfg.pipelines?.disabled), schedules: names(cfg.schedules?.disabled) },
+            };
+          };
+          // The definition the detail panel shows, read once from the brain when its row
+          // opens: the entry, the agent file it names, the schedules that start it and the
+          // runs it carries. A read that answers for another row (the desk closed, another
+          // opened) is dropped.
+          const readDeskDetail = (row: DeskRow): void => {
+            if (row.tab !== 'pipelines') return;
+            const name = row.id;
+            const project = deskProject();
+            void client.pipelineDetail(name, project ?? undefined).then((reply) => {
+              if (deskRef.current?.open?.id !== name) return;
+              setDeskDetail({ name, reply });
+              host.notify();
+            }, () => { /* a read: the row's own detail still draws */ });
+          };
+          // Opens the desk on a tab: the chat takes the keyboard (as the picker's opening
+          // does), the picker, the pager and a plugin's panel go, and the data is read
+          // once — a desk closed (or opened again) before the answer comes back stays as
+          // it is. A brain that is gone runs nothing here: the chat's own error line says
+          // so, as the `/pipeline` commands do.
+          const openDeskOn = (tab: DeskTab) => {
+            if (!focusedRef.current) openChat();
+            if (snap.pendingConfirm || snap.pendingQuestion) return;
+            if (client.connection !== 'up') { setError(brainLostLine(client.connection) ?? 'the brain is gone'); host.notify(); return; }
+            setError(null);
+            setPicker(null);
+            setPager(null);
+            dropPanel();
+            closeDiff();
+            const seq = ++deskOpenSeq.current;
+            void readDeskData().then((data) => {
+              if (deskOpenSeq.current !== seq) return;
+              deskDataRef.current = data;
+              setDesk(openDesk(tab, data));
+            }, (e) => { setError(redactSecrets(e instanceof Error ? e.message : String(e))); host.notify(); });
+          };
+          // The data read again after an intent that changed something: the state stays
+          // (its tab, scope, filter, cursor and open row), the rows come from the new
+          // read, and the notice names what happened. An open detail is read again beside
+          // it. An empty character is what `deskStep` reads as no key at all: the state
+          // is kept and the notice is settled from the rows just read.
+          const reloadDesk = (notice: string) => {
+            const seq = ++deskOpenSeq.current;
+            void readDeskData().then((data) => {
+              if (deskOpenSeq.current !== seq) return;
+              const cur = deskRef.current;
+              if (!cur) return;
+              deskDataRef.current = data;
+              const base = deskStep({ ...cur, notice: '' }, { char: '' }, data).state;
+              const settled: DeskState = notice ? { ...base, notice } : base;
+              setDesk(settled);
+              if (settled.open) readDeskDetail(settled.open);
+            }, (e) => { setError(redactSecrets(e instanceof Error ? e.message : String(e))); host.notify(); });
+          };
+          // What a desk key asked for (a DeskIntent): the client verbs carry out the
+          // write, and the read after it puts what happened in the desk's notice — a
+          // verb's refusal in its own words.
+          const deskIntent = (intent: DeskIntent): void => {
+            const fail = (e: unknown) => { setError(redactSecrets(e instanceof Error ? e.message : String(e))); host.notify(); };
+            switch (intent.kind) {
+              case 'close': setDesk(null); return;
+              case 'openSession': {
+                // The ledger row names the session; the chat's own switch takes it (true —
+                // the switch is under way) and the desk closes at once, as the picker's
+                // Enter does, while the brain opens the session behind it.
+                const row = badgeRowsRef.current.find((r) => r.id === intent.sessionId);
+                if (openSession(intent.sessionId, row?.title ?? '', row?.dir ?? '')) setDesk(null);
+                return;
+              }
+              case 'run': {
+                const project = deskProject();
+                const entry = deskDataRef.current?.pipelines.find((p) => p.name === intent.pipeline);
+                // The defaults the definition declares are what a bare run passes; an
+                // argument without one is the definition's own to refuse.
+                const args: Record<string, unknown> = {};
+                for (const [name, spec] of Object.entries(entry?.def?.args ?? {})) if (spec.default !== undefined) args[name] = spec.default;
+                void client.pipelineRun(intent.pipeline, args, project ? { project } : {}).then((result) => {
+                  reloadDesk(result.ok ? `pipeline ${intent.pipeline} started — session ${result.sessionId}` : result.message);
+                }, fail);
+                return;
+              }
+              case 'runAgain': {
+                const run = intent.row;
+                if (!run.pipeline) { reloadDesk('the run carries no pipeline name'); return; }
+                const project = deskProject();
+                void client.pipelineRun(run.pipeline, { ...(run.params ?? {}) }, project ? { project } : {}).then((result) => {
+                  reloadDesk(result.ok ? `pipeline ${run.pipeline} started — session ${result.sessionId}` : result.message);
+                }, fail);
+                return;
+              }
+              case 'toggle': {
+                const project = deskProject();
+                const verb: Promise<WriteOutcome> = intent.tab === 'pipelines'
+                  ? (intent.on ? client.pipelineEnable(intent.id, project ?? undefined) : client.pipelineDisable(intent.id, project ?? undefined))
+                  : intent.tab === 'schedules'
+                    ? (intent.on ? client.scheduleResume(intent.id) : client.schedulePause(intent.id))
+                    : (intent.on ? client.triggersResume(intent.id) : client.triggersPause(intent.id));
+                const done = intent.tab === 'pipelines'
+                  ? `pipeline ${intent.id} is ${intent.on ? 'on' : 'off'}`
+                  : intent.tab === 'schedules'
+                    ? `schedule ${intent.id} ${intent.on ? 'resumed' : 'paused'}`
+                    : `binding ${intent.id} ${intent.on ? 'resumed' : 'paused'}`;
+                void verb.then((fate) => reloadDesk('refused' in fate ? fate.refused : done), fail);
+                return;
+              }
+              case 'remove': {
+                const project = deskProject();
+                const verb: Promise<WriteOutcome> = intent.tab === 'pipelines'
+                  ? client.pipelineRemove(intent.id, project ?? undefined)
+                  : intent.tab === 'schedules' ? client.scheduleRemove(intent.id)
+                  : client.triggersRemove(intent.id);
+                const done = intent.tab === 'pipelines' ? `removed pipeline ${intent.id}`
+                  : intent.tab === 'schedules' ? `removed schedule ${intent.id}`
+                  : `removed binding ${intent.id}`;
+                void verb.then((fate) => reloadDesk('refused' in fate ? fate.refused : done), fail);
+                return;
+              }
+              case 'new': {
+                if (intent.tab === 'schedules') {
+                  // The entry's own command, the chat's field: the person writes the line
+                  // and the pipeline after it and the command adds the entry.
+                  setDesk(null);
+                  if (!focusedRef.current) openChat();
+                  setField('/schedule add ');
+                  return;
+                }
+                // A pipeline is a file the desk writes: the name came from the desk's own
+                // field (`^N`), and the daemon writes the stub at
+                // `<host state>/pipelines/<name>.yaml`. The notice names the file to edit;
+                // a refusal (a file already there, a name the grammar refuses) is the
+                // verb's own words.
+                const name = intent.name ?? '';
+                if (!name) { reloadDesk('a pipeline needs a name'); return; }
+                const project = deskProject();
+                void client.pipelineNew(name, project ?? undefined).then((fate) => {
+                  reloadDesk('refused' in fate ? fate.refused : `added pipeline ${name} — edit ${tildePath(path.join(hostStateDir(), 'pipelines', `${name}.yaml`))}`);
+                }, fail);
                 return;
               }
             }
@@ -3148,6 +3356,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return { rows: workRows(subs, jobs, Date.now(), { activeOnly }), waiting: subs.filter((s) => s.asking).length };
           };
           const openWork = () => {
+            // The work strip is a panel of the chat's own: a pipeline desk that held the
+            // conversation's place goes, as it does when the picker opens.
+            setDesk(null);
             const asked = target();
             // The tab the strip shows: Subagents, or Shells for a session with no
             // subagent and shells to show. `←`/`→` switch between the two, and the cursor
@@ -3747,6 +3958,38 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setField('');
                 openWork();
                 return;
+              case 'pipeline':
+              case 'schedule':
+              case 'triggers': {
+                // The person's own words for the pipelines, the schedules that start them
+                // and the trigger bindings: nothing is sent, and each answer is a note (a
+                // refusal the chat's error line), read through the brain's client verbs.
+                // A `list` — the bare command too — opens the pipeline desk on its tab;
+                // the desk draws the rows. The answer belongs to the conversation that
+                // asked (the target is taken before the call), and a brain that is gone
+                // runs nothing here.
+                if (client.connection !== 'up') { setError(brainLostLine(client.connection) ?? 'the brain is gone'); return; }
+                setField('');
+                const deskTab: DeskTab | null = name === 'pipeline'
+                  ? (parsePipelineLine(arg).kind === 'list' ? 'pipelines' : null)
+                  : name === 'schedule'
+                    ? (parseScheduleWords(arg).kind === 'list' ? 'schedules' : null)
+                    : (parseTriggersLine(arg).kind === 'list' ? 'triggers' : null);
+                if (deskTab !== null) { openDeskOn(deskTab); return; }
+                const t = target();
+                const project = snap.project ? { project: snap.project } : {};
+                const answer = name === 'pipeline'
+                  ? pipelineCommand(client, arg, { ...project, config: host.config })
+                  : name === 'schedule'
+                    ? scheduleCommand(client, arg, project)
+                    : triggersCommand(client, arg);
+                void answer.then((a) => {
+                  if ('refused' in a) setError(redactSecrets(a.refused));
+                  else void t.note(a.note);
+                  host.notify();
+                }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+                return;
+              }
               case 'clear': {
                 // The session is written and left for /resume — closed, so a restart does
                 // not bring back what was just cleared; what follows is a new one. Both
@@ -3783,6 +4026,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // For the person; nothing is sent and nothing joins the conversation.
                 setField('');
                 setContextOpen(true);
+                return;
+              case 'info':
+                // `/info` is the head strip's own door: the same rows Ctrl+G unfolds, for a
+                // person who would rather type the word than press the chord. It toggles the
+                // strip and puts the keyboard on its rows (↑/↓, ⏎, Esc) — the field is empty
+                // by the time a command runs, so the strip holds them until Esc folds it.
+                setField('');
+                setHeadOpen((v) => !v);
+                setHeadCursor(-1);
+                host.notify();
                 return;
               case 'usage': {
                 // `/usage [export]`: tokens spent — this session's live line over the
@@ -4154,10 +4407,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       ? resolveModelRef(host.config.ai, parseModelRef(scope.model), target().providerOf())
                       : roleStart(host.config.ai, agent.model, target().providerOf());
                     const typed = `/${cmd.trim()}`;
-                    // The file's skills preload only under the scope's `preload` mode (or with no
-                    // scope, as today): `listed` shows the index alone and `none` drops both.
+                    // The file's `skills:` first, then the scope's `skills-list:`; they preload
+                    // only under the scope's `preload` mode (or with no scope): `listed` shows
+                    // the index alone and `none` drops both.
+                    const names = preloadNames(agent.skills, scope ?? null);
                     const wantsPreload = !scope || scope.skills === 'preload';
-                    const readPreload = (): Preload => (wantsPreload ? preloadSkills(agent.skills, id, skillsFound) : { ok: true, skills: [], text: '' });
+                    const readPreload = (): Preload => (wantsPreload ? preloadSkills(names, id, skillsFound) : { ok: true, skills: [], text: '' });
                     // The person's start is what trusts a file: their own file is recorded at
                     // the start, a project's after a y/n on its first start (or its change).
                     const launch = async (values: Record<string, string>): Promise<void> => {
@@ -4169,7 +4424,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                         if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
                         setField('');
                         let yes: boolean | null;
-                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(recorded))); }
+                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(recorded), scope)); }
                         catch (e) { setField(typed); refused(e); return; }
                         if (yes === null) { setField(typed); host.notify(); return; }
                         if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
@@ -4181,7 +4436,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), ignoredSkillsNote(id, wantsPreload, names, scope), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the
@@ -4234,15 +4489,35 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   }
                   const hit = resolveSkill(line.name, found);
                   if (!hit.ok) { setError(`/skill ${line.name}: ${hit.message}`); host.notify(); return; }
-                  const listed = hit.skill as LoadedSkill;
-                  const id = listed.id;
                   const trust = line.kind === 'trust';
+                  const listed = hit.skill;
+                  const id = listed.id;
                   if (snap.pendingConfirm || snap.pendingQuestion) { setError(skillOpenQuestion); host.notify(); return; }
                   if (snap.busy) { setError(skillBusy); host.notify(); return; }
+                  // A skill a plugin serves over MCP reads through the plugin's own hand,
+                  // never a directory here: the daemon's verbs own the record, the ask and
+                  // the frame, and the person's line goes to them as it stands.
+                  if (listed.source.kind === 'mcp') {
+                    let out: SkillLoadOutcome;
+                    try { out = trust ? await client.skillTrust(convId(), id) : await client.skillLoad(convId(), id, line.text); }
+                    catch (e) { setError(`/skill ${id}: ${redactSecrets((e as Error).message)}`); host.notify(); return; }
+                    // A refusal keeps the line as typed, as every other refusal here does.
+                    if (out.ok === 'refused') { setError(redactSecrets(out.error)); host.notify(); return; }
+                    if ('note' in out) void target().note(out.note);
+                    setField('');
+                    loadedDrop();
+                    host.notify();
+                    return;
+                  }
+                  // A disk skill below: its directory is read again, and the flow is the
+                  // local one (a served skill never reaches it). The row is the list's own —
+                  // `resolveSkill` answers the row it matched, whose `standing` the list
+                  // stamped — and its type widens that field away.
+                  const disk = listed as DiskLoadedSkill;
                   const typed = `/${cmd.trim()}`;
                   const read = () => {
-                    const r = rereadSkill(listed);
-                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as LoadedSkill } : { ok: false as const, message: r.message };
+                    const r = rereadSkill(disk);
+                    return r.ok ? { ok: true as const, skill: { ...disk, ...r.skill } as DiskLoadedSkill } : { ok: false as const, message: r.message };
                   };
                   const first = read();
                   if (!first.ok) { setError(`/skill ${id}: ${first.message}`); host.notify(); return; }
@@ -4351,6 +4626,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             disarmEsc();
             setPager(null);
             setPicker(null); // its rows were read for this visit; the key reads them anew
+            setDesk(null); // its data was read for this visit; the key reads it anew
             dropPanel();
             persist(convId()); // the draft too
             setOpen(false);
@@ -4480,7 +4756,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // meant for the block would go to the panel's row.
           const hostKeys = () => (host.services as { hostKeys?: () => { panel: boolean; line: boolean } }).hostKeys?.() ?? { panel: false, line: false };
           const childAskNow = (): AskOffered | null => {
-            if (snap.pendingConfirm || snap.pendingQuestion || pickerRef.current || panelRef.current || contextOpenRef.current || pagerShownRef.current || watchRef.current || hostKeys().panel) return null;
+            if (snap.pendingConfirm || snap.pendingQuestion || pickerRef.current || deskRef.current || panelRef.current || contextOpenRef.current || pagerShownRef.current || watchRef.current || hostKeys().panel) return null;
             return snap.ask && snap.ask.path.length ? askFrom(snap.ask) : null;
           };
           const fieldEmpty = () => inputRef.current === '' && bangLevelRef.current === 0;
@@ -4792,6 +5068,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // host panel has the keyboard while drawn. A picker a drawn y/n or question
             // stands over is not the one on screen.
             pickerUp: !!pickerRef.current && !snap.pendingConfirm && !snap.pendingQuestion,
+            // The pipeline desk is drawn in the conversation's place as the picker is: a
+            // host panel with the keyboard while it is up.
+            deskUp: !!deskRef.current && !snap.pendingConfirm && !snap.pendingQuestion,
             workUp: !!panelRef.current && !snap.pendingConfirm && !snap.pendingQuestion,
             pagerUp: !!pagerShownRef.current };
           // A host-reachable channel to put a message into the chat from OUTSIDE (a
@@ -4832,7 +5111,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // watch's rows above it still hear the pointer. A pending y/n or question
               // is drawn with the conversation instead (the render's own condition).
               const overlayPanel = !!panelRef.current && panelTop(panelRef.current).look !== 'bottom';
-              const pickerDrawn = (!!pickerRef.current || overlayPanel) && !snap.pendingConfirm && !snap.pendingQuestion;
+              // The desk stands in the conversation's place as the picker does: a press
+              // over it is its own rows' (the row boxes carry `onClick`), never the
+              // list's behind it.
+              const pickerDrawn = (!!pickerRef.current || !!deskRef.current || overlayPanel) && !snap.pendingConfirm && !snap.pendingQuestion;
               if (pickerDrawn && isMouseKey(key.name)) return false;
               if (pickerDrawn && (key.name === 'wheelup' || key.name === 'wheeldown')) return true;
               // A press, a drag or a release. It is consumed only when it actually
@@ -4906,12 +5188,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               // A watched child is a reader too (ask-children-spec.md (watching a child)): its rows scroll
               // with PgUp/PgDn and the wheel, which the list hears first. The sessions key
-              // opens the picker, Esc steps back, the details key and End act on the watched
-              // rows, `x` asks to stop the node and `y` stops it with what it started; every
-              // other key stops here, so nothing is typed, sent, queued or continued.
+              // opens the picker and the pipelineDesk key the pipeline desk, Esc steps
+              // back, the details key and End act on the watched rows, `x` asks to stop
+              // the node and `y` stops it with what it started; every other key stops
+              // here, so nothing is typed, sent, queued or continued.
               if (focused && watchRef.current) {
                 let w = watchRef.current;
                 if (isKey(host.keys.sessions ?? [], key)) { endWatch(); openPicker(); return true; }
+                if (isKey(host.keys.pipelineDesk ?? [], key)) { endWatch(); openDeskOn('pipelines'); return true; }
                 // A request of the node (or one below it) is answered here by `y` / `n`, armed;
                 // ⏎ and Esc never answer. While one stands the watch's stop question is gone,
                 // `x` is swallowed and the strip below claims none of `y`/`n`/`ctrl+d`, so a
@@ -5093,6 +5377,28 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 panelStep(commandPanelKey(panelRef.current, key));
                 return true;
               }
+              // The pipeline desk holds the keys while it is up — after a pending
+              // question or y/n, which are drawn over it and answered first, as the
+              // picker's are. Every key it does not name is swallowed: nothing reaches
+              // the field.
+              if (deskRef.current) {
+                const d = deskRef.current;
+                const data = deskDataRef.current;
+                if (isHelpKey(key) && d.filter === '' && !helpModalUp()) { setKeyHelp(true); return true; }
+                setError(null); // a new key makes the last error stale; the key may set another
+                if (data) {
+                  const mapped = deskKey(key);
+                  if (mapped !== null) {
+                    const out = deskStep(d, mapped, data);
+                    setDesk(out.state);
+                    // A tab row opened the detail panel: the definition is read once
+                    // (`pipelineDetail`) and drawn over the ledger rows the row carries.
+                    if (mapped === 'enter' && out.state.open && out.state.open !== d.open) readDeskDetail(out.state.open);
+                    if (out.intent) deskIntent(out.intent);
+                  }
+                }
+                return true;
+              }
               // The picker holds the keys while it is up — after a pending question or
               // y/n, which are drawn over it and answered first.
               if (pickerRef.current) {
@@ -5187,6 +5493,45 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
               }
               if (isKey(host.keys.sessions ?? [], key)) { openPicker(); return true; }
+              // The head strip's own keys, while it is open on an empty field: ↑/↓ walk
+              // the `on screen` rows, ⏎ opens the one under the cursor — the keyboard way
+              // to what a click does — and Esc folds the strip back. The list is what
+              // `chatRoom` drew last frame, so the cursor never names a row the strip does
+              // not show. While it is open the field is empty and the strip holds these
+              // keys, so opening it is handing it the keyboard (`headInfo`).
+              if (headOpen && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()
+                && (key.name === 'up' || key.name === 'down' || key.name === 'escape' || (key.name === 'return' && !key.ctrl && !key.meta))) {
+                if (key.name === 'escape') {
+                  setHeadOpen(false);
+                  setHeadCursor(-1);
+                  host.notify();
+                  return true;
+                }
+                const rows = headLayoutRef.current.screens;
+                if (rows.length && (headCursor >= 0 || key.name !== 'return')) {
+                  if (key.name === 'return') {
+                    const focus = rows[headCursor]?.focus;
+                    if (focus) {
+                      lastFocusedRef.current = focus;
+                      const screensSvc = (host.services as { screens?: { open: (from: string | null, screen: string, params?: unknown) => Promise<{ ok: boolean; text?: string; screen?: string; deferred?: boolean }> } }).screens;
+                      const pending = screensSvc?.open(null, focus.screen, focus.params ?? {});
+                      host.notify();
+                      void pending?.then((res) => {
+                        if (res.screen) lastFocusedRef.current = focus;
+                        if ((!res.ok || res.deferred) && res.text) (host.services as Record<string, any>).showMessage?.(res.text);
+                        host.notify();
+                      });
+                      return true;
+                    }
+                    return false;
+                  }
+                  const step = key.name === 'down' ? 1 : -1;
+                  const at = headCursor < 0 ? (step === 1 ? 0 : rows.length - 1) : (headCursor + step + rows.length) % rows.length;
+                  setHeadCursor(at);
+                  host.notify();
+                  return true;
+                }
+              }
               // ↓ on an empty field with no history entry shown opens the work panel, when
               // the session's subtree has work to show. A handoff to another holder, not
               // editing — the panel keeps the key and nothing here re-arms the grace. The
@@ -5454,6 +5799,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // an empty field and no open modal like the keys above.
               if (isKey(host.keys.headInfo ?? [], key) && inputRef.current === '' && !snap.pendingQuestion && !snap.pendingConfirm && !helpModalUp()) {
                 setHeadOpen((v) => !v);
+                setHeadCursor(-1);
                 host.notify();
                 return true;
               }
@@ -5572,9 +5918,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // command line / an open modal and when the chat is
           // already open; closed is not handled by the base consumer (priority 0).
           addTrigger({ host, action: 'chat', isOpen: () => focused, open: () => openChat() });
-          // The `sessions` and `work` keys wherever the chat does not have the keyboard
-          // (the start screen, a plugin's screen). A chord: `addTrigger` compares the bare
-          // name, so the whole key is compared here.
+          // The `sessions`, `work` and `pipelineDesk` keys wherever the chat does not
+          // have the keyboard (the start screen, a plugin's screen). A chord:
+          // `addTrigger` compares the bare name, so the whole key is compared here.
           host.useInputHandler({
             mode: 'consume',
             priority: (u) => (u.cmdOpen || u.modalActive || focused ? 0 : 10),
@@ -5582,6 +5928,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (focused) return false;
               if (isKey(host.keys.sessions ?? [], key)) { openPicker(); return true; }
               if (isKey(host.keys.work ?? [], key)) { openWork(); return true; }
+              if (isKey(host.keys.pipelineDesk ?? [], key)) { openDeskOn('pipelines'); return true; }
               return false;
             },
           });
@@ -5679,13 +6026,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return out;
           })();
           const headScreens: ChatHeadScreen[] = (() => {
-            const items: ChatHeadScreen[] = screen.map((it) => ({ label: it.label, ...(it.focus ? { focus: it.focus } : {}) }));
-            const focusedKey = lastFocusedRef.current;
-            let currentAt = focusedKey ? items.findIndex((s) => s.focus?.screen === focusedKey) : -1;
+            const items: ChatHeadScreen[] = screen.map((it) => ({ label: it.label, ...(it.focus ? { focus: it.focus } : {}), ...(it.current ? { current: true as const } : {}) }));
+            // A plugin that knows what the person is looking at marks its own row (`current`);
+            // only when none does does the host fall back to the last row a click opened,
+            // and failing that the first focusable one.
+            let currentAt = items.findIndex((s) => s.current === true);
+            if (currentAt < 0) {
+              const focused = lastFocusedRef.current;
+              currentAt = focused ? items.findIndex((s) => sameFocus(s.focus, focused)) : -1;
+            }
             if (currentAt < 0) currentAt = items.findIndex((s) => !!s.focus);
             return items.map((s, i) => (i === currentAt ? { ...s, current: true } : s));
           })();
-          const head = where ? { where, open: headOpen, details: headDetails, screens: headScreens } : null;
+          const head = where
+            ? { where, open: headOpen, details: headDetails, screens: headScreens, ...(headOpen && headCursor >= 0 && headCursor < headScreens.length ? { cursor: headCursor } : {}) }
+            : null;
           // The mini key dialog draws over the screen that holds the keys: the btw
           // dialog and the fullscreen viewer draw their own copy over it instead.
           const keyHelpOnChat = keyHelp
@@ -5731,6 +6086,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // is called: commands run unasked too.
             autoMode,
             autoRun: shellAutoRun(host.config as { shell?: unknown }),
+            autoHeld,
             // The numbers the conversation's images carry — their tokens are drawn as
             // attachments — what each of them stands for (the panel under the field
             // names the files), and whether attaching is on (the hint names Ctrl+V then).
@@ -5816,6 +6172,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // would; ⏎ still opens. A click that moves the cursor takes an armed `^x`
             // away with it, as ↑/↓ do: the arm names the row it was set on.
             onPickRow: (index: number) => {
+              // The desk's rows take a click as the picker's do; a click that moves the
+              // cursor takes an armed `^X` away with it, as ↑/↓ do.
+              const deskHere = deskRef.current;
+              if (deskHere) { if (index !== deskHere.cursor) setDesk({ ...deskHere, cursor: index, armed: undefined }); return; }
               const p = pickerRef.current;
               if (p) { if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '', armed: null }); return; }
               const q = panelRef.current;
@@ -5940,7 +6300,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           chatWrapRef.current = room.split && room.split.mode === 'side'
             ? chatSplitWrap(room.split.chat.width)
             : chatWrapWidth(width);
-          const chatNode = (host.viewRegistry.chat as (p: Record<string, unknown>) => unknown)(chatProps);
+          // The pipeline desk drawn in the conversation's place, as the session picker is
+          // (`renderChatModal`'s own rule: a pending question or y/n is drawn with the
+          // chat instead, and answered first). The chat's node is the chat.
+          const deskData = deskDataRef.current;
+          const deskNode = desk && deskData && !snap.pendingQuestion && !snap.pendingConfirm
+            ? renderPipelineDesk({
+                width, height, theme: host.config.theme as never,
+                desk: { state: desk, data: deskData, detail: deskDetail },
+                error, docked: layout === 'panel', focused, onPickRow: chatProps.onPickRow as (index: number) => void, keyHelp,
+              })
+            : null;
+          const chatNode = deskNode ?? (host.viewRegistry.chat as (p: Record<string, unknown>) => unknown)(chatProps);
           // A draw slower than a frame's worth of work says where its time went: the
           // screens' contexts and the context reading are the chat's own per-draw costs,
           // the rest is the frame itself. Once a second, as one log line (`[perf]`, the

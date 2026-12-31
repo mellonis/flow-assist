@@ -65,6 +65,19 @@ test('a directory name that is not a name is an error', () => {
   expect(errsOf('---\ndescription: d\n---\nb', 'bad_name')[0]!.message).toMatch(/not a skill name/);
 });
 
+test('a skill read with an MCP source keeps it, on the parse and on the fresh read', () => {
+  const parsed = parseSkillFile('/x/SKILL.md', '---\ndescription: git rules\n---\nbody', { kind: 'mcp', server: 'webstorm' }, 'git-workflow');
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors));
+  expect(parsed.skill.source).toEqual({ kind: 'mcp', server: 'webstorm' });
+  const dir = path.join(tmp('fa-skf-mcp-'), 'git-workflow');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\ndescription: git rules\n---\nbody');
+  const fresh = loadSkillFresh(dir, { kind: 'mcp', server: 'webstorm' });
+  if (!fresh.ok) throw new Error(JSON.stringify(fresh.errors));
+  expect(fresh.skill.source).toEqual({ kind: 'mcp', server: 'webstorm' });
+  expect(fresh.skill.hash).toMatch(/^[0-9a-f]{64}$/);
+});
+
 test('a placeholder in the body is text', () => {
   expect(okOf('---\ndescription: d\n---\nuse {{this}} as is').body).toBe('use {{this}} as is');
 });

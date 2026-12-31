@@ -8,6 +8,8 @@
 //   whole chain and applied once at the end, so the order of `include` says nothing about
 //   it. An `exclude` item is a tool name or a prompt part; an item that is both (`memory`)
 //   leaves both sets.
+// - `skills-list` is a set too: the union of every scope's names, includes first and the
+//   file last, a name both a parent and the file give once.
 // - `skills`, `model`, `auto` and `writes` are last-wins: the last scope in the chain that
 //   states one, the file itself last.
 // - `global` and `bare` are built-ins, not files: `global` allows every tool, has
@@ -26,9 +28,11 @@
 // removed from that every-tool set by the chain's `exclude`. A list without `*` is exactly
 // its names; an empty list allows no tool.
 //
-// `preload` is the skill names to preload into the prompt. A scope names no skills, so the
-// resolver leaves the list empty; the caller fills the agent file's own `skills:` list when
-// the resolved mode is `preload`.
+// `preload` is the skill names the chain's `skills-list:` states, unioned. `skills` is the
+// mode the run reads them under: a `skills:` stated anywhere in the chain wins; with none
+// stated, a chain that names skills is `preload` and one that names none is `bare`'s
+// `none`. The names stay on `preload` under every mode — the mode decides whether a caller
+// preloads them or only notes that they were named and not preloaded.
 import type { AgentAuto } from './agent-file.js';
 import type { TaskWrites } from './conversation-types.js';
 import { DROP_PARTS, type DropPart, type Scope, type SkillsMode } from './scope-file.js';
@@ -79,12 +83,13 @@ interface State {
   excludes: string[]; // every `exclude` in the chain, applied once after the union
   drop: DropPart[] | null;
   skills: SkillsMode | null;
+  preload: string[]; // the chain's `skills-list:` names, in the order they were met
   model?: string;
   auto: AgentAuto | null;
   writes: TaskWrites | null;
 }
 
-const emptyState = (): State => ({ all: false, names: [], not: [], excludes: [], drop: null, skills: null, auto: null, writes: null });
+const emptyState = (): State => ({ all: false, names: [], not: [], excludes: [], drop: null, skills: null, preload: [], auto: null, writes: null });
 
 const add = <T>(list: T[], item: T): void => { if (!list.includes(item)) list.push(item); };
 const remove = <T>(list: T[], item: T): void => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1); };
@@ -99,6 +104,7 @@ function absorb(into: State, from: State): void {
     if (into.drop === null) into.drop = [];
     for (const p of from.drop) add(into.drop, p);
   }
+  for (const n of from.preload) add(into.preload, n);
   if (from.skills !== null) into.skills = from.skills;
   if (from.model !== undefined) into.model = from.model;
   if (from.auto !== null) into.auto = from.auto;
@@ -111,6 +117,7 @@ function ownState(s: Scope): State {
   if (s.tools !== null) for (const t of s.tools) add(st.names, t);
   if (s.drop !== null) st.drop = s.drop === 'all' ? [...DROP_PARTS] : [...s.drop];
   st.skills = s.skills;
+  for (const n of s.preload) add(st.preload, n);
   if (s.model !== undefined) st.model = s.model;
   st.auto = s.auto;
   st.writes = s.writes;
@@ -194,8 +201,8 @@ function finalize(name: string, st: State): ResolvedScope {
   return {
     name,
     tools,
-    skills: st.skills ?? BARE_SCOPE.skills,
-    preload: [],
+    skills: st.skills ?? (st.preload.length ? 'preload' : BARE_SCOPE.skills),
+    preload: [...st.preload],
     drop: st.drop ?? [...DROP_PARTS],
     ...(st.model !== undefined ? { model: st.model } : {}),
     auto: st.auto,

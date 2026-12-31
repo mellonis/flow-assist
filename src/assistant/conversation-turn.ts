@@ -33,18 +33,19 @@ import { fillPrompt } from './agent-file.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { agentsBlock, AGENT_FOLLOW_UP, standingOf, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
+import type { PluginSkill } from '../loader/plugin.js';
 import { findScopes } from './scope-find.js';
 import { allowToolsOf, resolveAgentScope, scopeChainOf } from './scope-resolve.js';
-import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
-import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
+import { agentKey, agentTrusted, standingNow, trustedSkillsNow } from './agent-trust.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
-import { skillsBlock, withLoadedSkills } from './skill-model.js';
+import { skillsBlock, skillsChangeNote, skillsSetOf, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, leashOf, maxAutoOf } from './agent-start.js';
 import { listedChildren, restingLine } from './subagent-command.js';
 import { dismissConfigChange, RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameNonce, frameSteered, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameNonce, frameSteered, pluginItem, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -240,12 +241,14 @@ export function runningAgentKeys(c: Conversation): Set<string> {
 }
 
 // The skills as they are now: read at each call, nothing kept. One entry per conversation
-// for everything that lists or loads skills.
+// for everything that lists or loads skills. The plugins' disk skills come beside the ones
+// they serve (`pluginSkills`), under the same filter the agent files are read with.
 export function skillsFinderOf(c: Conversation): () => FoundSkills {
   return () => findSkills({
     config: c.deps.config() as Record<string, unknown>,
     cwd: c.shell.cwd(),
     plugins: (c.deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+    pluginSkills: (c.deps.services() as { pluginSkills?: () => PluginSkill[] }).pluginSkills?.() ?? [],
   });
 }
 
@@ -265,12 +268,45 @@ export function agentsNowOf(c: Conversation): string {
   } catch { return ''; }
 }
 
-// The skills the model may load, listed for every kind that has the core tools; read at
-// each build of the prompt. '' with none.
+// The skills the model may load, listed for every kind that has the core tools. The list
+// is frozen at the conversation's first request — `c.skillsList` — and returned byte for
+// byte after it; '' with none where the scope drops the list or the tool is withheld.
 export function skillsNowOf(c: Conversation): string {
   if (c.scope?.skills === 'none') return '';
   if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return '';
-  try { return skillsBlock(skillsFinderOf(c)()); } catch { return ''; }
+  if (c.skillsList) return c.skillsList.block;
+  try {
+    const found = skillsFinderOf(c)();
+    const trusted = trustedSkillsNow();
+    const block = skillsBlock(found, trusted);
+    c.skillsList = { block, noted: skillsSetOf(found, trusted) };
+    c.persist();
+    return block;
+  } catch { return ''; }
+}
+
+// The host's own note as an inbox item's sender: the frame's head names the host, not a plugin.
+const HOST_FROM: InboxItem['from'] = { key: 'host', label: 'the host', what: 'plugin' };
+
+// One quiet note in the conversation when the skills the model may load changed since the
+// frozen list was taken. Called at a turn's boundary (`Conversation.send`), never inside
+// one: nothing is said before the first request (that request takes the baseline), or
+// where the scope drops the list. The note moves the described set to the live one, so a
+// change is told once and nothing is said while nothing changed.
+export function noteSkillsChange(c: Conversation): void {
+  if (c.closed || !c.skillsList) return;
+  if (c.scope?.skills === 'none') return;
+  if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return;
+  let found: FoundSkills;
+  try { found = skillsFinderOf(c)(); } catch { return; }
+  const trusted = trustedSkillsNow();
+  const noted = skillsSetOf(found, trusted);
+  const now = found.skills.filter(trusted).map((s) => ({ id: s.id, hash: s.hash, description: s.description }));
+  const text = skillsChangeNote(c.skillsList.noted, now);
+  if (!text) return;
+  c.skillsList.noted = noted;
+  c.deliver(pluginItem(text, true, HOST_FROM));
+  c.persist();
 }
 
 export function turnShape(kind: ConversationKind): TurnShape {
@@ -327,11 +363,15 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   const scope = scopeHit?.ok ? scopeHit.scope : null;
   // The seat takes no arguments: a required parameter is one nobody fills here.
   if (!agentTrusted({ ...agent, scopes: scopeChainOf(agent, foundScopes) }) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  // The file's own `skills:` first, then the scope's `skills-list:`, preloaded only under
+  // the scope's `preload` mode; a mode that preloads nothing is noted on the seat's spec.
+  const names = preloadNames(agent.skills, scope);
   const wantsPreload = !scope || scope.skills === 'preload';
-  const loaded: Preload = agent.skills.length && wantsPreload
-    ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
+  const loaded: Preload = wantsPreload && names.length
+    ? (starter.preload ? starter.preload(names, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
     : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const skillNote = [preloadNote(agent.id, loaded.skills), ignoredSkillsNote(agent.id, wantsPreload, names, scope)].filter(Boolean).join('\n');
   const filled = fillPrompt(agent, {});
   const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
   const role = scope?.model
@@ -346,8 +386,13 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
     writes: scope?.writes ?? agent.writes ?? 'ask',
     ...(groups.groups ? { toolGroups: groups.groups } : {}),
     ...(loaded.skills.length ? { skills: loaded.skills } : {}),
+    ...(skillNote ? { note: skillNote } : {}),
     ...(role.model ? { model: role.model } : {}),
     ...(scope ? { scope } : {}),
+    // The reviewer seat is held as the conversation that runs it is: a hold is taken at
+    // the start and kept for the child's whole life — conservative for a delayed child
+    // that begins running after the conversation has moved on, which asks more, never less.
+    hold: c.autoHeldNow(),
   };
   const started = c.startChild(spec, journalId);
   // A refused start means no review ran — the bounce says the why of no seat, never of
@@ -476,7 +521,8 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // A pipeline's standing instructions (its agent file) ride every round's system prompt,
   // as a subagent's task does; a chat has none.
   const runBlock = runInstructionsBlock(c.kind === 'session' ? c.task : '');
-  // The agents the model may start and the skills it may load: read at each build of the prompt.
+  // The agents the model may start are read at each build of the prompt; the skills list
+  // it may load is the one frozen at the first request (`skillsNowOf`).
   const agentsNow = (): string => agentsNowOf(c);
   // The screens, the summary and the live children are read again before every round: a
   // plugin that joins mid-turn, a compaction, and a child that started or ended since the
@@ -914,6 +960,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // account that handoff is (`HANDOFF_NOTE`).
         const resumed: ChatMessage = round === 0 ? asked : { ...asked, content: `${asked.content}\n\n${RESUMED_NOTE}\n\n${HANDOFF_NOTE}` };
         c.summary = result.summary;
+        // The frozen skills list is re-taken from the current one: the notes before this
+        // compaction went with the history (markCompacted's reading takes the new baseline).
+        c.skillsList = null;
         c.usage = null; // the measured size was of the history just replaced
         c.api = [opts.fromInbox ? { ...resumed, role: 'bg' } : resumed];
         // The window's places were the old history's: the summary is the only turn here, and
@@ -1017,6 +1066,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // journaled here, under this turn's journal id — and the host's slots it waits
         // for (src/assistant/registry.ts).
         startChild: (spec: ChildSpec) => c.startChild(spec, journalId),
+        // Whether a loaded MCP-served skill holds this conversation: the `subagent` tool
+        // hands it to its child's spec (`startChild` reads it beside the parent's own).
+        autoHeld: () => c.autoHeldNow(),
         childSlots: c.deps.children,
         // The `subagent` control verbs (`list`/`stop`/`tell`/`close`) over the children of
         // this conversation, the ownership rule inside (./conversation-types.ts).
@@ -1650,6 +1702,9 @@ export function compact(c: Conversation): void {
     const { summary, incomplete } = await foldIntoHandoff(c, c.sentHistory(), signal);
     if (signal.aborted) return; // stopped: the history stays as it was
     c.summary = summary;
+    // The frozen skills list is re-taken from the current one: the notes before the
+    // compaction went with the history.
+    c.skillsList = null;
     c.usage = null; // the measured size was of the history just replaced
     c.api = [];
     // The old history's turn places are gone with it: the cut is the one its own list gives

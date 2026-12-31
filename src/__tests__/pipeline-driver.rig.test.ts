@@ -3,12 +3,18 @@
 // test moves — never a sleep.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { conversationRig, closeRigs, FakePort, type Rig } from '../__tests__/helpers/conversation.ts';
 import { ScriptedModel } from '../__tests__/helpers/scripted.ts';
+import { findAgents, resolveAgent } from '../assistant/agent-find.ts';
+import { recordAgentStart } from '../assistant/agent-trust.ts';
 import { askClock } from '../assistant/child-ask-guard.ts';
-import { PipelineRuns, pipelineClock } from '../assistant/pipeline-runs.ts';
+import { PipelineRuns, pipelineClock, runTitle, sourceLabel } from '../assistant/pipeline-runs.ts';
+import { deskRows, deskStep, openDesk, type DeskData } from '../assistant/pipeline-desk.ts';
+import { TITLE_MAX, sessionRows } from '../assistant/sessions.ts';
 import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
+import { shellCwd } from '../assistant/shell.ts';
 import { hostStateDir } from '../config/load.ts';
 import type { PipelineLaunchSpec } from '../server/protocol.ts';
 
@@ -17,11 +23,14 @@ const realNow = askClock.now;
 // The agent files a test writes live under the process's host state: the next test in
 // this process would list them in every prompt, so each is removed when its test ends.
 const agentFiles: string[] = [];
+// Directories a test made outside any shell root; each is removed when its test ends.
+const strayDirs: string[] = [];
 afterEach(() => {
   pipelineClock.after = realAfter;
   askClock.now = realNow;
   closeRigs();
   for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
+  for (const dir of strayDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 function agentFile(name: string, body = 'Tidy the workspace and report what changed.', writes = 'ask', auto = 'reads', onAsk?: string): void {
@@ -29,6 +38,15 @@ function agentFile(name: string, body = 'Tidy the workspace and report what chan
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: ${auto}\nwrites: ${writes}\n${onAsk ? `on-ask: ${onAsk}\n` : ''}---\n${body}\n`);
+  agentFiles.push(file);
+}
+
+// An agent file that declares parameters: a launch supplying any other name refuses.
+function agentFileWithParams(name: string, params: string, body = 'Work the ticket {{ticket}} at version {{version}}.'): void {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\nparams: ${params}\n---\n${body}\n`);
   agentFiles.push(file);
 }
 
@@ -47,6 +65,14 @@ const spec = (agent: string, project: string, dedupeKey: string): PipelineLaunch
   dedupeKey,
   source: { kind: 'person' },
 });
+
+// The person started the file once, for these bytes: the record a schedule, an event or a
+// plugin may launch under. Those doors never write it themselves.
+function trust(rig: Rig, name: string): void {
+  const hit = resolveAgent(name, findAgents({ config: rig.config as Parameters<typeof findAgents>[0]['config'], cwd: rig.root, plugins: [] }));
+  if (!hit.ok) throw new Error(hit.message);
+  if (!recordAgentStart(hit.agent)) throw new Error(`could not record trust for @${name}`);
+}
 
 test('a record is written before the first turn runs', async () => {
   const model = new ScriptedModel();
@@ -331,4 +357,351 @@ test('a plain agent file on the same rig still gets the project block — the dr
   await rig.until(() => model.requests.length > 0);
   const req = model.requests[0]!;
   expect(JSON.stringify(req.messages)).toContain('RIG-PROJECT-RULES');
+});
+
+// ── the pipeline's name, and the lane a trigger lands in
+test('the run row carries pipeline, sessionId and the trigger it came from', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'named' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-named');
+  trust(rig, 'rig-named');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-named', rig.root, 'rig-named-1'),
+    source: { kind: 'schedule', id: 'morning-digest' },
+    // Spaces around the name are the door's formatting, never part of the pipeline's name.
+    pipeline: '  release-notes  ',
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('schedule:morning-digest').some((r) => r.dedupeKey === 'rig-named-1'));
+
+  const row = readRuns('schedule:morning-digest').find((r) => r.dedupeKey === 'rig-named-1')!;
+  expect(row.pipeline).toBe('release-notes');
+  expect(row.sessionId).toBe(out.sessionId);
+  expect(row.sourceKey).toBe('schedule:morning-digest');
+  // The claim names the pipeline too, so a live run's desk row can say which one it is.
+  expect(readDedupe().find((r) => r.dedupeKey === 'rig-named-1')?.pipeline).toBe('release-notes');
+});
+
+test('a plugin source starts in a lane of its own and names the plugin in the run message', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'called by a plugin' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-called');
+  trust(rig, 'rig-called');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-called', rig.root, 'rig-called-1'),
+    source: { kind: 'plugin', plugin: 'repo' },
+    pipeline: 'release-notes',
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('plugin:repo').some((r) => r.dedupeKey === 'rig-called-1'));
+  const row = readRuns('plugin:repo').find((r) => r.dedupeKey === 'rig-called-1')!;
+  expect(row.pipeline).toBe('release-notes');
+  // The lane is the plugin's own: an event lane of the same plugin holds no such row.
+  expect(readRuns('event:repo:release')).toEqual([]);
+  // The run's first message says who asked, never that it was an event.
+  expect(JSON.stringify(rig.requests[0])).toContain('a plugin call from repo');
+});
+
+test('a plugin source is labelled a plugin call, never an event', () => {
+  expect(sourceLabel({ kind: 'person' })).toBe('the person');
+  expect(sourceLabel({ kind: 'schedule', id: 'morning-digest' })).toBe('schedule «morning-digest»');
+  expect(sourceLabel({ kind: 'event', plugin: 'repo', key: 'release' })).toBe('an event from repo (release)');
+  expect(sourceLabel({ kind: 'plugin', plugin: 'repo' })).toBe('a plugin call from repo');
+});
+
+// ── the run's own session: its title and where it came from
+test('a run titles its session "<pipeline> · <trigger>"', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'titled' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-titled');
+  trust(rig, 'rig-titled');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-titled', rig.root, 'rig-titled-1'),
+    source: { kind: 'schedule', id: 's1' },
+    pipeline: 'release-notes',
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  // The title is the pipeline and its trigger, never the launch message's first line.
+  expect(rig.sessionFile(out.sessionId)!.title).toBe('release-notes · schedule s1');
+  await rig.until(() => readRuns('schedule:s1').some((r) => r.dedupeKey === 'rig-titled-1'));
+});
+
+test('an unknown pipeline falls back to the source words', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'unnamed pipeline' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-unnamed');
+  trust(rig, 'rig-unnamed');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-unnamed', rig.root, 'rig-unnamed-1'),
+    source: { kind: 'schedule', id: 's1' },
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  const file = rig.sessionFile(out.sessionId)!;
+  expect(file.title).toBe('schedule s1');
+  // With no pipeline named, the record calls the run by the agent file it works under.
+  expect(file.source).toEqual({ kind: 'pipeline', name: 'rig-unnamed', agent: 'rig-unnamed', trigger: { kind: 'schedule', id: 's1' } });
+  await rig.until(() => readRuns('schedule:s1').some((r) => r.dedupeKey === 'rig-unnamed-1'));
+});
+
+test('the session record keeps the source across a reload', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'with a source' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('release-notes');
+  trust(rig, 'release-notes');
+  const expected = { kind: 'pipeline' as const, name: 'release-notes', agent: 'release-notes', trigger: { kind: 'schedule' as const, id: 'morning-digest' } };
+
+  const out = driverOn(rig).launch({
+    ...spec('release-notes', rig.root, 'rig-source-1'),
+    source: { kind: 'schedule', id: 'morning-digest' },
+    pipeline: 'release-notes',
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('schedule:morning-digest').some((r) => r.dedupeKey === 'rig-source-1'));
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+
+  // The file read back from disk, and the row the list builds from it, both carry it.
+  expect(rig.sessionFile(out.sessionId)!.source).toEqual(expected);
+  const root = rig.registry.sessionRoot();
+  if (!root) throw new Error('the rig has no sessions directory');
+  const row = sessionRows(root, rig.registry.lockToken).find((r) => r.id === out.sessionId);
+  expect(row?.title).toBe('release-notes · schedule morning-digest');
+  expect(row?.source).toEqual(expected);
+});
+
+test('runTitle names the pipeline beside the trigger that started it', () => {
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'schedule', id: 'morning-digest' } })).toBe('release-notes · schedule morning-digest');
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'event', plugin: 'repo', key: 'release-watcher' } })).toBe('release-notes · event repo/release-watcher');
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'person' } })).toBe('release-notes · you');
+  expect(runTitle({ pipeline: 'release-notes', source: { kind: 'plugin', plugin: 'repo' } })).toBe('release-notes · plugin repo');
+  // No pipeline named — the source's own words stand alone.
+  expect(runTitle({ source: { kind: 'schedule', id: 's1' } })).toBe('schedule s1');
+  expect(runTitle({ source: { kind: 'event', plugin: 'repo', key: 'release-watcher' } })).toBe('event repo/release-watcher');
+  expect(runTitle({ source: { kind: 'person' } })).toBe('you');
+  expect(runTitle({ source: { kind: 'plugin', plugin: 'repo' } })).toBe('plugin repo');
+  // A blank name is no name, and a long one cannot overrun the title width.
+  expect(runTitle({ pipeline: '   ', source: { kind: 'person' } })).toBe('you');
+  expect(runTitle({ pipeline: 'x'.repeat(100), source: { kind: 'person' } })).toHaveLength(TITLE_MAX);
+});
+
+// The run's launch message as the model reads it: the first user message of the run's
+// first request, its text whether the wire carried one string or content parts.
+function launchText(rig: Rig): string {
+  const first = rig.sent(0).find((m) => m.role === 'user');
+  const content = (first as { content?: unknown } | undefined)?.content;
+  if (typeof content === 'string') return content;
+  return (Array.isArray(content) ? content : [])
+    .map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : ''))
+    .join('');
+}
+
+// ── a rehearsal: framed as one in the run's message and marked on its row
+test('a rehearsal launch frames the rehearsal fact and the instruction line', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'rehearsed' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-rehearsal');
+
+  const out = driverOn(rig).launch({ ...spec('rig-rehearsal', rig.root, 'rig-rehearsal-1'), dryRun: true });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-rehearsal-1'));
+
+  const text = launchText(rig);
+  // The rehearsal line sits where the launch's own instruction line sits: after the head,
+  // before the seed and the facts.
+  const head = text.indexOf('[Pipeline run: the person');
+  const line = text.indexOf('This is a rehearsal: make no writes and change nothing.');
+  const facts = text.indexOf("Facts from the run's source");
+  expect(head).toBeGreaterThanOrEqual(0);
+  expect(line).toBeGreaterThan(head);
+  expect(facts).toBeGreaterThan(line);
+  // The rehearsal is one fact of the block, framed as every other fact is.
+  expect(text).toMatch(/<pipeline-fact n="[^"]+" label="rehearsal">\n<\/pipeline-fact n="[^"]+">/);
+});
+
+test('a normal launch has neither the rehearsal fact nor the rehearsal line', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'a real run' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-not-rehearsal');
+
+  const out = driverOn(rig).launch(spec('rig-not-rehearsal', rig.root, 'rig-not-rehearsal-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-not-rehearsal-1'));
+
+  const text = launchText(rig);
+  expect(text).toContain('[Pipeline run: the person');
+  expect(text).not.toContain('This is a rehearsal');
+  expect(text).not.toContain('label="rehearsal"');
+  expect(text).not.toContain('Facts from');
+});
+
+test('a rehearsal is marked on its run row', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'rehearsal row' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-dry-row');
+
+  const out = driverOn(rig).launch({ ...spec('rig-dry-row', rig.root, 'rig-dry-row-1'), dryRun: true });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-dry-row-1'));
+  expect(readRuns('person').find((r) => r.dedupeKey === 'rig-dry-row-1')!.dryRun).toBe(true);
+
+  // A run that was not a rehearsal carries no mark.
+  const plain = new ScriptedModel();
+  plain.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'real row' } }], [{ text: 'Done.' }]);
+  const second = conversationRig(plain);
+  agentFile('rig-real-row');
+  const ran = driverOn(second).launch(spec('rig-real-row', second.root, 'rig-real-row-1'));
+  if ('refused' in ran) throw new Error(ran.refused);
+  await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-real-row-1'));
+  expect(readRuns('person').find((r) => r.dedupeKey === 'rig-real-row-1')!.dryRun).toBeUndefined();
+});
+
+// ── the run row keeps the arguments the launch was given
+test('a run row carries its launch params, and the desk re-runs with them', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'args kept' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFileWithParams('rig-args', 'ticket, version?');
+
+  const out = driverOn(rig).launch({
+    ...spec('rig-args', rig.root, 'rig-args-1'),
+    pipeline: 'release-notes',
+    params: { ticket: 'ABC-9', version: '1.2.3' },
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.pipeline === 'release-notes' && r.dedupeKey === 'rig-args-1'));
+  const row = readRuns('person').find((r) => r.dedupeKey === 'rig-args-1')!;
+  expect(row.params).toEqual({ ticket: 'ABC-9', version: '1.2.3' });
+
+  // The desk draws the row's args, and `r` on the ledger row asks for a run with them.
+  const data: DeskData = {
+    pipelines: [{
+      name: 'release-notes',
+      agent: 'rig-args',
+      def: {
+        name: 'release-notes',
+        agent: 'rig-args',
+        args: { ticket: { type: 'string' }, version: { type: 'string', required: false } },
+        allow: '*',
+        disabled: false,
+        origin: { kind: 'person', path: '/state/pipelines/release-notes.yaml' },
+      },
+    }],
+    schedules: [],
+    triggers: [],
+    runs: { 'release-notes': [row] },
+  };
+  const opened = deskStep(openDesk('pipelines', data), 'enter', data).state;
+  const ledger = deskRows(opened, data);
+  expect(ledger).toHaveLength(1);
+  expect(ledger[0]?.detail).toContain('args: ticket=ABC-9 version=1.2.3');
+  const again = deskStep(opened, 'r', data);
+  expect(again.intent).toEqual({ kind: 'runAgain', row: ledger[0]!.runs![0]! });
+  expect(again.intent?.kind === 'runAgain' ? again.intent.row.params : undefined).toEqual({ ticket: 'ABC-9', version: '1.2.3' });
+
+  // A launch with no params writes no `params` key at all.
+  const plain = new ScriptedModel();
+  plain.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'no args' } }], [{ text: 'Done.' }]);
+  const second = conversationRig(plain);
+  agentFile('rig-no-args');
+  const bare = driverOn(second).launch(spec('rig-no-args', second.root, 'rig-no-args-1'));
+  if ('refused' in bare) throw new Error(bare.refused);
+  await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-no-args-1'));
+  expect('params' in readRuns('person').find((r) => r.dedupeKey === 'rig-no-args-1')!).toBe(false);
+});
+
+test('a run row redacts a secret passed as a launch param', async () => {
+  const { buildSecretSet, setActiveSecrets } = await import('../assistant/secrets.ts');
+  const token = 'param-secret-token-123';
+  setActiveSecrets(buildSecretSet({}, { WIKI_TOKEN: token }));
+  try {
+    const model = new ScriptedModel();
+    model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'secret arg' } }], [{ text: 'Done.' }]);
+    const rig = conversationRig(model);
+    agentFileWithParams('rig-secret-arg', 'ticket', 'Work the ticket {{ticket}}.');
+
+    const out = driverOn(rig).launch({ ...spec('rig-secret-arg', rig.root, 'rig-secret-arg-1'), params: { ticket: token } });
+    if ('refused' in out) throw new Error(out.refused);
+    await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-secret-arg-1'));
+    expect(readRuns('person').find((r) => r.dedupeKey === 'rig-secret-arg-1')!.params).toEqual({ ticket: '‹secret WIKI_TOKEN›' });
+  } finally {
+    setActiveSecrets(null);
+  }
+});
+
+test('a dryRun that is neither true nor false refuses the launch by name', () => {
+  const rig = conversationRig(new ScriptedModel());
+  agentFile('rig-bad-dry');
+  const out = driverOn(rig).launch({ ...spec('rig-bad-dry', rig.root, 'rig-bad-dry-1'), dryRun: 'yes' as unknown as boolean });
+  expect('refused' in out && out.refused).toBe('pipelineLaunch: dryRun must be true or false');
+});
+
+// ── a run without a project
+test('a launch with no project starts in the shell default and reads no project file', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'no project' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-no-project');
+  // A project's own agent file and its AGENTS.md sit under the rig's only root: a launch
+  // that names no project reads neither.
+  const projectAgents = path.join(rig.root, '.flow-assist', 'agents');
+  fs.mkdirSync(projectAgents, { recursive: true });
+  const projectAgent = path.join(projectAgents, 'rig-project-only.md');
+  fs.writeFileSync(projectAgent, '---\ndescription: rig project only\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  agentFiles.push(projectAgent);
+  fs.writeFileSync(path.join(rig.root, 'AGENTS.md'), 'RIG-PROJECT-RULES\n');
+
+  const driver = driverOn(rig);
+  const unseen = driver.launch({ agentFile: 'rig-project-only', dedupeKey: 'rig-project-only-1', source: { kind: 'person' } });
+  expect('refused' in unseen && unseen.refused).toContain('unknown agent file rig-project-only');
+
+  const out = driver.launch({ agentFile: 'rig-no-project', dedupeKey: 'rig-no-project-1', source: { kind: 'person' } });
+  if ('refused' in out) throw new Error(out.refused);
+  const c = rig.registry.bySession(out.sessionId)!;
+  // The shell sits in its own default directory, and the run reads no project's AGENTS.md.
+  expect(c.shell.cwd()).toBe(shellCwd(rig.config as Parameters<typeof shellCwd>[0]));
+  expect(c.project.files).toEqual([]);
+  await rig.until(() => model.requests.length > 0);
+  expect(JSON.stringify(rig.requests[0])).not.toContain('RIG-PROJECT-RULES');
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-no-project-1'));
+  // The session belongs to no project: its record carries `project: null`, and its file
+  // sits at the top level of the sessions directory, not under a project's mirror.
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  expect(rig.sessionFile(out.sessionId)!.project).toBeNull();
+  expect(c.currentProject()).toBeNull();
+});
+
+test('a launch with a project records that project on its session', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'with a project' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('rig-with-project');
+
+  const out = driverOn(rig).launch(spec('rig-with-project', rig.root, 'rig-with-project-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-with-project-1'));
+  await rig.until(() => rig.sessionFile(out.sessionId) !== null);
+  expect(rig.sessionFile(out.sessionId)!.project).toBe(rig.root);
+});
+
+test('a launch naming a project outside shell.roots still refuses by name', () => {
+  const rig = conversationRig(new ScriptedModel());
+  agentFile('rig-outside');
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-rig-outside-')));
+  strayDirs.push(outside);
+
+  const out = driverOn(rig).launch(spec('rig-outside', outside, 'rig-outside-1'));
+  expect('refused' in out && out.refused).toBe(`pipelineLaunch: bad project ${outside} — not a directory the shell may start in (shell.roots)`);
 });

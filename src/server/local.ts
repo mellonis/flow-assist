@@ -8,16 +8,20 @@
 // (`Conversation.afterTurn`). Its work is to name conversations by a stable id, to tell
 // the read side when one of them changes, and to turn what a conversation reports into
 // data events.
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
 import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
-import { resolveAgent } from '../assistant/agent-find.js';
+import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
+import { findScopes } from '../assistant/scope-find.js';
+import { canRunPipeline, runPipeline, type PipelineCaller, type PipelineDoorEnv } from '../assistant/pipeline-door.js';
+import { findPipelines, personPipelinesDir, removePersonPipeline, writePersonPipeline, type PipelineEntry } from '../assistant/pipeline-defs.js';
 import { scopeChainOf } from '../assistant/scope-resolve.js';
-import type { AgentSource } from '../assistant/agent-file.js';
+import { AGENT_NAME, type AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
-import { rereadSkill } from '../assistant/skill-file.js';
-import { frameSkill } from '../assistant/skill-model.js';
-import { SKILL_DEFAULT_TEXT, skillBusy, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillTrustedNote, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
+import { frameSkill, readSkillBody } from '../assistant/skill-model.js';
+import { SKILL_DEFAULT_TEXT, skillBusy, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillSourceWire, skillTrustedNote, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
 import { agentStarterOf } from '../assistant/conversation-turn.js';
 import { liveStatus } from '../assistant/registry.js';
 import { isStubbed } from '../assistant/recall.js';
@@ -25,6 +29,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
+import { telemetryGauge } from '../assistant/memory-telemetry.js';
 import { askClock } from '../assistant/child-ask-guard.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
@@ -44,7 +49,7 @@ import { purgePluginMemories } from '../runtime/services/memory.js';
 import { pluginListing, pluginRemoveNote, pluginTrustNote, pluginsDirUnknown } from '../loader/plugin-words.js';
 import type { PluginRepo } from '../loader/repo.js';
 import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
-import { inModelShell } from '../config/load.js';
+import { hostStateDir, inConfigJson, inModelShell, setConfigValue, unsetConfigValue } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget, createShellState, realOf, shellRoots } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
@@ -57,13 +62,26 @@ import { modelChoice, modelPanelRows, modelRows } from '../assistant/model-roles
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel, effortPanelRows } from '../assistant/thinking.js';
 import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
-import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
+import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_BYTES, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
 import { completePath as completeWord, lastWord, listDirectory } from '../config/fieldcomplete.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
-import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleRow, ScheduleSpec } from './protocol.js';
+import { ScheduleEngine, listEntries, scheduleAdd as addEntry, schedulePause as pauseEntry, scheduleRemove as removeEntry, scheduleResume as resumeEntry } from '../assistant/schedules.js';
+import { listTriggers, RULE_NAME } from '../assistant/triggers.js';
+import { fireTrigger, type TriggerOutcome, type TriggerRunHost } from '../assistant/trigger-engine.js';
+import type { CanRun, PipelineDetailReply, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineListReply, PipelineRecoverOutcome, PipelineRunOptions, PipelineRunResult, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleEntryRow, ScheduleSpec, TriggerRow } from './protocol.js';
+
+// The longest a rule name the verbs take may be: a plain word a person types, never a
+// pasted paragraph parked in their config.
+const TRIGGER_RULE_MAX = 64;
+
+// A rule name shown in a refusal: control characters flattened, and clipped so a long
+// name is never echoed whole.
+const shownRule = (rule: string): string => {
+  const flat = rule.replace(/[\u0000-\u001f\u007f]/g, ' ');
+  return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat;
+};
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -105,6 +123,28 @@ const aboveOf = (rows: readonly RowData[]): { above?: string[] } => {
   const above = aboveTail(rows);
   return above ? { above } : {};
 };
+
+// The pipeline names the person's own settings turn off: `pipelines.disabled`, read as
+// the list the door reads it.
+const disabledPipelinesOf = (config: Record<string, unknown>): readonly string[] => {
+  const raw = (config as { pipelines?: { disabled?: unknown } }).pipelines?.disabled;
+  return Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : [];
+};
+
+// Which lever turns a definition off, as the daemon's own config reads it: the definition's
+// `disabled: true` first (it stands whatever the list says), else the person's
+// `pipelines.disabled` list; undefined when the pipeline is on.
+function pipelineOffOf(entry: PipelineEntry, config: Record<string, unknown>): 'file' | 'you' | undefined {
+  if (entry.def?.disabled) return 'file';
+  return disabledPipelinesOf(config).includes(entry.name) ? 'you' : undefined;
+}
+
+// The entry as the daemon's reply carries it: its `off` mark is the daemon's word from the
+// config it holds, so a client's own copy of the list never decides the state.
+function withPipelineOff(entry: PipelineEntry, config: Record<string, unknown>): PipelineEntry {
+  const off = pipelineOffOf(entry, config);
+  return off === undefined ? entry : { ...entry, off };
+}
 
 // Two reads of one conversation's ask say the same thing: the same kind, the same words
 // and the same node and path (the event carries no path, but a second child at the same
@@ -202,6 +242,9 @@ export const closeLocalBrainsForTests = (): void => {
 // How many in-process doors this process has built: the counted reading's name carries the
 // number, so two live doors never share one reading.
 let leakDoors = 0;
+// The same count for the memory telemetry's gauges, which are registered without the
+// counted reading's flag.
+let gaugedDoors = 0;
 
 // How many uploaded screens this door keeps for names the brain's live list does not hold:
 // the person's last few sessions to leave, so a client that reopens one under the same
@@ -219,6 +262,29 @@ export const SCREENS_OVERFLOW = 64;
 export interface PluginCommandDeps {
   repo: Pick<PluginRepo, 'list' | 'enabledPlugins' | 'remove'>;
   enabledDir: string;
+}
+
+// A row's weight against `WATCH_ROWS_BYTES`: its own text and its views' data — a
+// console view carries a command's whole output. Measured without serialising a row that
+// has no views: its content is nearly all it holds.
+const rowWeight = (row: RowData): number =>
+  128 + (typeof row.content === 'string' ? row.content.length : 0)
+  + (Array.isArray(row.views) && row.views.length ? JSON.stringify(row.views).length : 0);
+
+// A child's transcript as the snapshot carries it: its newest `WATCH_ROWS_MAX` rows, cut
+// from the front while their weight stays over `WATCH_ROWS_BYTES`. The newest row is
+// always kept, so the watch has the child's latest line whatever its size.
+export function childRows(child: Conversation): RowData[] {
+  const recent = child.getSnapshot().messages.slice(-WATCH_ROWS_MAX) as RowData[];
+  let bytes = 0;
+  let from = recent.length;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const weight = rowWeight(recent[i]!);
+    if (from < recent.length && bytes + weight > WATCH_ROWS_BYTES) break;
+    bytes += weight;
+    from = i;
+  }
+  return recent.slice(from);
 }
 
 export class LocalBrainClient implements BrainClient {
@@ -266,6 +332,22 @@ export class LocalBrainClient implements BrainClient {
   // face) binds to this, never to a fresh read's bytes.
   private readonly startedAgentHash = new Map<string, string>();
 
+  // The sample's view of this door's caches — entry counts only, cheap enough to read at
+  // every telemetry sample (src/assistant/memory-telemetry.ts). The counted reading below
+  // reports bytes, on demand; these say whether a cache keeps growing at all.
+  private installMemoryGauges(): void {
+    const name = `localBrain${++gaugedDoors}`;
+    telemetryGauge(`${name}.conversations`, this, (d) => d.ids.size);
+    telemetryGauge(`${name}.live`, this, (d) => d.brain.registry.live().length);
+    telemetryGauge(`${name}.children`, this, (d) => {
+      let n = 0;
+      for (const c of d.brain.registry.live()) n += c.children.size;
+      return n;
+    });
+    telemetryGauge(`${name}.draws`, this, (d) => d.draws.size);
+    telemetryGauge(`${name}.screens`, this, (d) => d.screens.size);
+  }
+
   // The counted reading of this door's caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
   // src/assistant/leak-counts.ts): per name held, the JSON bytes the screen and draw
   // caches keep. A measurement run asks for it through the inspector.
@@ -287,13 +369,13 @@ export class LocalBrainClient implements BrainClient {
   constructor(private readonly brain: Brain, private readonly pluginCommands?: PluginCommandDeps) {
     localBrains.add(brain);
     if (leakCountsOn()) this.installLeakReading();
+    this.installMemoryGauges();
     this.pipelines = new PipelineRuns(brain);
     this.schedules = new ScheduleEngine({
-      config: () => this.brain.config(),
-      launch: (spec) => this.pipelines.launch(spec),
-      log: (line) => {
-        try { (this.brain.services() as { pushLog?: (line: string) => void }).pushLog?.(redactSecrets(line)); } catch { /* a log line is never fatal */ }
-      },
+      // Every launch goes through the pipeline door: the entry's own project is laid on
+      // this env per tick, and the door holds the definitions, the trust and the lane.
+      door: () => this.pipelineDoor(),
+      log: (line) => this.logLine(line),
     });
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
@@ -532,7 +614,9 @@ export class LocalBrainClient implements BrainClient {
   // notes land as rows where the chat says them (`note` journals, the send journals: an
   // answer path's own journal is inherited, never a line of a verb's own). The
   // trust-record write, the read after the person's yes and `frameSkill` stand here; a
-  // face is shown the ask and told what the verb did.
+  // face is shown the ask and told what the verb did. A skill a plugin serves over MCP
+  // runs the same flow: its text comes through the plugin's own `read`, its record is its
+  // own (`skill:mcp:<server>:<uri>`), and the journal's `source` is `mcp:<server>`.
   async skillLoad(id: string, name: string, text = ''): Promise<SkillLoadOutcome> {
     return this.skillFlow('skillLoad', id, name, text, false);
   }
@@ -551,38 +635,41 @@ export class LocalBrainClient implements BrainClient {
     // given. A name that resolves to nothing is refused in the finder's own words.
     const hit = resolveSkill(name, loadedListOf(c).skills);
     if (!hit.ok) return { ok: 'refused', error: hit.message };
-    const listed = hit.skill as LoadedSkill;
-    const key = listed.id;
+    const key = hit.skill.id;
     const snap = c.getSnapshot();
     if (snap.pendingConfirm || snap.pendingQuestion) return { ok: 'refused', error: skillOpenQuestion };
     if (snap.busy) return { ok: 'refused', error: skillBusy };
-    // The bytes as they stand NOW: a read that fails refuses in its first error's own
+    // The content as it stands NOW: a disk skill's bytes are read again, a served skill
+    // through its plugin's own `read`. A read that fails refuses in its first error's own
     // message, and what is recorded and sent is what this read found.
-    const first = rereadSkill(listed);
+    const first = await readSkillBody(hit.skill);
     if (!first.ok) return { ok: 'refused', error: first.message };
-    const found: LoadedSkill = { ...listed, ...first.skill };
+    // The body is the read's own (`first.body`); the row keeps the standing the list
+    // stamped on it, which `readSkillBody` passes through.
+    const found = first.skill as LoadedSkill;
     // What stands once the content is recorded (or follows its plugin): the trust note, or
     // the framed body beside the person's text as one message. `afterAsk` says a failure
     // is spoken where the flow already speaks — a row — never in a reply that left with
     // the ask.
-    const land = async (skill: LoadedSkill, afterAsk: boolean): Promise<SkillLoadOutcome> => {
+    const land = async (skill: LoadedSkill, body: string, afterAsk: boolean): Promise<SkillLoadOutcome> => {
       if (trust) {
         const note = skill.source.kind === 'plugin' ? skillPluginTrustNote(key) : skillTrustedNote(key, skill.files);
         await this.note(id, note);
         return { ok: true, note };
       }
-      const framed = `${frameSkill(skill, skill.body)}\n\n${text || SKILL_DEFAULT_TEXT}`;
+      const framed = `${frameSkill(skill, body)}\n\n${text || SKILL_DEFAULT_TEXT}`;
       const sent = await this.send(id, skillTyped(key, text), {
-        skill: { id: key, source: skill.source.kind, path: skill.path, hash: skill.hash, framed },
+        skill: { id: key, source: skillSourceWire(skill.source), path: skill.path, hash: skill.hash, framed },
       });
       if (sent) return { ok: true, sent: true };
       if (afterAsk) await this.note(id, skillSendFailed);
       return { ok: 'refused', error: skillSendFailed };
     };
-    // A project skill asks first unless the record holds its directory's hash as it is
-    // read now; the person's own file is recorded without a question; a plugin's follows
-    // its plugin and has no record.
-    const asks = found.source.kind === 'project' && (found.standing !== 'recorded' || !skillTrusted(found));
+    // A project skill — and one a plugin serves over MCP, whose own record is the only
+    // trust it has — asks first unless the record holds the content's hash as it is read
+    // now; the person's own file is recorded without a question; a plugin's follows its
+    // plugin and has no record.
+    const asks = (found.source.kind === 'project' || found.source.kind === 'mcp') && (found.standing !== 'recorded' || !skillTrusted(found));
     if (asks) {
       // The y/n the chat's own flows open — `askConfirm` with `name: 'skill'`, the wire's
       // `AskConfirmRequest` channel. The reply says it went out at once; the person's
@@ -593,13 +680,13 @@ export class LocalBrainClient implements BrainClient {
           // line back, and a face keeps its own.
           if (yes === null) return;
           if (!yes) { await this.note(id, skillNotTrustedNote(key, trust)); return; }
-          // The bytes are read AGAIN after the yes; what is recorded and sent must hash as
-          // the content the person was asked about.
-          const again = rereadSkill(found);
+          // The content is read AGAIN after the yes; what is recorded and sent must hash
+          // as the content the person was asked about.
+          const again = await readSkillBody(found);
           if (!again.ok || again.skill.hash !== found.hash) { await this.note(id, skillMovedNote(key, trust)); return; }
-          const fresh: LoadedSkill = { ...found, ...again.skill };
+          const fresh = again.skill as LoadedSkill;
           if (!recordSkillLoad(fresh)) { await this.note(id, recordRefusedNote(`skill «${key}»`)); return; }
-          await land(fresh, true);
+          await land(fresh, again.body, true);
         })
         .catch(() => { /* a flow whose ask died with its conversation says nothing more */ });
       return { ok: true, asked: true };
@@ -614,7 +701,7 @@ export class LocalBrainClient implements BrainClient {
       if (!recorded && trust) return { ok: 'refused', error: recordRefusedNote(`skill «${key}»`) };
     }
     try {
-      return await land(found, false);
+      return await land(found, first.body, false);
     } catch (e) {
       return { ok: 'refused', error: e instanceof Error ? e.message : String(e) };
     }
@@ -744,7 +831,7 @@ export class LocalBrainClient implements BrainClient {
       const status = this.statusOf(c);
       const i = at.get(id);
       if (i !== undefined) {
-        rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}) };
+        rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}), ...(c.runSource ? { source: c.runSource } : {}) };
         continue;
       }
       const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
@@ -752,6 +839,7 @@ export class LocalBrainClient implements BrainClient {
         id, title: c.title || sessionTitle(messages), updatedAt: new Date(askClock.now()).toISOString(),
         turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
         ...(c.outcome ? { outcome: c.outcome } : {}),
+        ...(c.runSource ? { source: c.runSource } : {}),
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
       });
     }
@@ -876,9 +964,184 @@ export class LocalBrainClient implements BrainClient {
   // The ledger's finished runs beside the runs this daemon drives now. The live rows are
   // the brain's own state (its run states and claims); the daemon's door is where they
   // pass the redaction every line leaving the process does.
-  async pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply> {
-    const live = this.pipelines.liveRows(sourceKey);
-    return { ok: true, rows: this.pipelines.runs(sourceKey), ...(live.length ? { live } : {}) };
+  async pipelineRuns(sourceKey?: string, pipeline?: string): Promise<PipelineRunsReply> {
+    const live = this.pipelines.liveRows(sourceKey, pipeline);
+    return { ok: true, rows: this.pipelines.runs(sourceKey, pipeline), ...(live.length ? { live } : {}) };
+  }
+
+  // The pipeline definitions this brain reads: the project's, the person's and the
+  // plugins', or the person's and the plugins' alone when no project is named. Nothing is
+  // cached — the files are read at each call — and a broken definition is listed with its
+  // reason beside the working ones.
+  async pipelineList(project?: string): Promise<PipelineListReply> {
+    const config = this.brain.config();
+    const found = findPipelines({ config, cwd: project ?? null, plugins: this.agentPlugins() });
+    return { ok: true, rows: found.pipelines.map((p) => withPipelineOff(p, config)), shadowed: found.shadowed, errors: found.errors };
+  }
+
+  // One pipeline: its definition, the agent file the definition names resolved in the
+  // project the run would start in, the schedules the daemon has read that start it, and
+  // the runs that carry its name across the lanes. A name no definition holds is refused.
+  // An unreadable schedules registry is never shown as no schedules: the entry, the agent
+  // and the runs still come back, and `scheduleError` says why none did.
+  async pipelineDetail(name: string, project?: string): Promise<PipelineDetailReply> {
+    const config = this.brain.config();
+    const plugins = this.agentPlugins();
+    const found = findPipelines({ config, cwd: project ?? null, plugins });
+    const entry = found.pipelines.find((p) => p.name === name);
+    if (!entry) return { refused: `no pipeline named «${name}»` };
+    const named = entry.agent ?? entry.def?.agent;
+    let agent: FoundAgent | undefined;
+    if (named !== undefined) {
+      const hit = resolveAgent(named, findAgents({ config: config as Parameters<typeof findAgents>[0]['config'], cwd: project ?? null, plugins }));
+      if (hit.ok) agent = hit.agent;
+    }
+    // The schedules that start this pipeline: the entries naming it are its own.
+    let schedules: ScheduleEntryRow[] = [];
+    let scheduleError: string | undefined;
+    try {
+      schedules = (await this.scheduleList()).filter((s) => s.pipeline === name);
+    } catch (e) {
+      scheduleError = e instanceof Error ? e.message : String(e);
+    }
+    const runs = this.pipelines.runs(undefined, name);
+    return { ok: true, entry: withPipelineOff(entry, config), ...(agent !== undefined ? { agent } : {}), schedules, ...(scheduleError !== undefined ? { scheduleError } : {}), runs };
+  }
+
+  // The person's explicit run of a pipeline by name: the door's checks, the arguments
+  // bound to the definition's `args`, the launch and the trust the start records. The
+  // door's result is the answer, reason and message alike.
+  async pipelineRun(name: string, args: Record<string, unknown>, opts: PipelineRunOptions = {}): Promise<PipelineRunResult> {
+    const caller: PipelineCaller = { kind: 'person', ...(opts.project !== undefined ? { project: opts.project } : {}) };
+    return runPipeline(this.pipelineDoor(opts.project), caller, name, args, {
+      ...(opts.dryRun ? { dryRun: true } : {}),
+      ...(opts.dedupeKey !== undefined ? { dedupeKey: opts.dedupeKey } : {}),
+    });
+  }
+
+  // Whether the person may run the pipeline now: the door's answer, its reason included.
+  async pipelineCanRun(name: string, project?: string): Promise<CanRun> {
+    const caller: PipelineCaller = { kind: 'person', ...(project !== undefined ? { project } : {}) };
+    return canRunPipeline(this.pipelineDoor(project), caller, name);
+  }
+
+  // The person's own lever over a pipeline: `pipelines.disabled` in their config, written
+  // through the writer `config set` uses. The definition is looked up first — in the
+  // project named, else among the person's and the plugins' own — and a name none carries
+  // is refused in the verb's own words, writing nothing: the list names pipelines that
+  // exist. The definition file is never edited; its own `disabled: true` stands whatever
+  // the list says.
+  async pipelineDisable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.setPipelineOff('pipelineDisable', name, project, true);
+  }
+
+  async pipelineEnable(name: string, project?: string): Promise<WriteOutcome> {
+    return this.setPipelineOff('pipelineEnable', name, project, false);
+  }
+
+  // A definition removed from the person's own files: the entry the list read must be a
+  // person's own (`<host state>/pipelines/<name>.yaml`). A project's or a plugin's entry
+  // is refused with the file to edit — the daemon never deletes a shared file — and a
+  // name no definition carries is refused in the verb's words, writing nothing.
+  async pipelineRemove(name: string, project?: string): Promise<WriteOutcome> {
+    return this.removePipeline('pipelineRemove', name, project);
+  }
+
+  // A new definition in the person's own files: a stub `<host state>/pipelines/<name>.yaml`
+  // the person edits (its agent, args, allow). A name outside the pipeline grammar is
+  // refused before any path is made, a name a file of the person's, a project's or a
+  // plugin's already carries is refused with that file, and the desk never overwrites one.
+  async pipelineNew(name: string, project?: string): Promise<WriteOutcome> {
+    return this.createPipeline('pipelineNew', name, project);
+  }
+
+  private createPipeline(verb: string, raw: string, project: string | undefined): WriteOutcome {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name) return { refused: `${verb}: a name is required` };
+    if (!AGENT_NAME.test(name)) return { refused: `${verb}: «${shownRule(name)}» is not a pipeline name — letters, digits and - only` };
+    const file = path.join(personPipelinesDir(), `${name}.yaml`);
+    if (fs.existsSync(file)) return { refused: `${verb}: ${file} already exists — the desk never overwrites a file` };
+    const found = findPipelines({ config: this.brain.config(), cwd: project ?? null, plugins: this.agentPlugins() });
+    const taken = found.pipelines.find((p) => p.name === name);
+    if (taken) {
+      const origin = taken.def?.origin ?? taken.origin;
+      return { refused: `${verb}: a pipeline named «${name}» already exists${origin ? ` — ${origin.path}` : ''}` };
+    }
+    try {
+      writePersonPipeline(name, { agent: name, args: {}, allow: [] });
+    } catch (e) {
+      return { refused: `${verb}: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    return { ok: true };
+  }
+
+  private removePipeline(verb: string, raw: string, project: string | undefined): WriteOutcome {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name) return { refused: `${verb}: a name is required` };
+    const config = this.brain.config();
+    const found = findPipelines({ config, cwd: project ?? null, plugins: this.agentPlugins() });
+    const entry = found.pipelines.find((p) => p.name === name);
+    if (!entry) return { refused: `${verb}: no pipeline named «${name}»` };
+    const origin = entry.def?.origin ?? entry.origin;
+    if (!origin) return { refused: `${verb}: «${name}» has no definition file to remove` };
+    if (origin.kind !== 'person') {
+      return { refused: `${verb}: «${name}» is not in the person files — remove it in ${origin.path}` };
+    }
+    const out = removePersonPipeline(name, origin.path);
+    return 'ok' in out ? out : { refused: `${verb}: ${out.refused}` };
+  }
+
+  private setPipelineOff(verb: string, raw: string, project: string | undefined, off: boolean): WriteOutcome {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name) return { refused: `${verb}: a name is required` };
+    const config = this.brain.config();
+    const found = findPipelines({ config, cwd: project ?? null, plugins: this.agentPlugins() });
+    if (!found.pipelines.some((p) => p.name === name)) return { refused: `${verb}: no pipeline named «${name}»` };
+    const cur = disabledPipelinesOf(config);
+    const next = off ? (cur.includes(name) ? cur : [...cur, name]) : cur.filter((x) => x !== name);
+    if (next.length === cur.length) return { ok: true };
+    const set = setConfigValue(config, 'pipelines.disabled', next, { scope: 'saved' });
+    return set.ok ? { ok: true } : { refused: `${verb}: ${set.error}` };
+  }
+
+  // The trigger engine's own start: a plugin's structured event names a rule, and this
+  // brain starts the pipelines the person's config binds to it. The host is this brain's
+  // door over the pipeline runs; the binding's project rides the caller, never the host.
+  async fireTrigger(plugin: string, rule: string, payload: unknown): Promise<TriggerOutcome> {
+    const host: TriggerRunHost = { ...this.pipelineDoor(), log: (line) => this.logLine(line) };
+    return fireTrigger(host, { plugin, rule, payload });
+  }
+
+  // The one line the brain's log carries: redacted at the door, never fatal.
+  private logLine(line: string): void {
+    try { (this.brain.services() as { pushLog?: (line: string) => void }).pushLog?.(redactSecrets(line)); } catch { /* a log line is never fatal */ }
+  }
+
+  // The door's seam over this brain: the config every read takes, the project the
+  // definitions are read for, the plugins' own definitions and agents, this brain's launch
+  // (its sync and its fresh rows included), the lane's occupancy and the trust record a
+  // person's start writes — the agent file with the scope chain it resolves through. The
+  // daemon's brain-half plugin door runs a plugin's call through this same seam.
+  pipelineDoor(project?: string): PipelineDoorEnv {
+    const config = this.brain.config();
+    const plugins = this.agentPlugins();
+    const cwd = project ?? null;
+    return {
+      config,
+      cwd,
+      plugins,
+      launch: (spec) => this.pipelineLaunch(spec),
+      activeCount: () => this.pipelines.activeCount(),
+      recordTrust: (agent) => {
+        recordAgentStart(agent, scopeChainOf(agent, findScopes({ config: config as Parameters<typeof findScopes>[0]['config'], cwd, plugins })));
+      },
+    };
+  }
+
+  // The plugins' own definitions and agents, as the daemon's services offer them: a brain
+  // with no plugin services reads none.
+  private agentPlugins(): PluginAgentSource[] {
+    return (this.brain.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [];
   }
 
   // The pickup sweep: the driver resumes the runs its own record says are open. The daemon
@@ -905,21 +1168,109 @@ export class LocalBrainClient implements BrainClient {
     return out;
   }
 
-  // A schedule's add is the person's act: it records trust in the named agent file before
-  // the entry lands. The registry is the same file the daemon reads before every tick.
+  // A schedule entry's add is the person's act: it records trust in the agent file its
+  // pipeline names before the entry lands in the person's schedule file.
   async scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
-    return addSchedule({
+    return addEntry({
       config: () => this.brain.config(),
-      agentPlugins: () => (this.brain.services() as { agentPlugins?: () => Array<{ name: string; dir: string }> }).agentPlugins?.() ?? [],
+      agentPlugins: () => this.agentPlugins(),
     }, spec);
   }
 
   async scheduleRemove(id: string): Promise<WriteOutcome> {
-    return removeSchedule(id);
+    return removeEntry(id);
   }
 
-  async scheduleList(): Promise<ScheduleRow[]> {
-    return listSchedules();
+  // The person's own pause lever: the entry's id goes into (or comes out of) their
+  // `schedules.disabled` list through the writer `config set` uses. The shared entry
+  // file is never edited.
+  async schedulePause(id: string): Promise<WriteOutcome> {
+    return pauseEntry(this.brain.config(), id);
+  }
+
+  async scheduleResume(id: string): Promise<WriteOutcome> {
+    return resumeEntry(this.brain.config(), id);
+  }
+
+  // The entries as the person's file holds them, with the next instant the daemon's state
+  // planned, the reason a broken one cannot fire, and which lever turned it off.
+  async scheduleList(): Promise<ScheduleEntryRow[]> {
+    return listEntries({ config: this.brain.config(), plugins: this.agentPlugins() });
+  }
+
+  // The person's trigger bindings, read from their own config: one row per rule, sorted
+  // by rule, a missing or malformed subtree reading as none.
+  async triggersList(): Promise<TriggerRow[]> {
+    return listTriggers(this.brain.config());
+  }
+
+  // The person's own pause lever over a binding: `triggers.<rule>.paused` in their
+  // config, written through the same writer `config set` uses. Pausing sets the flag,
+  // resuming clears it; the binding's pipelines and project are left as they are.
+  async triggersPause(rule: string): Promise<WriteOutcome> {
+    return this.setTriggerPaused('triggersPause', rule, true);
+  }
+
+  async triggersResume(rule: string): Promise<WriteOutcome> {
+    return this.setTriggerPaused('triggersResume', rule, false);
+  }
+
+  // A binding taken out of the person's own config: `triggers.<rule>` is unset from the
+  // saved layer, the same writer `config set` uses. A rule name the pause grammar refuses
+  // is refused here in the same words, and a rule the config does not bind is refused
+  // rather than written.
+  async triggersRemove(rule: string): Promise<WriteOutcome> {
+    const clean = this.ruleName('triggersRemove', rule);
+    if (typeof clean !== 'string') return clean;
+    const config = this.brain.config();
+    if (!listTriggers(config).some((r) => r.rule === clean)) {
+      return { refused: `triggersRemove: no binding named «${shownRule(clean)}»` };
+    }
+    // A binding the person wrote in `config.json` is named before anything is written,
+    // never touched: the daemon writes `config.local.json` alone (docs/config.md). A
+    // config that has no files behind it (a test's own) is checked by the read after
+    // the unset: the binding still reads there, and the refusal names the file.
+    if (inConfigJson(config, `triggers.${clean}`)) {
+      return { refused: `triggersRemove: the binding «${shownRule(clean)}» is in ${path.join(hostStateDir(), 'config.json')} — remove it there` };
+    }
+    const unset = unsetConfigValue(config, `triggers.${clean}`, { scope: 'saved' });
+    if (!unset.ok) return { refused: `triggersRemove: ${unset.error}` };
+    if (listTriggers(this.brain.config()).some((r) => r.rule === clean)) {
+      return { refused: `triggersRemove: the binding «${shownRule(clean)}» is in ${path.join(hostStateDir(), 'config.json')} — remove it there` };
+    }
+    return { ok: true };
+  }
+
+  // The rule name is trimmed and held to the plain-word grammar a config path segment
+  // needs before anything is written: the person types it and it lands as a key. The
+  // grammar admits a newline or a control character, which no rule name is; and a name
+  // longer than `TRIGGER_RULE_MAX` is a pasted paragraph, not a rule.
+  private ruleName(verb: string, raw: string): string | { refused: string } {
+    const rule = typeof raw === 'string' ? raw.trim() : '';
+    if (!rule) return { refused: `${verb}: a rule name is required` };
+    if (rule.length > TRIGGER_RULE_MAX) {
+      return { refused: `${verb}: the rule «${shownRule(rule)}» is too long — ${rule.length} characters, at most ${TRIGGER_RULE_MAX}` };
+    }
+    if (/[\u0000-\u001f\u007f]/.test(rule) || !RULE_NAME.test(rule)) {
+      return { refused: `${verb}: the rule «${shownRule(rule)}» is not a rule name — a plain word, no "." or "/" in it` };
+    }
+    return rule;
+  }
+
+  private setTriggerPaused(verb: string, raw: string, paused: boolean): WriteOutcome {
+    const rule = this.ruleName(verb, raw);
+    if (typeof rule !== 'string') return rule;
+    const config = this.brain.config();
+    // A resume of a binding that holds nothing but the pause flag (a rule no pipeline is
+    // bound to) takes the entry out of the saved layer instead of writing `paused: false`
+    // onto it: a pause of an unbound rule leaves no phantom row behind.
+    const binding = listTriggers(config).find((r) => r.rule === rule);
+    if (!paused && binding && binding.pipelines.length === 0 && binding.project === undefined) {
+      const unset = unsetConfigValue(config, `triggers.${rule}`, { scope: 'saved' });
+      return unset.ok ? { ok: true } : { refused: `${verb}: ${unset.error}` };
+    }
+    const set = setConfigValue(config, `triggers.${rule}.paused`, paused, { scope: 'saved' });
+    return set.ok ? { ok: true } : { refused: `${verb}: ${set.error}` };
   }
 
   // The daemon's own tick, exposed for the brain's interval and a test that moves the
@@ -1697,6 +2048,7 @@ export class LocalBrainClient implements BrainClient {
       prompts: [...c.prompts],
       queue: c.queue.map((q) => q.text),
       autoMode: c.autoMode,
+      autoHeld: c.autoHeldNow(),
       shellCwd: c.shell.cwd(),
       recentCwd: c.shell.recents(),
     };
@@ -2289,6 +2641,7 @@ export class LocalBrainClient implements BrainClient {
       // list is readonly and the SnapData field is not.
       inboxDrawn: [...s.inboxDrawn],
       autoMode: s.autoMode,
+      autoHeld: s.autoHeld,
       continueOffer: s.continueOffer,
       emptyAnswer: s.emptyAnswer,
       // The engine state a screen draws, pushed with the read side: a render reads it
@@ -2348,7 +2701,7 @@ export class LocalBrainClient implements BrainClient {
           node: child.key,
           label: child.label,
           path: at,
-          rows: child.getSnapshot().messages.slice(-WATCH_ROWS_MAX) as RowData[],
+          rows: childRows(child),
           ask: this.askWithin(root, child),
           ...(child.lastEnd ? { end: child.lastEnd } : {}),
           ...(child.closeReason ? { closeReason: child.closeReason } : {}),

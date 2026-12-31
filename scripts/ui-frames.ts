@@ -184,11 +184,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     const ui = await boot(new ScriptedModel());
     await ui.press('F');
     await ui.type('/');
-    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/32', '❯ /compact'] });
+    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/36', '❯ /compact'] });
     await ui.type('co');
-    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/32'] });
+    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/36'] });
     await ui.press('tab');
-    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/32'] });
+    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/36'] });
     await ui.press('escape');
     await ui.type('move the caret back');
     await ui.press('left', 'left', 'left', 'left');
@@ -528,6 +528,47 @@ async function diffViewer() {
   ui.app.unmount();
 }
 Object.assign(scenarios, { diff: diffViewer });
+
+// The pipeline desk: `P` over the chat draws the three tab labels and the project's
+// pipelines, Enter opens the detail panel over the row, Tab steps the scope ring and
+// `^N` asks a new pipeline's name in a field of the desk's own. The definitions live in
+// a scratch project under the frames run's temp root, never in the person's files.
+async function deskScenario() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-frames-desk-')));
+  const dir = path.join(root, '.flow-assist');
+  fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'pipelines'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'agents', 'ui-frame-agent.md'), '---\ndescription: ui-frame agent\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
+  fs.writeFileSync(path.join(dir, 'pipelines', 'ui-frame-demo.yaml'), 'description: the desk frame\nagent: ui-frame-agent\n');
+  try {
+    const ui = await boot(new ScriptedModel(), undefined, { shell: { roots: [root] } }, { startDir: root });
+    await ui.press('P');
+    await settleUntil(() => ui.backend.lastFrame.includes('ui-frame-demo'), 400, 'the desk rows');
+    ui.frame('P: the desk on its Pipelines tab', { has: ['Flow Assist · Desk · on · 1', 'Pipelines (1)', 'Schedules (0)', 'Triggers (0)', '› ui-frame-demo', 'agent: ui-frame-agent'] });
+    await ui.press('return');
+    await settleUntil(() => ui.backend.lastFrame.includes('allow:'), 400, 'the detail panel');
+    ui.frame('Enter: the detail panel over the pipeline', { has: ['Flow Assist · Desk · Pipelines · detail', 'description: the desk frame', 'allow: no plugin', 'state: on', 'schedules: none', 'bindings: none', 'no runs yet'] });
+    await ui.press('escape');
+    await ui.press('tab');
+    await settle(4);
+    ui.frame('Tab: the off scope, empty', { has: ['Flow Assist · Desk · off · 0 of 1', '1 on — Tab shows all'] });
+    // Back to the on scope and `^N`: the desk asks the new pipeline's name in its field.
+    await ui.press('tab');
+    await ui.press('tab');
+    ui.backend.press({ name: 'n', ctrl: true });
+    await settle(4);
+    await ui.type('ui-frame-new');
+    await settle(4);
+    ui.frame('^N: the name field, before Enter writes anything', { has: ['Flow Assist · Desk · Pipelines · new pipeline', 'name ❯ ui-frame-new', '⏎ make · Esc cancel'] });
+    await ui.press('escape');
+    await settle(4);
+    ui.frame('Esc: the prompt cancelled, the desk kept', { has: ['Flow Assist · Desk · on · 1', 'filter ❯'] });
+    ui.app.unmount();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+Object.assign(scenarios, { desk: deskScenario });
 
 // Scenarios that boot at a size of their own say it in their frames; the rest draw at
 // the size `--size` names (100×28 by default).

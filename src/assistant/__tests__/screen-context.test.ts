@@ -109,6 +109,14 @@ test('a focus handle is kept and reaches the caller through collectContext', () 
   ] }], () => api)).toEqual([{ label: 'Board', text: 'x', focus: { screen: 'canvas:show', params: { canvas: 'c-1' } } }]);
 });
 
+test('a plugin\'s current mark survives cleaning and never reaches the model block', () => {
+  const it = cleanItem({ label: 'Canvas: «ci» · Pipelines', text: 'x', current: true, focus: { screen: 'canvas:show', params: { canvas: 'ci' } } })!;
+  expect(it.current).toBe(true);
+  // Only a literal `true` marks a row; anything else is no mark at all.
+  expect(cleanItem({ label: 'x', text: '', current: 'yes' })).toEqual({ label: 'x', text: '' });
+  expect(screenBlock([it], 'n1')).not.toContain('current');
+});
+
 test('params survive as strings, sanitized, each within its caps', () => {
   const it = cleanItem({ label: 'x', text: '', focus: { screen: 'a\n\u001B[31mb', params: {
     'key\n\u001B[0m': 'v\u001B]0;title\u0007\r\nw',

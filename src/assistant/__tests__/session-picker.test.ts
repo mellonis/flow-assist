@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { PICKER_ARMED_MS, formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
-import type { SessionRow } from '../sessions.ts';
+import { PICKER_ARMED_MS, formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, sourceWords, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
+import type { RunSource, SessionRow } from '../sessions.ts';
 
 const row = (over: Partial<SessionRow>): SessionRow => ({ id: 'x', title: 't', updatedAt: '2026-09-25T10:00:00.000Z', turns: 1, bytes: 10, lock: 'free', status: 'idle', text: '', dir: '/s', project: null, ...over });
 const ROWS = [
@@ -316,4 +316,16 @@ test("a row held here for its background tasks opens on ⏎, keeps its own statu
   expect(moved.state.notice).toBe('"Left one" is still open here — it cannot be moved until its work has ended');
   // A rename goes through: the chat routes it to the conversation that holds the session.
   expect(press(start, 'down', ctrl('r')).state.mode).toBe('rename');
+});
+
+// ─── where a pipeline run came from ────────────────────────────────────────────
+const runSource = (trigger: RunSource['trigger']): RunSource =>
+  ({ kind: 'pipeline', name: 'release-notes', agent: 'release-notes', trigger });
+
+test("sourceWords names a pipeline run's trigger in the title's own words; an ordinary session has none", () => {
+  expect(sourceWords(runSource({ kind: 'schedule', id: '09:00' }))).toBe('pipeline · schedule 09:00');
+  expect(sourceWords(runSource({ kind: 'event', plugin: 'repo', key: 'release-watcher' }))).toBe('pipeline · event repo/release-watcher');
+  expect(sourceWords(runSource({ kind: 'person' }))).toBe('pipeline · you');
+  expect(sourceWords(runSource({ kind: 'plugin', plugin: 'repo' }))).toBe('pipeline · plugin repo');
+  expect(sourceWords(undefined)).toBeNull();
 });

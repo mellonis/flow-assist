@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import { appliesOnRestart, hostConfigSchema, isLeashKey, modelMaySave, modelMaySet } from '../schema';
+import { appliesOnRestart, hostConfigSchema, isDaemonKey, isLeashKey, modelMaySave, modelMaySet } from '../schema';
 import { configMarks } from '../load';
 
 // Every node of a schema with its dot path, each wrapper layer included — the way a
@@ -48,12 +48,24 @@ test('the host schema carries no mark under the model\'s leash, and may-save is 
   for (const p of savedPaths) expect({ p, set: setPaths.has(p) }).toEqual({ p, set: true });
 });
 
-test('the leash: ai, shell, web, the legacy fs roots, a plugin\'s roots — and every key holding one', () => {
-  for (const key of ['ai', 'ai.disabledTools', 'ai.baseUrl', 'ai.tokenEnv', 'shell.roots', 'shell.autoRun', 'shell.maxBackground', 'shell.jobChars', 'shell', 'agents.maxAuto', 'web.allowlist', 'fs.roots', 'plugins.repo.roots', 'plugins.repo.roots.0', 'plugins.repo', 'plugins']) {
+test('the leash: ai, shell, web, the legacy fs roots, pipelines, triggers, schedules, a plugin\'s roots — and every key holding one', () => {
+  for (const key of ['ai', 'ai.disabledTools', 'ai.baseUrl', 'ai.tokenEnv', 'shell.roots', 'shell.autoRun', 'shell.maxBackground', 'shell.jobChars', 'shell', 'agents.maxAuto', 'web.allowlist', 'fs.roots', 'pipelines', 'pipelines.disabled', 'pipelines.maxConcurrent', 'triggers', 'triggers.commits', 'schedules', 'schedules.disabled', 'plugins.repo.roots', 'plugins.repo.roots.0', 'plugins.repo', 'plugins']) {
     expect({ key, leash: isLeashKey(key) }).toEqual({ key, leash: true });
   }
   for (const key of ['ui.verbs', 'ui.mouse', 'sessions.keep', 'plugins.assistant.mode', 'plugins.repo.rootsNote']) {
     expect({ key, leash: isLeashKey(key) }).toEqual({ key, leash: false });
+  }
+});
+
+// The keys the running daemon reads: a client's `:config set` writes its own file, which
+// the daemon never sees, so a key the daemon reads is refused on screen and named for the
+// CLI. `triggers` and `schedules` hold the person's levers over what the daemon fires.
+test('the daemon\'s keys: ai, shell, web, sessions, pipelines, triggers, schedules — and a plugin\'s roots', () => {
+  for (const key of ['ai.model', 'shell.roots', 'web.allowlist', 'sessions.keep', 'memory.file', 'project.instructionsCap', 'workspace.dir', 'user.name', 'cache.enabled', 'debug.logTools', 'pipelines', 'pipelines.disabled', 'pipelines.keepRuns', 'triggers', 'triggers.commits', 'schedules', 'schedules.disabled', 'plugins.repo.roots', 'plugins.repo', 'plugins']) {
+    expect({ key, daemon: isDaemonKey(key) }).toEqual({ key, daemon: true });
+  }
+  for (const key of ['ui.verbs', 'ui.mouse', 'keys.chat', 'theme.dark', 'plugins.assistant.mode', 'plugins.repo.rootsNote']) {
+    expect({ key, daemon: isDaemonKey(key) }).toEqual({ key, daemon: false });
   }
 });
 
@@ -69,6 +81,33 @@ test('the background shell keys are in the schema as positive whole numbers, and
     expect(hits.length).toBeGreaterThan(0);
     for (const { node } of hits) { expect(modelMaySet.has(node)).toBe(false); expect(modelMaySave.has(node)).toBe(false); }
   }
+});
+
+test('schedules.disabled is a list of entry ids, unmarked and a daemon root', () => {
+  expect(hostConfigSchema.safeParse({ schedules: { disabled: ['morning-digest'] } }).success).toBe(true);
+  expect(hostConfigSchema.safeParse({ schedules: { disabled: 'morning-digest' } }).success).toBe(false);
+  const walked = nodes(hostConfigSchema);
+  const hits = walked.filter((n) => n.path === 'schedules.disabled');
+  expect(hits.length).toBeGreaterThan(0);
+  for (const { node } of hits) { expect(modelMaySet.has(node)).toBe(false); expect(modelMaySave.has(node)).toBe(false); }
+  expect(isLeashKey('schedules.disabled')).toBe(true);
+  expect(isDaemonKey('schedules.disabled')).toBe(true);
+});
+
+// The person's trigger bindings: a rule name is a config path segment (`config set
+// triggers.<rule>.pipelines …` reaches it) and the subtree is the person's alone.
+test('triggers binds a rule to pipelines — unmarked, on the leash and a daemon root', () => {
+  expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: ['release-notes'], project: '/repo' } } }).success).toBe(true);
+  expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: ['release-notes'], paused: true } } }).success).toBe(true);
+  expect(hostConfigSchema.safeParse({ triggers: { 'release-watcher': { pipelines: 'release-notes' } } }).success).toBe(false);
+  // A rule with a dot or a slash is refused: the record's key is a plain word.
+  expect(hostConfigSchema.safeParse({ triggers: { 'a.b': { pipelines: ['p'] } } }).success).toBe(false);
+  expect(hostConfigSchema.safeParse({ triggers: { 'a/b': { pipelines: ['p'] } } }).success).toBe(false);
+  const hits = nodes(hostConfigSchema).filter((n) => n.path.startsWith('triggers'));
+  expect(hits.length).toBeGreaterThan(0);
+  for (const { node } of hits) { expect(modelMaySet.has(node)).toBe(false); expect(modelMaySave.has(node)).toBe(false); }
+  expect(isLeashKey('triggers.release-watcher.pipelines')).toBe(true);
+  expect(isDaemonKey('triggers.release-watcher.pipelines')).toBe(true);
 });
 
 test('the host\'s own marks: what the model may set, save, and what waits for a restart', async () => {

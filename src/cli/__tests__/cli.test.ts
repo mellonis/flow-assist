@@ -1,10 +1,31 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, resolveInteractiveSocket, runDaemonTui, runDaemonTuiAttached, runPipeline, runSchedule, runServeReload } from '../../main';
 import { hostConfigSchema } from '../../config/schema';
-import { validateConfigWriteValue, hostStateDir } from '../../config/load';
-import { appendRun } from '../../assistant/runs-ledger';
+import { acceptedConfigPath, validateConfigWriteValue, hostStateDir } from '../../config/load';
+import { agentTrustPath } from '../../assistant/agent-trust.ts';
+import { appendRun, pipelinesDir } from '../../assistant/runs-ledger';
+import { readScheduleFiles, scheduleStatePath, schedulesFilePath, writePersonEntries, writeScheduleState } from '../../assistant/schedule-file.ts';
+import { pipelineClock } from '../../assistant/pipeline-runs.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { DetachOutcome } from '../../server/daemon';
 import type { PipelineLaunchSpec } from '../../server/protocol';
+
+// The person's files a test writes under the host settings directory. Under `bun test`
+// that directory is one temp directory for the whole process, so an agent file, a pipeline
+// definition or a run row left behind is one every other test file in the process reads:
+// each written file is removed when its test ends.
+const written: string[] = [];
+afterEach(() => {
+  for (const file of written.splice(0)) fs.rmSync(file, { force: true });
+  // The files the schedule verbs write into the shared state directory leave with the
+  // test too: the next test file in the process reads the same directory.
+  clearScheduleState();
+  fs.rmSync(agentTrustPath(), { force: true });
+  fs.rmSync(acceptedConfigPath(), { force: true });
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+});
 
 test('the wheel is reported unless ui.mouse is explicitly false, and the key can be set', () => {
   expect(mouseEnabled({})).toBe(true);
@@ -234,6 +255,10 @@ test('the help leads with the two ways in, and the rest is one line each', async
     expect(out).toContain('get|set|unset|help');
     expect(out).toContain('ls|install|trust|remove|update');
     expect(out).toContain('--allow-writes');
+    // The schedule line names every flag it takes.
+    for (const flag of ['--at', '--every', '--arg', '--id', '--project', '--tz', '--dry-run', '--no-catch-up']) {
+      expect(out).toContain(flag);
+    }
   } finally {
     fs.rmSync(xdg, { recursive: true, force: true });
   }
@@ -318,20 +343,24 @@ test('outside the app a settings file changed since it was last accepted is not 
   const path = await import('node:path');
   const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-guard-'));
   const dir = path.join(xdg, 'flow-assist');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Pondering'] } }));
-  const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
-  const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
-  const run = () => spawnSync('bun', [cli, 'config', 'get', 'ui.verbs'], { env, encoding: 'utf8' });
-  expect(run().stdout).toContain('Pondering'); // the first start accepts the file
-  fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Scheming'] } }));
-  const second = run();
-  expect(second.stdout).toContain('Pondering');
-  expect(second.stdout).not.toContain('Scheming');
-  expect(second.stderr).toContain('flow-assist: config.local.json changed outside flow-assist since it was last accepted (ui.verbs) — not used; start flow-assist to review it');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Pondering'] } }));
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = () => spawnSync('bun', [cli, 'config', 'get', 'ui.verbs'], { env, encoding: 'utf8' });
+    expect(run().stdout).toContain('Pondering'); // the first start accepts the file
+    fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ ui: { verbs: ['Scheming'] } }));
+    const second = run();
+    expect(second.stdout).toContain('Pondering');
+    expect(second.stdout).not.toContain('Scheming');
+    expect(second.stderr).toContain('flow-assist: config.local.json changed outside flow-assist since it was last accepted (ui.verbs) — not used; start flow-assist to review it');
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
 });
 
-// `schedule add|list|remove|history` are the person's rows: the registry is a file in the
+// `schedule add|list|remove|history` are the person's rows: the entries are a file in the
 // host state the daemon reads, `add` records trust in its agent file, and `history` prints
 // the runs ledger newest first, each line naming its verdict.
 test('schedule add|list|remove|history are the person\'s rows', async () => {
@@ -345,7 +374,15 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
   const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
   const agents = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(agents, { recursive: true });
-  fs.writeFileSync(path.join(agents, 'cli-nightly.md'), '---\ndescription: nightly\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  const agent = path.join(agents, 'cli-nightly.md');
+  fs.writeFileSync(agent, '---\ndescription: nightly\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  // The pipeline the entry names: the person's own definition over the agent file.
+  const definitions = path.join(hostStateDir(), 'pipelines');
+  fs.mkdirSync(definitions, { recursive: true });
+  const definition = path.join(definitions, 'cli-nightly.yaml');
+  fs.writeFileSync(definition, 'description: nightly\nagent: cli-nightly\n');
+  // Both files leave the shared state directory when the test ends.
+  written.push(agent, definition);
   const config = { shell: { roots: [root] } };
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-nightly', '-p', root, '--tz', 'UTC'], config, io);
@@ -360,7 +397,6 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
     expect(out.join('\n')).toContain(id);
     expect(out.join('\n')).toContain('0 4 * * *');
     expect(out.join('\n')).toContain('cli-nightly');
-    expect(out.join('\n')).toContain('UTC');
 
     // The ledger the daemon appends to: two launches, newest first, each with its verdict.
     appendRun({ sourceKey: `schedule:${id}`, dedupeKey: `schedule:${id}@2026-12-04T04:00:00.000Z`, startedAt: '2026-12-03T04:00:01.000Z', endedAt: '2026-12-03T04:02:00.000Z', verdict: 'stopped', deferrals: [] }, 200);
@@ -386,7 +422,7 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
   }
 });
 
-// A `schedule add` that succeeded but whose read-back cannot see the registry says so by
+// A `schedule add` that succeeded but whose read-back cannot see the entry file says so by
 // name: `next at never` would claim a line that never fires, and the line fired.
 test('a schedule add whose next-at read fails says so, never "never"', async () => {
   const fs = await import('node:fs');
@@ -399,10 +435,17 @@ test('a schedule add whose next-at read fails says so, never "never"', async () 
   const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
   const agents = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(agents, { recursive: true });
-  fs.writeFileSync(path.join(agents, 'cli-readback.md'), '---\ndescription: readback\nauto: reads\nwrites: ask\n---\nTidy.\n');
+  const agent = path.join(agents, 'cli-readback.md');
+  fs.writeFileSync(agent, '---\ndescription: readback\nauto: reads\nwrites: ask\n---\nTidy.\n');
+  const definitions = path.join(hostStateDir(), 'pipelines');
+  fs.mkdirSync(definitions, { recursive: true });
+  const definition = path.join(definitions, 'cli-readback.yaml');
+  fs.writeFileSync(definition, 'description: readback\nagent: cli-readback\n');
+  // Both files leave the shared state directory when the test ends.
+  written.push(agent, definition);
   try {
     await runSchedule(['add', '0 4 * * *', 'cli-readback', '-p', root, '--tz', 'UTC'], { shell: { roots: [root] } }, io, {
-      list: () => { throw new Error('the schedules registry /state/schedules.json cannot be read'); },
+      list: () => { throw new Error('the schedule file /state/schedules.yaml cannot be read'); },
     });
     expect(out).toHaveLength(1);
     expect(out[0]).toContain('added');
@@ -411,6 +454,290 @@ test('a schedule add whose next-at read fails says so, never "never"', async () 
   } finally {
     process.exitCode = saved ?? 0;
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A temp project for a schedule's root, the two pipelines the CLI's commands name, and
+// the person's own schedule/state files wiped clean: every schedule test starts from none.
+// The agent and pipeline files it writes go into `written`, so `afterEach` takes them out
+// of the shared state directory.
+function writeScheduleFixtures(names: readonly string[]): void {
+  const agents = path.join(hostStateDir(), 'agents');
+  const definitions = path.join(hostStateDir(), 'pipelines');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.mkdirSync(definitions, { recursive: true });
+  if (names.includes('release-notes')) {
+    const agent = path.join(agents, 'release-notes.md');
+    const definition = path.join(definitions, 'release-notes.yaml');
+    fs.writeFileSync(agent, '---\ndescription: release notes\nauto: reads\nwrites: ask\nparams: version?\n---\nWrite the notes for version {{version}}.\n');
+    fs.writeFileSync(definition, 'description: release notes\nagent: release-notes\nargs:\n  version:\n    type: string\n    required: false\n');
+    written.push(agent, definition);
+  }
+  if (names.includes('nightly-check')) {
+    const agent = path.join(agents, 'nightly-check.md');
+    const definition = path.join(definitions, 'nightly-check.yaml');
+    fs.writeFileSync(agent, '---\ndescription: nightly check\nauto: reads\nwrites: ask\n---\nCheck the workspace.\n');
+    fs.writeFileSync(definition, 'description: nightly check\nagent: nightly-check\n');
+    written.push(agent, definition);
+  }
+}
+
+// The person's schedule lever in the settings file: every CLI test shares that one temp
+// file, so only the `schedules` key is cleared and nothing else in it is touched.
+function clearScheduleLever(): void {
+  const file = path.join(hostStateDir(), 'config.local.json');
+  if (!fs.existsSync(file)) return;
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  if (!('schedules' in saved)) return;
+  delete saved.schedules;
+  if (Object.keys(saved).length) fs.writeFileSync(file, JSON.stringify(saved));
+  else fs.rmSync(file, { force: true });
+}
+
+function clearScheduleState(): void {
+  fs.rmSync(schedulesFilePath(), { force: true });
+  fs.rmSync(scheduleStatePath(), { force: true });
+  clearScheduleLever();
+}
+
+// `schedule add` speaks the entry shape: the cron line and pipeline are positional, the
+// other two kinds take `--at` / `--every`, `--arg` fills the pipeline's arguments, and
+// the entry carries `catchUp: once` unless `--no-catch-up` says otherwise.
+test('schedule add writes the three kinds with their args and prints the added line', async () => {
+  clearScheduleState();
+  writeScheduleFixtures(['release-notes', 'nightly-check']);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-kinds-'));
+  const config = { shell: { roots: [root] } };
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const prevNow = pipelineClock.now;
+  pipelineClock.now = () => Date.parse('2026-05-01T00:00:00.000Z');
+  try {
+    await runSchedule(['add', '0 9 * * *', 'release-notes', '--arg', 'version=1.2.3'], config, io);
+    expect(err).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^schedule \S+ added/);
+    const cronId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(cronId).not.toBe('');
+    const cronEntry = readScheduleFiles().entries.find((e) => e.id === cronId);
+    expect(cronEntry).toMatchObject({
+      pipeline: 'release-notes', cron: '0 9 * * *', args: { version: '1.2.3' }, catchUp: 'once', enabled: true,
+    });
+    expect(cronEntry?.at).toBeUndefined();
+    expect(cronEntry?.every).toBeUndefined();
+    expect(typeof cronEntry?.timezone).toBe('string');
+
+    out.length = 0;
+    await runSchedule(['add', '--at', '2026-06-01T09:00:00+03:00', 'release-notes'], config, io);
+    expect(err).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^schedule \S+ added/);
+    const atId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(atId).not.toBe('');
+    const atEntry = readScheduleFiles().entries.find((e) => e.id === atId);
+    expect(atEntry).toMatchObject({ pipeline: 'release-notes', at: '2026-06-01T09:00:00+03:00', catchUp: 'once' });
+    expect(atEntry?.cron).toBeUndefined();
+    expect(atEntry?.every).toBeUndefined();
+
+    out.length = 0;
+    await runSchedule(['add', '--every', '1h', 'nightly-check'], config, io);
+    expect(err).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^schedule \S+ added/);
+    const everyId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(everyId).not.toBe('');
+    const everyEntry = readScheduleFiles().entries.find((e) => e.id === everyId);
+    expect(everyEntry).toMatchObject({ pipeline: 'nightly-check', every: '1h', catchUp: 'once' });
+    expect(everyEntry?.cron).toBeUndefined();
+    expect(everyEntry?.at).toBeUndefined();
+
+    // `--id`, `--dry-run` and `--no-catch-up` shape the entry; `--tz` rides it through.
+    out.length = 0;
+    await runSchedule(['add', '--every', '30m', '--id', 'digest-check', '--dry-run', '--no-catch-up', '--tz', 'UTC', 'nightly-check'], config, io);
+    expect(err).toEqual([]);
+    expect(out[0]).toMatch(/^schedule digest-check added/);
+    const shaped = readScheduleFiles().entries.find((e) => e.id === 'digest-check');
+    expect(shaped).toMatchObject({ pipeline: 'nightly-check', every: '30m', dryRun: true, timezone: 'UTC' });
+    expect(shaped?.catchUp).toBeUndefined();
+    expect(process.exitCode).toBe(saved ?? 0);
+  } finally {
+    pipelineClock.now = prevNow;
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+    clearScheduleState();
+  }
+});
+
+// The kind flags and their refusals: a bare wall `--at` defaults the entry's timezone, two
+// kinds on one entry refuse by name, a missing kind is usage, a bad `--id` refuses,
+// `--seed`/`--param` are unknown flags, and `--arg` splits on the first `=`.
+test('schedule add refuses bad kinds, ids and unknown flags, and defaults a wall time\'s zone', async () => {
+  clearScheduleState();
+  writeScheduleFixtures(['release-notes', 'nightly-check']);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-flags-'));
+  const config = { shell: { roots: [root] } };
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const prevNow = pipelineClock.now;
+  pipelineClock.now = () => Date.parse('2026-05-01T00:00:00.000Z');
+  try {
+    // A bare wall time reads on the machine's own zone, the same zone `parseEntryKind`
+    // requires for a wall time.
+    await runSchedule(['add', '--at', '2026-06-01 09:00', 'release-notes'], config, io);
+    expect(err).toEqual([]);
+    const wallId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(wallId).not.toBe('');
+    const wall = readScheduleFiles().entries.find((e) => e.id === wallId);
+    expect(wall?.at).toBe('2026-06-01 09:00');
+    expect(wall?.timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+
+    // `--arg` splits on the first `=`, so a value may hold one.
+    out.length = 0;
+    await runSchedule(['add', '--every', '1h', '--arg', 'version=1.2.3=beta', 'release-notes'], config, io);
+    expect(err).toEqual([]);
+    const argId = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(readScheduleFiles().entries.find((e) => e.id === argId)?.args).toEqual({ version: '1.2.3=beta' });
+
+    // Two kinds on one entry refuse by name.
+    out.length = 0;
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runSchedule(['add', '--at', '2026-06-01T09:00:00+03:00', '--every', '1h', 'nightly-check'], config, io);
+    expect(out).toEqual([]);
+    expect(err.join('\n')).toContain('more than one kind');
+    expect(process.exitCode).toBe(1);
+
+    // No kind at all: the line positional is missing, so usage refuses (exit 2).
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runSchedule(['add', 'release-notes'], config, io);
+    expect(err.join('\n')).toContain('Usage:');
+    expect(process.exitCode).toBe(2);
+
+    // A bad `--id` refuses in the add's own words.
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runSchedule(['add', '--every', '1h', '--id', 'bad id', 'nightly-check'], config, io);
+    expect(err.join('\n')).toContain('is not an id');
+    expect(process.exitCode).toBe(1);
+
+    // `--seed` and `--param` belong to no schedule flag: unknown flags, never ignored.
+    for (const flag of [['--seed', 'draft'], ['--param', 'version=1']]) {
+      err.length = 0;
+      process.exitCode = saved ?? 0;
+      await runSchedule(['add', '0 9 * * *', 'release-notes', ...flag], config, io);
+      expect(err.join('\n')).toContain(`unknown flag "${flag[0]}"`);
+      expect(process.exitCode).toBe(2);
+    }
+  } finally {
+    pipelineClock.now = prevNow;
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+    clearScheduleState();
+  }
+});
+
+// `schedule list` prints one row per entry: id, kind, pipeline, nextAt and off-by. A spent
+// one-shot reads `spent`, never `not planned`; an entry with no state yet reads `not
+// planned`; a blank off column leaves no gap before a broken reason.
+test('schedule list prints id, kind, pipeline, next and off-by columns', async () => {
+  clearScheduleState();
+  writeScheduleFixtures(['release-notes', 'nightly-check']);
+  const origin = { kind: 'person' as const, path: schedulesFilePath() };
+  writePersonEntries([
+    { id: 'digest', pipeline: 'release-notes', cron: '0 9 * * *', timezone: 'UTC', catchUp: 'once', enabled: true, origin },
+    { id: 'one-shot', pipeline: 'release-notes', at: '2026-06-01T09:00:00+03:00', catchUp: 'once', enabled: true, origin },
+    { id: 'waiting', pipeline: 'release-notes', at: '2026-06-02T09:00:00+03:00', catchUp: 'once', enabled: true, origin },
+    { id: 'ticker', pipeline: 'nightly-check', every: '1h', catchUp: 'once', enabled: true, origin },
+    { id: 'paused', pipeline: 'nightly-check', every: '3h', catchUp: 'once', enabled: true, origin },
+    { id: 'file-off', pipeline: 'nightly-check', every: '2h', catchUp: 'once', enabled: false, origin },
+    { id: 'missing', pipeline: 'no-such-pipeline', every: '4h', catchUp: 'once', enabled: true, origin },
+  ]);
+  writeScheduleState({
+    digest: { nextAt: '2026-12-31T06:00:00.000Z' },
+    'one-shot': { nextAt: null, spent: true },
+    ticker: { nextAt: '2026-12-31T00:00:00.000Z', anchorAt: '2026-12-30T00:00:00.000Z' },
+    paused: { nextAt: '2026-12-31T03:00:00.000Z' },
+    'file-off': { nextAt: '2026-12-31T02:00:00.000Z' },
+    missing: { nextAt: '2026-12-31T04:00:00.000Z' },
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-list-'));
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  try {
+    await runSchedule(['list'], { shell: { roots: [root] }, schedules: { disabled: ['paused'] } }, io);
+    expect(err).toEqual([]);
+    expect(out[0]).toBe('id  kind  pipeline  next  off-by');
+    expect(out.find((l) => l.startsWith('digest  '))).toBe('digest  0 9 * * *  release-notes  2026-12-31T06:00:00.000Z');
+    expect(out.find((l) => l.startsWith('one-shot  '))).toBe('one-shot  at 2026-06-01T09:00:00+03:00  release-notes  spent');
+    expect(out.find((l) => l.startsWith('waiting  '))).toBe('waiting  at 2026-06-02T09:00:00+03:00  release-notes  not planned');
+    expect(out.find((l) => l.startsWith('ticker  '))).toBe('ticker  every 1h  nightly-check  2026-12-31T00:00:00.000Z');
+    expect(out.find((l) => l.startsWith('paused  '))).toBe('paused  every 3h  nightly-check  2026-12-31T03:00:00.000Z  you');
+    expect(out.find((l) => l.startsWith('file-off  '))).toBe('file-off  every 2h  nightly-check  2026-12-31T02:00:00.000Z  file');
+    expect(out.find((l) => l.startsWith('missing  '))).toBe('missing  every 4h  no-such-pipeline  2026-12-31T04:00:00.000Z  broken: no pipeline named «no-such-pipeline»');
+    expect(process.exitCode).toBe(saved ?? 0);
+  } finally {
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+    clearScheduleState();
+  }
+});
+
+// Pausing and resuming call the brain's own verbs; with no daemon the same lever lands in
+// the person's settings file, and the printed line names the entry.
+test('schedule pause and resume call the client verbs and write the person\'s lever', async () => {
+  clearScheduleState();
+  writeScheduleFixtures(['release-notes']);
+  writePersonEntries([{
+    id: 'morning-digest', pipeline: 'release-notes', cron: '0 9 * * *', timezone: 'UTC', catchUp: 'once', enabled: true,
+    origin: { kind: 'person', path: schedulesFilePath() },
+  }]);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-lever-'));
+  const config: Record<string, unknown> = { shell: { roots: [root] } };
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const calls: string[] = [];
+  const client = {
+    schedulePause: async (id: string) => { calls.push(`pause:${id}`); return { ok: true as const }; },
+    scheduleResume: async (id: string) => { calls.push(`resume:${id}`); return { ok: true as const }; },
+  };
+  try {
+    await runSchedule(['pause', 'morning-digest'], config, io, { client });
+    expect(err).toEqual([]);
+    expect(out).toEqual(['schedule morning-digest paused']);
+    out.length = 0;
+    await runSchedule(['resume', 'morning-digest'], config, io, { client });
+    expect(err).toEqual([]);
+    expect(out).toEqual(['schedule morning-digest resumed']);
+    expect(calls).toEqual(['pause:morning-digest', 'resume:morning-digest']);
+
+    // No daemon and no injected client: the same lever lands in the person's own settings.
+    out.length = 0;
+    clearScheduleLever();
+    await runSchedule(['pause', 'morning-digest'], config, io);
+    expect(err).toEqual([]);
+    expect(out).toEqual(['schedule morning-digest paused']);
+    const savedSettings = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as { schedules?: { disabled?: string[] } };
+    expect(savedSettings.schedules?.disabled).toEqual(['morning-digest']);
+    out.length = 0;
+    await runSchedule(['resume', 'morning-digest'], config, io);
+    expect(err).toEqual([]);
+    expect(out).toEqual(['schedule morning-digest resumed']);
+    const after = JSON.parse(fs.readFileSync(path.join(hostStateDir(), 'config.local.json'), 'utf8')) as { schedules?: { disabled?: string[] } };
+    expect(after.schedules?.disabled).toEqual([]);
+    expect(process.exitCode).toBe(saved ?? 0);
+  } finally {
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+    clearScheduleState();
   }
 });
 

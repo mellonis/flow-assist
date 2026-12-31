@@ -13,7 +13,7 @@
 // keeps no history.
 
 import type { ServerManager, ServerView } from './servers.ts';
-import { inSeconds, toolName, type ServerSpec } from './index.ts';
+import { extensionsSuffix, inSeconds, toolName, type ServerSpec } from './index.ts';
 
 type Services = {
   setConfig?: (key: string, value: unknown, opts?: { session?: boolean }) => { ok: boolean; error?: string; value?: unknown };
@@ -77,10 +77,16 @@ export function stateText(v: ServerView, now: number): string {
 
 export function serverRow(v: ServerView, now: number) {
   const readOnly = v.state === 'connected' && v.readOnly ? ` · ${v.readOnly} read-only` : '';
+  // The version and the extensions describe a connection that answered: a server that is
+  // gone, off or still starting draws none of them, though its entry may still carry the
+  // last answer's.
+  const spoke = v.state === 'connected' ? `${v.protocolVersion ? ` · ${v.protocolVersion}` : ''}${extensionsSuffix(v, ' · ')}` : '';
   return {
     id: v.name,
     text: v.name,
-    detail: `${v.transport} · ${stateText(v, now)}${readOnly}`,
+    // The version and the extensions a connection supports ride the same ` · ` family
+    // the rest of the row is built from.
+    detail: `${v.transport} · ${stateText(v, now)}${readOnly}${spoke}`,
     ...(v.state === 'connected' ? { tone: 'ok' as const } : v.state === 'failed' ? { tone: 'error' as const } : {}),
   };
 }

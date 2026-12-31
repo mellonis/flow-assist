@@ -48,7 +48,7 @@ export type FindScopesInput = FindAgentsInput;
 // A built-in scope as a found one: a marker — the resolver reads `global` and `bare` by
 // their names, never by their fields.
 export function builtinScope(name: 'global' | 'bare'): FoundScope {
-  return { name, id: name, include: [], exclude: [], tools: null, skills: null, drop: null, auto: null, writes: null, path: '', source: { kind: 'builtin' }, hash: '' };
+  return { name, id: name, include: [], exclude: [], tools: null, skills: null, preload: [], drop: null, auto: null, writes: null, path: '', source: { kind: 'builtin' }, hash: '' };
 }
 
 export function findScopes({ config, cwd, plugins = [], personDir = path.join(hostStateDir(), 'scopes') }: FindScopesInput): FoundScopes {

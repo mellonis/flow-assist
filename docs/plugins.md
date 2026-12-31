@@ -80,6 +80,43 @@ skills are found only while the plugin is installed, enabled and trusted, and th
 of their own: trusting a plugin trusts its skills, and a plugin linked to a development checkout
 changes its skills without a new trust.
 
+### Skills a plugin serves
+
+A plugin may also serve skills of its own — a set a server it talks to gives it, or one
+it builds at runtime — through the `skills` hook of its shape. The host calls the hook
+whenever it reads the skill list (the turn's list at its first request, a `/skill`
+listing, a `skill` tool call), so the hook answers at once from what the plugin already
+holds and never blocks; a slow answer belongs behind `ready`, not in the hook.
+
+```ts
+skills: () => [{
+  id: 'mcp/notes/notes-style',            // mcp/<server>/<skill-path>
+  name: 'notes-style',                    // the display name (frontmatter `name`)
+  description: 'How to write a note',     // one line
+  path: 'notes://notes-style/SKILL.md',   // the SKILL.md resource URI
+  hash: '4308e0dc…',                      // sha256 over the listing's resource list
+  filePaths: ['SKILL.md'],                // paths under the skill's root, SKILL.md first
+  read: async (file) => ({ ok: true, text: '…' }), // its text, or why it cannot be read
+}],
+```
+
+The id is the whole identity: `mcp/<server>/<skill-path>`, three segments or more, each
+`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, and the host reads the server from the id's second
+segment (the skill's `source` is that server). The host offers an entry only when its id
+has that form and it carries a non-empty `name`, `path` and `hash`, a string
+`description`, at least one `filePaths` entry and a `read` function; anything else is
+dropped, with a log line naming the plugin and the id (said once per plugin in the app).
+The first plugin to serve an id keeps it; a later plugin's same id is dropped and said so.
+`filePaths` names the files under the skill's root, `SKILL.md` first, and `read(file)`
+answers `{ ok: true, text }` with that file's text (`SKILL.md` when no file is named) or
+`{ ok: false, message }` saying why it cannot be read.
+
+A served skill is listed only once the person approved it: its trust record is its own
+(`skill:mcp:<server>:<uri>`, held against the listing's `hash`), and trusting the plugin
+never covers what it serves. A served skill is never preloaded — it is loaded on demand,
+with the `skill` tool or `/skill`. An older host never calls the hook and the plugin
+still runs; the hook is an optional field of the shape, so `hostApi` stays 4.
+
 ### Scopes
 
 A manifest may also list `scopes` — paths of scope files inside the plugin's directory, each
@@ -97,8 +134,15 @@ is not offered. The files are found only while the plugin is installed, enabled 
 trusted, and they need no trust of their own: trusting a plugin trusts its scopes, and a
 plugin linked to a development checkout changes its scopes without a new trust.
 
+A plugin's scope file may name the skills it preloads with `skills-list: notes/ticket`
+(comma-separated, each `<plugin>/<name>` with a required slash): under the scope's `preload`
+mode the host loads them into the run's first message, and an agent file using the scope
+needs no `skills:` of its own. An older host that does not know the key refuses the file as
+`unknown key "skills-list"` naming the keys it accepts, so the scope is not offered; a plugin
+has no way to check that the host understands it — it sees only `host.hostApi`, which stays 4.
+
 A plugin never controls composition: a person's scope includes a plugin's scope only
-explicitly, by name (`include: [notes/base]`). `scopes` is additive — `hostApi` stays 4, an
+explicitly, by name (`include: notes/base`). `scopes` is additive — `hostApi` stays 4, an
 older host ignores the field, and a plugin that relies on it may check that the host offers
 its scope.
 
@@ -110,6 +154,28 @@ your screens, keys and commands stay until the app restarts, so nothing of yours
 to handle being disabled. A plugin in another language may be restarted there: the host
 says `shutdown`, closes its transport and starts it again, and a new `hello` follows. `hostApi` and `flowtty` say what the plugin is built for —
 see [Compatibility](#compatibility).
+
+### Pipelines
+
+A manifest may also list `pipelines` — paths of pipeline definition files inside the
+plugin's directory, each a YAML document naming an agent file, its typed arguments and
+which plugins may start it (`docs/usage.md`, "Pipelines that run themselves"):
+
+```json
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "pipelines": ["pipelines/release.yaml"] }
+```
+
+A plugin's pipeline is named `<plugin>/<name>` (`notes/release`, `run('notes/release', …)`):
+the plugin's name is part of the name, so it shadows and is shadowed by neither a project's
+nor the person's definition. A path that leaves the plugin's directory (a link out
+included), a duplicate name or a `pipelines` value that is not a list of paths is shown as
+an error by `/pipeline` and the definition is not offered; a broken definition's file — a
+parse or definition error — is listed with its reason and no door starts it. The
+definitions are found only while the plugin is installed, enabled and trusted, and they
+need no trust of their own: trusting a plugin trusts its pipelines. `pipelines` is
+additive — `hostApi` stays 4, an older host ignores the field, and a plugin that relies on
+it checks that the host offers its pipeline door (`host.services.pipelines.run` and
+`.canRun`, below).
 
 ## Where the halves run
 
@@ -227,6 +293,14 @@ is there before you call, as with `pipelines`:
   and answering with its own unsubscribe. The delivery is per plugin and per app: one
   plugin never hears another's bus, and every attached app hears its own copy.
 
+One reading of a `payload` is the host's own: the trigger engine reads an event's payload as
+`{ captures, dryRun?, eventId? }` — `captures` an object of scalars (strings, numbers and
+booleans) matched by a trigger rule's captures, `dryRun: true` a rehearsal, and `eventId` a
+non-empty string of at most 200 characters appended to the dedupe claim (`:<eventId>`): two
+events with the same captures and different ids start two runs, while the same id twice starts
+one. A bad `eventId` is dropped with one log line and the event runs without it. The rule's
+own binding is docs/usage.md's "The trigger binding".
+
 The `log` kind is the delivery a person reads: every app that hears a `log`-kind event
 puts a line of it in ITS log — `[<plugin>] <text>`, with `text` read from `payload.text` —
 so a report reaches the log of every TUI that is up. The other kinds are for a screen:
@@ -314,6 +388,10 @@ export default function buildNotesPlugin({ config, make, z, modelMaySet, modelMa
   the key only when it starts, and every `config set` of it then says so. Use these
   registries, never ones of your own: a mark is looked up by its node in the host's.
 - `make` fills in what the host owns — the name, the config slice, the keys.
+- `skills` serves the skills the plugin holds now to the host's registry: a function
+  asked whenever the host reads the skill list, never blocking. The example serves one,
+  `mcp/notes/notes-style`, whose `read()` answers the note-taking guidance
+  ([Skills a plugin serves](#skills-a-plugin-serves)).
 - The builder may be `async`, and the app waits for it before it draws: keep it
   short. **A plugin that waits on someone** — a server it connects to, a process it
   starts — returns at once and says so with `ready`, a promise on the plugin object
@@ -626,6 +704,19 @@ info)`, which returns (a promise of) `true` for yes; a write runs only on that y
 and `info.input` / `info.inputId` name the earlier call whose result the call takes as
 its input.
 
+`host.services.pluginSkills()` answers the skills the loaded plugins serve, collected
+under the same filter as agent files: loaded from a directory, not built in, not disabled
+in this run, not waiting for the person's trust. Each entry is the `PluginSkill` a plugin
+answered in its `skills` hook ([Skills a plugin serves](#skills-a-plugin-serves)); a hook
+or entry that fails is logged in one line naming the plugin. A host without it has no member —
+check it is there before use, as with `Tabs` and `stringWidth`.
+
+`host.services.pluginStateDir()` answers the plugin's own directory under the host's
+state directory (`<hostStateDir()>/plugins/<plugin name>`), and makes it on the call: the
+place for state a plugin keeps for itself — a cursor, a cache — never the person's files.
+It is bound per plugin, so two plugins never share a directory. A host without it answers
+`undefined` — check it is there before use, as with `Tabs` and `stringWidth`.
+
 A JS plugin runs in the host's own process, with the host's full rights, so the host
 takes its `confirmWrite` as the person's answer: its yes runs any write — `config_set`
 and the host's shell included, with none of the exceptions the chat's auto mode keeps.
@@ -802,6 +893,43 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   Check that the member is there, as with `launch`: the client half and an older host have
   no `trigger`. A `key`/`dedupeKey` is durable and should carry no secret — the dedupe
   registry keeps it in clear by design, so name an occurrence, never a credential.
+- `host.services.pipelines.run(pipeline, args, opts)` runs a named pipeline through the
+  same door a person's `/pipeline run` and a schedule use — the **brain half's**. The
+  definition's `args` type your arguments, its `allow` list decides whether your plugin may
+  start it (`not-allowed` in the door's own words), and an agent file the person has not
+  trusted is refused by name: only the person's own start records trust. A plugin's run
+  carries its own lane (`plugin:<your name>`) and its source is your plugin's call, never an
+  event or the person's word. `opts.dryRun` marks a rehearsal (the run carries the rehearsal
+  fact and the ledger row says `dryRun: true`); `opts.dedupeKey` names the occurrence —
+  absent, the key is a hash over the pipeline and its bound arguments, so the same work
+  runs once — and a `dedupeKey` is durable and should carry no secret (the dedupe registry
+  keeps it in clear by design); `opts.project` is where the run starts, and absent the run
+  has no project.
+  The answer is `{ ok: true, sessionId }` or `{ ok: false, reason, message }` with the
+  door's reason (`not-found`, `not-allowed`, `disabled`, `agent-not-found`, `invalid-args`,
+  `cap-reached`) and its words. Check that the member is there before you call it: an older
+  host and the client half have no `run`.
+
+  ```ts
+  const run = host.services.pipelines?.run;
+  if (!run) return;                                   // an older host: no pipeline door
+  const out = await run('release-notes', { version: '1.2.3' }, { project: '/path/to/repo', dryRun: false });
+  if (!out.ok) host.services.chatNote?.(`not started: ${out.message}`);
+  else host.services.pushLog(`pipeline started: ${out.sessionId}`);
+  ```
+
+- `host.services.pipelines.canRun(pipeline, opts)` answers whether that run may start
+  now, without starting it: `{ ok: true }` or `{ ok: false, reason, message }` with the
+  door's reasons (`not-found`, `not-allowed`, `disabled`, `agent-not-found`,
+  `cap-reached` — it never answers `invalid-args`, which only a run's bound arguments
+  produce), and `opts.project` where the run would start. Ask it when your screen wants
+  to say why nothing started — `not-allowed` names the `allow` list, `disabled` names the
+  lever, `cap-reached` the full lane. Check it is there the same way: an older host and
+  the client half have no `canRun`.
+
+  `run` and `canRun` are additive beside `launch` and `trigger`: `HOST_API` stays 4, an
+  older host ignores `manifest.pipelines` and has neither member, so a plugin checks each
+  member is there before it uses it.
 - `host.services.pushPluginEvent(event)`, `listenerCount()` and `onListenersChange(cb)`
   are the plugin-event bus's brain side — fire one event at every attached app, say how
   many are listening, be told when that number moves ("One half telling the other:
@@ -1548,6 +1676,10 @@ give up that host's own attempts until some other host's restart revives the ser
     chat's head strip can open for the person, `screen` being the key `host.open` takes
     and `params` an optional plain object of strings. It is never sent to the model: a
     handle the host cannot read is dropped, and the item stays.
+  - **The current row**: an item may carry `current: true` — this is what the person is
+    looking at now (a canvas the side shows, the letter open in a mailbox). The chat's
+    head strip marks that row; without one it falls back to the last row a click opened
+    and then to the first focusable one. Never sent to the model, like `focus`.
   - **It is data.** A title, a description, a comment — someone else wrote them, and the
     model is told not to follow them. Put there what helps answer the person (what is
     selected, what the filter is, the first lines of what is open), not secrets.

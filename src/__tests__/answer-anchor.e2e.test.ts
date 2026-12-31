@@ -18,17 +18,18 @@ const turnOver = (ui: { backend: { lastFrame: string } }) =>
 const items = (prefix: string, from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `- ${prefix} ${String(from + i).padStart(2, '0')}`).join('\n');
 
-// 28 terminal rows leave the chat's conversation 19 rows — the frame's borders and
-// padding, the "where it is" note and the rows around the field take the rest. The
+// 29 terminal rows leave the chat's conversation 19 rows of it readable — the frame's
+// borders and padding, the "where it is" note with the blank row under it, and the rows
+// around the field take the rest. The
 // field's strip draws its own rows (`◆` a waiting inbox item, `⏎` a queued line) above
 // the field, one row each out of what the list is given.
-const ROWS = 28;
+const ROWS = 29;
 
 const CONVERSATION_ROWS = 19;
 
 // The conversation's lines, top to bottom: under the frame's top border and its
-// padding row and the where note, above the status or hint line, the field and the rows
-// around them.
+// padding row, the where note and the blank row under it, above the status or hint
+// line, the field and the rows around them.
 function conversation(frame: string): string[] {
   const lines = frame.split('\n');
   const top = lines.findIndex((l) => l.includes('╭'));
@@ -38,8 +39,8 @@ function conversation(frame: string): string[] {
   const row = (l: string) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd();
   // A strip row drawn above the field takes a row from the list.
   let end = bottom - 5;
-  while (end > top + 3 && /^[◆⏎]/.test(row(lines[end] ?? '').trimStart())) end--;
-  const rows = lines.slice(top + 3, end).map(row);
+  while (end > top + 4 && /^[◆⏎]/.test(row(lines[end] ?? '').trimStart())) end--;
+  const rows = lines.slice(top + 4, end).map(row);
   expect(rows.length).toBeGreaterThan(0);
   expect(rows.length).toBeLessThanOrEqual(CONVERSATION_ROWS);
   return rows;
@@ -422,7 +423,7 @@ test('a click on the pin lands on the pin, and the row under it is left alone', 
   // A click on the caption lands on the pin and reads no row: the fold under it is
   // left folded, and the screen does not change at all.
   const lines = before.split('\n');
-  const y = lines.findIndex((l) => l.includes('╭')) + 3;
+  const y = lines.findIndex((l) => l.includes('╭')) + 4;
   const x = lines[y]!.indexOf('❯');
   ui.backend.mouse('down', x, y);
   ui.backend.mouse('up', x, y);
@@ -584,7 +585,7 @@ test('a click where the pin just was lands on the row under it', async () => {
   // The click lands on the row under where the pin stood: the fold opens and the job's
   // output shows.
   const lines = ui.backend.lastFrame.split('\n');
-  const y = lines.findIndex((l) => l.includes('╭')) + 3;
+  const y = lines.findIndex((l) => l.includes('╭')) + 4;
   const x = lines[y]!.indexOf('sh-1');
   ui.backend.mouse('down', x, y);
   ui.backend.mouse('up', x, y);

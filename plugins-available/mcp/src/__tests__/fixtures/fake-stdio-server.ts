@@ -11,6 +11,10 @@
 //   --slow-call    answer tools/call after 300 ms
 //   --ignore-eof   keep running when stdin closes (a server that only a signal stops —
 //                  so a test can tell our kill from the pipe closing on its own)
+//   --modern       speak the modern era: answer `server/discover` with the version list,
+//                  the extensions advertised and the `_meta` the client sent echoed back
+//                  in `instructions` (a stdio server has no headers, so that is where a
+//                  test reads what the client put in its params)
 //
 // It prints its pid to stderr on start, so a test can see it there too.
 
@@ -30,9 +34,19 @@ function send(msg: unknown) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
+// The version this fake speaks as a modern server (`PROTOCOL_MODERN` in the plugin).
+const MODERN_VERSION = '2026-07-28';
+
 function answer(msg: { id?: number; method?: string; params?: any }) {
   if (msg.id === undefined) return; // a notification
-  if (msg.method === 'initialize') {
+  if (msg.method === 'server/discover' && modes.has('--modern')) {
+    send({ jsonrpc: '2.0', id: msg.id, result: {
+      supportedVersions: [MODERN_VERSION],
+      capabilities: { tools: {}, extensions: { 'io.modelcontextprotocol/skills': {} } },
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'Safari', version: '1.0.0' } },
+      instructions: JSON.stringify(msg.params?._meta ?? {}),
+    } });
+  } else if (msg.method === 'initialize') {
     send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: msg.params?.protocolVersion, serverInfo: { name: 'Safari', version: '1.0.0' }, capabilities: { tools: {} } } });
   } else if (msg.method === 'tools/list') {
     send({ jsonrpc: '2.0', id: msg.id, result: { tools } });

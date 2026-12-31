@@ -33,6 +33,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import { installMemoryTelemetry } from '../assistant/memory-telemetry.js';
 import { usageReply } from '../assistant/usage-command.js';
 import { collectContext, type ContextItem } from '../assistant/screen-context.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
@@ -40,12 +41,17 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import type { ResolvedScope } from '../assistant/scope-resolve.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
+import { pluginSkillsOf } from '../assistant/plugin-skills.js';
 import { setupBrainPlugins } from './brain-plugins.js';
+import { canRunPipeline, runPipeline, type PipelineCaller } from '../assistant/pipeline-door.js';
+import { fireTrigger, TRIGGER_PIPELINE_DISABLED, TRIGGER_RULE_REFUSED } from '../assistant/trigger-engine.js';
+import { migrateSchedulesRegistry, registryMigrationDue } from '../assistant/schedule-migrate.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
+import { createSnapshotPush } from './snapshot-push.js';
 import { busyFacts, workInFlight } from './busy-work.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
@@ -55,7 +61,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillLoadOutcome, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineRunOptions, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillLoadOutcome, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -97,6 +103,14 @@ const SETTLE_MAX_MS = 1_000;
 // first interval after it, and a slept window is covered on the start's first tick.
 const SCHEDULE_TICK_MS = 30_000;
 
+// How many bytes of undelivered pushes one peer may have queued before its snapshot
+// pushes are dropped rather than queued: past this the peer has stopped reading (a client
+// pinned on a big heap), and keeping a whole copy of the read side for it on every
+// movement is what turns one slow client into a daemon that eats the machine. One fresh
+// frame goes out when the queue drains. Events and replies are always queued: a snapshot
+// is the whole state rebuilt from nothing, so the next one stands for every one dropped.
+export const PEER_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
+
 // Where the daemon listens: the host state dir's own file, resolved on every call (under
 // `bun test` a temp dir of the process, never the person's).
 export const daemonSocketPath = (stateDir: string = hostStateDir()): string => path.join(stateDir, DAEMON_SOCKET);
@@ -120,6 +134,9 @@ export interface ServeDeps {
 // frame does, and absence means this daemon's own.
 interface Peer {
   send(line: string): void;
+  // A snapshot push: the whole read side. Dropped for a peer whose queue is past
+  // `PEER_QUEUE_MAX_BYTES`, with one fresh frame sent when it catches up.
+  sendSnapshot(line: string): void;
   reply(line: string): void;
   close(): void;
   greeted: boolean;
@@ -221,6 +238,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       disabled: new Set(),
       untrusted: [],
     });
+    // The skills the loaded plugins serve, under the same filter: the brain is where a
+    // `brainOnly` plugin like `mcp` runs, so its skills are read here (docs/plugins.md,
+    // "Skills a plugin serves"). A failed hook or entry is one log line naming the plugin.
+    (daemonServices as Record<string, unknown>).pluginSkills = () => pluginSkillsOf(plugins, {
+      builtins: BUILTIN_PLUGINS,
+      disabled: new Set(),
+      untrusted: [],
+    }, (p, why) => services.pushLog(`[${p}] skills failed: ${why}`));
     // A settings file changed outside the host is asked about in the chat before it is
     // applied: the daemon is the process that owns the file and the turns, so the guard
     // is armed here (`serve` starts it from `main`).
@@ -260,13 +285,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // a plugin's launch or trigger is refused by name.
     let stopping = false;
     const stopped = (): { refused: string } => ({ refused: 'the daemon is stopping' });
-    // The peers this daemon writes to, and the one fanout every push goes out through: a
-    // frame goes to the peers that asked for its kind. Declared before the plugins' brain
-    // setup below, so a plugin's `setup` can fire an event or count its listeners.
+    // The peers this daemon writes to. Declared before the plugins' brain setup below, so
+    // a plugin's `setup` can fire an event or count its listeners.
     const peers = new Set<Peer>();
+    // The event fanout: a push goes to the peers that asked for events. The snapshot
+    // fanout is its own (`snapshotPush` below) — it builds its line once, per window, and
+    // gives it to the peers that asked for the read side (`sendSnapshotLine`).
     const broadcast = (frame: WirePush): void => {
       const line = JSON.stringify(frame);
-      for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
+      for (const peer of peers) if (peer.wants.events) peer.send(line);
+    };
+    const sendSnapshotLine = (line: string): void => {
+      for (const peer of peers) if (peer.wants.snapshot) peer.sendSnapshot(line);
     };
     // The plugin-event bus (docs/plugins.md, "One half telling the other: `pluginEvent`"):
     // a plugin's brain half fires one event and every attached app hears it — pushed as a
@@ -291,6 +321,27 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         try { cb(n); } catch { /* a watcher is never fatal */ }
       }
     };
+    // A rule the trigger engine refuses is said once per (plugin, rule): a plugin pushing
+    // the same bad rule in a loop says it once, not on every event. The pair is the full
+    // plugin name and the full rule — never the clipped line the log prints — so two long
+    // rules sharing a prefix each say their own refusal, and past its cap the set starts
+    // over rather than grow without bound. A note about a disabled pipeline is held the
+    // same way, keyed by the plugin and the whole line (rule and pipeline), so each
+    // disabled pipeline bound to a rule says its note once. Other engine lines — a dropped
+    // capture, a failed claim release — pass through every time, redacted as every line
+    // leaving the daemon is.
+    const SAID_REFUSALS_MAX = 256;
+    const saidTriggerRefusals = new Set<string>();
+    const saidRefusal = (plugin: string, rule: string): boolean => {
+      const key = `${plugin}\u0000${rule}`;
+      if (saidTriggerRefusals.has(key)) return true;
+      if (saidTriggerRefusals.size >= SAID_REFUSALS_MAX) saidTriggerRefusals.clear();
+      saidTriggerRefusals.add(key);
+      return false;
+    };
+    const triggerLog = (line: string): void => {
+      (daemonServices.pushLog as ((line: string) => void) | undefined)?.(redactSecrets(line));
+    };
     const pushPluginEvent = (event: StampedPluginEvent): void => {
       broadcast({
         push: 'event',
@@ -302,6 +353,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           at: Date.now(),
         }),
       });
+      // The event starts the pipelines the person's config binds to its rule: the rule
+      // rides the event's kind, the captures its payload. The fanout above stands whatever
+      // the rule says — an event with no binding still reaches every attached app.
+      const log = (line: string): void => {
+        if (line.startsWith(TRIGGER_RULE_REFUSED) && saidRefusal(event.plugin, event.kind)) return;
+        if (line.startsWith(TRIGGER_PIPELINE_DISABLED) && saidRefusal(event.plugin, line)) return;
+        triggerLog(line);
+      };
+      const host = { ...hub!.pipelineDoor(), log };
+      void fireTrigger(host, { plugin: event.plugin, rule: event.kind, payload: event.payload })
+        .catch((e: unknown) => {
+          triggerLog(`[${event.plugin}] the trigger for rule «${event.kind}» failed: ${e instanceof Error ? e.message : String(e)}`);
+        });
     };
     const onListenersChange = (cb: (count: number) => void): (() => void) => {
       listenerWatchers.add(cb);
@@ -319,6 +383,28 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       plugins,
       launchPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineLaunch(spec)),
       triggerPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineTrigger(spec)),
+      // A brain-half plugin's run of a named pipeline goes through the same door the
+      // person's and a schedule's do, with the plugin as the caller: `allow` is checked
+      // against the plugin's own name and only the person's start records trust. `opts`
+      // carries the rehearsal flag, the occurrence's dedupe key and the project the run
+      // starts in; `project` names the project `canRun` asks about.
+      runPipeline: (plugin, name, args, opts) => {
+        // A record the door can read: a non-object `args` or `opts` from a plugin is
+        // coerced rather than reaching the door as anything else.
+        const a = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+        const o = (opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {}) as { dryRun?: boolean; dedupeKey?: string; project?: string };
+        const project = typeof o.project === 'string' ? o.project : undefined;
+        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(project !== undefined ? { project } : {}) };
+        return runPipeline(hub!.pipelineDoor(project), caller, name, a, {
+          ...(o.dryRun ? { dryRun: true } : {}),
+          ...(typeof o.dedupeKey === 'string' ? { dedupeKey: o.dedupeKey } : {}),
+        });
+      },
+      canRunPipeline: (plugin, name, project) => {
+        const p = typeof project === 'string' ? project : undefined;
+        const caller: PipelineCaller = { kind: 'plugin', name: plugin, ...(p !== undefined ? { project: p } : {}) };
+        return canRunPipeline(hub!.pipelineDoor(p), caller, name);
+      },
       pushPluginEvent,
       listenerCount: listeningCount,
       onListenersChange,
@@ -372,7 +458,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
     // Every channel the socket carries leaves this process: a secret is taken out before
     // it is written, `rows`, `turn-end` and `toast` alike (R17).
-    hub.subscribe(() => broadcast({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) }));
+    // The read side lands coalesced (`src/server/snapshot-push.ts`): a streaming turn
+    // moves many times a second, and one snapshot is the whole state of every
+    // conversation.
+    const snapshotPush = createSnapshotPush({
+      build: () => JSON.stringify({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) } satisfies WirePush),
+      send: sendSnapshotLine,
+    });
+    hub.subscribe(() => snapshotPush.push());
     hub.events((ev) => broadcast({ push: 'event', event: redactDeep(ev) }));
 
     // The client draws the plugins' screens; the brain validates and asks it, and the
@@ -461,6 +554,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
 
     const answer = (peer: Peer, n: number, body: Record<string, unknown> = {}): void => {
+      // A movement the request made waits at the end of the push window (`snapshotPush`):
+      // write it now, so it stands before this reply on the wire and a client reading its
+      // read side right after the answer sees what the verb did.
+      snapshotPush.flush();
       peer.reply(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
     };
     const refuse = (peer: Peer, n: number, error: string, extra: Record<string, unknown> = {}): void => {
@@ -639,14 +736,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
     // A pipeline's launch: the agent file, the project, the work's own key and the source
     // that asked for it. A field of the wrong kind is refused by name, never handed to the
-    // brain as half a spec. The source is the caller's CLAIM — a person, a schedule slot
-    // or a plugin's event; a same-user process can forge it, and the run's rows carry
-    // `origin: pipeline` so no reader takes them for the person's words.
+    // brain as half a spec. The source is the caller's CLAIM — a person, a schedule slot, a
+    // plugin's event or a plugin's own call; a same-user process can forge it, and the
+    // run's rows carry `origin: pipeline` so no reader takes them for the person's words.
+    // The project is optional: absent, the run starts in the shell's default directory.
     const pipelineSpec = (raw: unknown): PipelineLaunchSpec | string => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'pipelineLaunch: the spec is required';
       const s = raw as Record<string, unknown>;
       if (typeof s.agentFile !== 'string' || !s.agentFile.trim()) return 'pipelineLaunch: an agent file is required';
-      if (typeof s.project !== 'string' || !s.project.trim()) return 'pipelineLaunch: bad project — a project directory is required';
+      if (s.project !== undefined && (typeof s.project !== 'string' || !s.project.trim())) return 'pipelineLaunch: a project must be a directory path';
       if (typeof s.dedupeKey !== 'string' || !s.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
       const rawSource = s.source;
       if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource)) return 'pipelineLaunch: a source is required';
@@ -655,8 +753,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (source.kind === 'person') kind = { kind: 'person' };
       else if (source.kind === 'schedule' && typeof source.id === 'string' && source.id.trim()) kind = { kind: 'schedule', id: source.id };
       else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
-      else return 'pipelineLaunch: source must be person, a schedule with an id, or an event with a plugin and a key';
-      const spec: PipelineLaunchSpec = { agentFile: s.agentFile, project: s.project, dedupeKey: s.dedupeKey, source: kind };
+      else if (source.kind === 'plugin' && typeof source.plugin === 'string' && source.plugin.trim()) kind = { kind: 'plugin', plugin: source.plugin };
+      else return 'pipelineLaunch: source must be person, a schedule with an id, an event with a plugin and a key, or a plugin call with a plugin';
+      const spec: PipelineLaunchSpec = { agentFile: s.agentFile, dedupeKey: s.dedupeKey, source: kind };
+      if (s.project !== undefined) spec.project = s.project as string;
+      if (s.pipeline !== undefined) {
+        if (typeof s.pipeline !== 'string' || !s.pipeline.trim()) return 'pipelineLaunch: pipeline must be non-empty text';
+        spec.pipeline = s.pipeline;
+      }
+      if (s.dryRun !== undefined) {
+        if (typeof s.dryRun !== 'boolean') return 'pipelineLaunch: dryRun must be true or false';
+        spec.dryRun = s.dryRun;
+      }
       if (s.params !== undefined) {
         if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params)) return 'pipelineLaunch: params must be an object of names and text values';
         const params: Record<string, string> = {};
@@ -701,7 +809,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (source.kind === 'person') kind = { kind: 'person' };
       else if (source.kind === 'schedule' && typeof source.id === 'string' && source.id.trim()) kind = { kind: 'schedule', id: source.id };
       else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
-      else return 'pipelineTrigger: source must be person, a schedule with an id, or an event with a plugin and a key';
+      else if (source.kind === 'plugin' && typeof source.plugin === 'string' && source.plugin.trim()) kind = { kind: 'plugin', plugin: source.plugin };
+      else return 'pipelineTrigger: source must be person, a schedule with an id, an event with a plugin and a key, or a plugin call with a plugin';
       const spec: PipelineTriggerSpec = { dedupeKey: s.dedupeKey, source: kind };
       if (s.facts !== undefined) {
         if (!Array.isArray(s.facts)) return 'pipelineTrigger: facts must be a list';
@@ -716,34 +825,40 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       return spec;
     };
-    // A schedule's shape: the line, its zone, the agent file and project, and whether it
-    // fires. A field of the wrong kind or an empty word is refused by name — a schedule
-    // that half-exists would fire a run nobody described.
+    // A schedule entry's shape: the pipeline it names, one of cron, at or every, and the
+    // optional fields around them. A field of the wrong kind or an empty word is refused
+    // by name — an entry that half-exists would fire a run nobody described.
     const scheduleSpec = (raw: unknown): ScheduleSpec | string => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'scheduleAdd: the schedule spec is required';
       const s = raw as Record<string, unknown>;
-      for (const [key, what] of [['line', 'a schedule line'], ['tz', 'a time zone'], ['agentFile', 'an agent file'], ['project', 'a project directory']] as const) {
-        if (typeof s[key] !== 'string' || !(s[key] as string).trim()) return `scheduleAdd: ${what} is required`;
+      if (typeof s.pipeline !== 'string' || !s.pipeline.trim()) return 'scheduleAdd: a pipeline name is required';
+      for (const [key, what] of [['cron', 'a cron line'], ['at', 'a moment'], ['every', 'an interval'], ['timezone', 'a time zone'], ['project', 'a project directory'], ['id', 'an id']] as const) {
+        if (s[key] !== undefined && (typeof s[key] !== 'string' || !(s[key] as string).trim())) return `scheduleAdd: ${what} must be non-empty text`;
       }
-      if (typeof s.enabled !== 'boolean') return 'scheduleAdd: enabled must be true or false';
-      if (s.draftSeed !== undefined && typeof s.draftSeed !== 'string') return 'scheduleAdd: the draft seed must be text';
-      let params: Record<string, string> | undefined;
-      if (s.params !== undefined) {
-        if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params)) return 'scheduleAdd: params must be an object of names and text values';
-        params = {};
-        for (const [name, value] of Object.entries(s.params as Record<string, unknown>)) {
-          if (typeof value !== 'string') return `scheduleAdd: params.${name} must be text`;
-          params[name] = value;
+      if (s.enabled !== undefined && typeof s.enabled !== 'boolean') return 'scheduleAdd: enabled must be true or false';
+      if (s.catchUp !== undefined && s.catchUp !== 'once') return 'scheduleAdd: catchUp is once or absent';
+      if (s.dryRun !== undefined && s.dryRun !== true) return 'scheduleAdd: dryRun is true or absent';
+      let args: Record<string, string> | undefined;
+      if (s.args !== undefined) {
+        if (!s.args || typeof s.args !== 'object' || Array.isArray(s.args)) return 'scheduleAdd: args must be an object of names and text values';
+        args = {};
+        for (const [name, value] of Object.entries(s.args as Record<string, unknown>)) {
+          if (typeof value !== 'string') return `scheduleAdd: args.${name} must be text`;
+          args[name] = value;
         }
       }
       return {
-        line: s.line as string,
-        tz: s.tz as string,
-        agentFile: s.agentFile as string,
-        project: s.project as string,
-        ...(params !== undefined ? { params } : {}),
-        ...(s.draftSeed !== undefined ? { draftSeed: s.draftSeed as string } : {}),
-        enabled: s.enabled,
+        pipeline: s.pipeline,
+        ...(s.id !== undefined ? { id: s.id as string } : {}),
+        ...(s.cron !== undefined ? { cron: s.cron as string } : {}),
+        ...(s.at !== undefined ? { at: s.at as string } : {}),
+        ...(s.every !== undefined ? { every: s.every as string } : {}),
+        ...(s.timezone !== undefined ? { timezone: s.timezone as string } : {}),
+        ...(args !== undefined ? { args } : {}),
+        ...(s.catchUp !== undefined ? { catchUp: 'once' as const } : {}),
+        ...(s.dryRun !== undefined ? { dryRun: true as const } : {}),
+        ...(s.enabled !== undefined ? { enabled: s.enabled } : {}),
+        ...(s.project !== undefined ? { project: s.project as string } : {}),
       };
     };
     // The facts `/memory forget` and `/memory accept` name: their scope and id, and — for
@@ -1067,9 +1182,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'pipelineLaunch': {
             // A pipeline: a headless session on the brain, driven to its declared outcome.
-            // The source is the caller's claim (a person, a schedule, a plugin's event);
-            // the run's own legs carry `origin: pipeline`, and a schedule's or an event's
-            // launch may only use an agent file the person's record accepts.
+            // The source is the caller's claim (a person, a schedule, a plugin's event, a
+            // plugin's own call); the run's own legs carry `origin: pipeline`, and a
+            // launch that is not the person's own may only use an agent file the person's
+            // record accepts.
             const spec = pipelineSpec(req.spec);
             if (typeof spec === 'string') { refuse(peer, n, spec); return; }
             const launched = await hub!.pipelineLaunch(spec);
@@ -1090,10 +1206,109 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'pipelineRuns': {
             // The ledger's finished rows and the runs the brain drives now: a read of the
-            // brain's own state, redacted like every line that leaves this process.
+            // brain's own state, redacted like every line that leaves this process. The
+            // pipeline filter narrows the rows by the name they carry, across the lanes.
             const sourceKey = typeof req.sourceKey === 'string' ? req.sourceKey : undefined;
-            const reply = await hub!.pipelineRuns(sourceKey);
+            const pipeline = typeof req.pipeline === 'string' && req.pipeline.trim() ? req.pipeline : undefined;
+            const reply = await hub!.pipelineRuns(sourceKey, pipeline);
             answer(peer, n, runsReply(reply.rows, reply.live));
+            return;
+          }
+          case 'pipelineList': {
+            // The definitions the daemon reads for the project the caller names (or, with
+            // none, the person's and the plugins' own): broken ones are listed with their
+            // reason, and every line leaves this process redacted.
+            const project = typeof req.project === 'string' && req.project.trim() ? req.project : undefined;
+            const reply = await hub!.pipelineList(project);
+            answer(peer, n, { rows: redactDeep(reply.rows), shadowed: redactDeep(reply.shadowed), errors: redactDeep(reply.errors) });
+            return;
+          }
+          case 'pipelineDetail': {
+            // One pipeline's detail as `/pipeline show` and the desk draw it. A name no
+            // definition carries is the brain's own refusal, redacted like every line.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineDetail: a name is required'); return; }
+            const project = typeof req.project === 'string' && req.project.trim() ? req.project : undefined;
+            const reply = await hub!.pipelineDetail(req.name, project);
+            if ('refused' in reply) { refuse(peer, n, redactSecrets(reply.refused)); return; }
+            answer(peer, n, {
+              entry: redactDeep(reply.entry),
+              ...(reply.agent ? { agent: redactDeep(reply.agent) } : {}),
+              schedules: redactDeep(reply.schedules),
+              ...(reply.scheduleError ? { scheduleError: redactSecrets(reply.scheduleError) } : {}),
+              runs: redactDeep(reply.runs),
+            });
+            return;
+          }
+          case 'pipelineRun': {
+            // The person's own run of a pipeline by name: a field of the wrong kind is
+            // refused before the brain sees it, and the door's own result crosses under
+            // `result` — its reason included — so a client reads the refusal the door gave.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineRun: a name is required'); return; }
+            const rawArgs = req.args;
+            if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) { refuse(peer, n, 'pipelineRun: args must be an object of argument names and values'); return; }
+            const rawOpts = req.opts;
+            if (rawOpts !== undefined && (!rawOpts || typeof rawOpts !== 'object' || Array.isArray(rawOpts))) { refuse(peer, n, 'pipelineRun: opts must be an object'); return; }
+            const o = (rawOpts ?? {}) as Record<string, unknown>;
+            if (o.dryRun !== undefined && typeof o.dryRun !== 'boolean') { refuse(peer, n, 'pipelineRun: dryRun must be true or false'); return; }
+            if (o.dedupeKey !== undefined && (typeof o.dedupeKey !== 'string' || !o.dedupeKey.trim())) { refuse(peer, n, 'pipelineRun: a dedupeKey must be text'); return; }
+            if (o.project !== undefined && (typeof o.project !== 'string' || !o.project.trim())) { refuse(peer, n, 'pipelineRun: a project must be a directory path'); return; }
+            const opts: PipelineRunOptions = {
+              ...(o.dryRun === true ? { dryRun: true } : {}),
+              ...(typeof o.dedupeKey === 'string' ? { dedupeKey: o.dedupeKey } : {}),
+              ...(typeof o.project === 'string' ? { project: o.project } : {}),
+            };
+            const result = await hub!.pipelineRun(req.name, rawArgs as Record<string, unknown>, opts);
+            answer(peer, n, { result: redactDeep(result) });
+            return;
+          }
+          case 'pipelineCanRun': {
+            // Whether the person may run the pipeline now: the door's own answer, under
+            // `can` so its `ok` never stands in for the wire's.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineCanRun: a name is required'); return; }
+            const project = typeof req.project === 'string' && req.project.trim() ? req.project : undefined;
+            const can = await hub!.pipelineCanRun(req.name, project);
+            answer(peer, n, { can: redactDeep(can) });
+            return;
+          }
+          case 'pipelineEnable':
+          case 'pipelineDisable': {
+            // The person's own lever over a pipeline writes their `pipelines.disabled`
+            // list; the brain looks the definition up in the project the caller names (or
+            // among the person's and the plugins' own) and refuses a name none carries,
+            // writing nothing. Its words leave this process redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, `${req.op}: a name is required`); return; }
+            if (req.project !== undefined && (typeof req.project !== 'string' || !req.project.trim())) { refuse(peer, n, `${req.op}: a project must be a directory path`); return; }
+            const project = typeof req.project === 'string' ? req.project : undefined;
+            const fate = req.op === 'pipelineDisable'
+              ? await hub!.pipelineDisable(req.name, project)
+              : await hub!.pipelineEnable(req.name, project);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'pipelineNew': {
+            // A stub definition in the person's own files: the brain holds the name to the
+            // pipeline grammar, refuses a name a file already carries with that file, and
+            // writes `<host state>/pipelines/<name>.yaml`. Its words leave redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineNew: a name is required'); return; }
+            if (req.project !== undefined && (typeof req.project !== 'string' || !req.project.trim())) { refuse(peer, n, 'pipelineNew: a project must be a directory path'); return; }
+            const project = typeof req.project === 'string' ? req.project : undefined;
+            const made = await hub!.pipelineNew(req.name, project);
+            if ('refused' in made) refuse(peer, n, redactSecrets(made.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'pipelineRemove': {
+            // A definition removed from the person's own files only: the brain looks the
+            // definition up in the project the caller names (or among the person's and the
+            // plugins' own), refuses a project's or a plugin's with the file to edit, and
+            // removes the person's file alone. Its words leave this process redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pipelineRemove: a name is required'); return; }
+            if (req.project !== undefined && (typeof req.project !== 'string' || !req.project.trim())) { refuse(peer, n, 'pipelineRemove: a project must be a directory path'); return; }
+            const project = typeof req.project === 'string' ? req.project : undefined;
+            const removed = await hub!.pipelineRemove(req.name, project);
+            if ('refused' in removed) refuse(peer, n, redactSecrets(removed.refused));
+            else answer(peer, n);
             return;
           }
           case 'pipelineRecover': {
@@ -1124,9 +1339,47 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             return;
           }
           case 'scheduleList': {
-            // The registry is a read of the daemon's own file; the lines it carries are
-            // redacted like every line that leaves this process.
+            // The entries are the person's own file and the daemon's state; the text they
+            // carry is redacted like every line that leaves this process.
             answer(peer, n, { schedules: redactDeep(await hub!.scheduleList()) });
+            return;
+          }
+          case 'schedulePause':
+          case 'scheduleResume': {
+            // The person's own pause lever writes their `schedules.disabled` list, never
+            // the shared entry file; the brain trims and holds the id to the entry-id
+            // grammar, and an id no entry carries stays named until resume.
+            if (!id) { refuse(peer, n, `${req.op}: an id is required`); return; }
+            const fate = req.op === 'schedulePause' ? await hub!.schedulePause(id) : await hub!.scheduleResume(id);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'triggersList': {
+            // The bindings are the person's own config; the text they carry is redacted
+            // like every line that leaves this process.
+            answer(peer, n, { triggers: redactDeep(await hub!.triggersList()) });
+            return;
+          }
+          case 'triggersPause':
+          case 'triggersResume': {
+            // The person's own pause lever writes `triggers.<rule>.paused` in their config;
+            // the brain trims the rule name and holds it to the plain-word grammar.
+            const rule = typeof req.rule === 'string' ? req.rule : '';
+            if (!rule) { refuse(peer, n, `${req.op}: a rule name is required`); return; }
+            const fate = req.op === 'triggersPause' ? await hub!.triggersPause(rule) : await hub!.triggersResume(rule);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'triggersRemove': {
+            // A binding taken out of the person's config: the brain trims the rule name
+            // and holds it to the same grammar a pause holds it to.
+            const rule = typeof req.rule === 'string' ? req.rule : '';
+            if (!rule) { refuse(peer, n, 'triggersRemove: a rule name is required'); return; }
+            const fate = await hub!.triggersRemove(rule);
+            if ('refused' in fate) refuse(peer, n, redactSecrets(fate.refused));
+            else answer(peer, n);
             return;
           }
           case 'rename': {
@@ -1754,21 +2007,33 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       unix: socket,
       socket: {
         open(conn) {
-          // One peer's outbound lines. The queue is unbounded: a peer is this user's own
-          // socket, and a client that stops reading is that user's own process. A bound is
-          // a later decision (what to drop, and what to tell the peer) — the exposure is
-          // named here rather than left silent.
+          // One peer's outbound lines, and how many bytes of them wait. A snapshot push is
+          // dropped rather than queued once the queue is past `PEER_QUEUE_MAX_BYTES`: a peer
+          // that stopped reading is behind, and the next snapshot carries the whole state
+          // anyway — one fresh frame goes out when the queue drains. Every other line
+          // (events, replies) is queued whatever the queue holds.
           const queue: Uint8Array[] = [];
+          let queuedBytes = 0;
           let gone = false;
           // A refused handshake's line is the last thing this connection hears or says:
           // once it is written the socket ends, and no frame behind it is read.
           let refused = false;
+          // A snapshot push was dropped for this peer while it was behind: one fresh frame
+          // goes out when its queue is empty.
+          let resendSnapshot = false;
+          const enqueue = (line: string): void => { const bytes = Buffer.from(`${line}\n`); queue.push(bytes); queuedBytes += bytes.length; };
           const flush = (): void => {
             while (!gone && queue.length) {
               const head = queue[0]!;
               const written = conn.write(head);
-              if (written >= head.length) { queue.shift(); continue; }
-              if (written > 0) queue[0] = head.subarray(written);
+              if (written >= head.length) { queuedBytes -= head.length; queue.shift(); continue; }
+              if (written > 0) { queue[0] = head.subarray(written); queuedBytes -= written; }
+              return;
+            }
+            if (!gone && !refused && resendSnapshot && !stopping && hub) {
+              // Caught up: the read side as it stands now, on top of what was queued.
+              resendSnapshot = false;
+              peer.sendSnapshot(JSON.stringify({ push: 'snapshot', snapshot: redactDeep(hub.snapshot()) } satisfies WirePush));
               return;
             }
             if (refused && !gone) { gone = true; peers.delete(peer); conn.end(); }
@@ -1778,8 +2043,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             greeted: false,
             shown: null,
             // A push is dropped once the daemon is stopping; a reply to a request is not.
-            send: (line) => { if (gone || refused || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
-            reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            send: (line) => { if (gone || refused || stopping) return; enqueue(line); flush(); },
+            // A snapshot is the whole state rebuilt from nothing: a peer that is behind
+            // takes the next one instead of a queue of stale ones.
+            sendSnapshot: (line) => {
+              if (gone || refused || stopping) return;
+              if (queuedBytes >= PEER_QUEUE_MAX_BYTES) { resendSnapshot = true; return; }
+              enqueue(line); flush();
+            },
+            reply: (line) => { if (gone) return; enqueue(line); flush(); },
             close: () => { refused = true; flush(); },
           };
           peers.add(peer);
@@ -1799,6 +2071,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               if (gone) return;
               gone = true;
               queue.length = 0;
+              queuedBytes = 0;
+              resendSnapshot = false;
               peers.delete(peer);
               peerLeft(peer);
             },
@@ -1816,6 +2090,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // The person's own account only, as every file the host keeps: the socket is 0600.
     fs.chmodSync(socket, 0o600);
     console.error(`flow-assist serve: listening on ${socket}`);
+    // The daemon's memory record (src/assistant/memory-telemetry.ts): a sample line every
+    // half minute beside the settings and a heap snapshot at each rung the process crosses.
+    installMemoryTelemetry({ role: 'daemon', dir: stateDir, say: (line) => console.error(line) });
 
     // The schedule tick: the registry is read every interval, and the start's own tick
     // covers a window the machine slept through. A tick that throws is one line, never a
@@ -1836,6 +2113,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     }).catch((e) => {
       console.error(redactSecrets(`pipelineRecover: ${e instanceof Error ? e.message : String(e)}`));
     });
+    // The one-time migration out of the old schedules registry runs before the first tick:
+    // the entries it writes are the ones the tick reads. It runs only while no mark exists
+    // and the registry file is there; a refused pass says so and leaves the mark unwritten.
+    if (registryMigrationDue()) {
+      // The agent files each row names are resolved with the live config (for
+      // `shell.roots`) and the plugins loaded above, as a launch resolves them.
+      const migrated = migrateSchedulesRegistry(Date.now(), {
+        config,
+        plugins: agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: new Set(), untrusted: [] }),
+      });
+      if (!migrated.ok) console.error(redactSecrets(`schedules: migration: ${migrated.message}`));
+      else if (migrated.entries > 0) console.error(`schedules: migrated ${migrated.entries} entry(ies) from the registry, ${migrated.definitions} definition(s)`);
+    }
     runScheduleTick();
     scheduleTimer = setInterval(runScheduleTick, SCHEDULE_TICK_MS);
     (scheduleTimer as unknown as { unref?(): void }).unref?.();
@@ -1873,6 +2163,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         for (const sig of signals) process.off(sig, handlers[sig]);
         // The schedule interval goes with the daemon: no tick may launch into a closing brain.
         if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
+        // A snapshot frame waiting at the end of its window goes with it too.
+        snapshotPush.stop();
         // The name goes with the daemon: the next `serve` binds afresh, and no lock is
         // left behind to be taken over as stale.
         try { server.stop(true); } catch { /* the listener is already down */ }
