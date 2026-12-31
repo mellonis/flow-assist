@@ -1641,11 +1641,12 @@ export class Conversation {
     const max = wholeOrDefault((this.deps.config().ai as { subagentDepth?: unknown } | undefined)?.subagentDepth, 2, 1);
     if (this.depth >= max) return { refused: `Background chaining depth exceeded (max ${max}) — finish this task; do not spawn further background tasks.` };
     // The sleeping cap, refused beside `ai.subagentDepth`'s above: at most 8 sleeping
-    // children per conversation (`sleepingCapRefusal`) — a working child fills none of
-    // it — and the refusal names what `close` should end. A host act: it binds the
-    // person's starts as it binds the model's.
-    const cap = sleepingCapRefusal([...this.children]
-      .filter((child) => this.childState(child).status === 'idle')
+    // children the MODEL started per conversation (`sleepingCapRefusal`) — a working
+    // child fills none of it, and a child the person started fills none of it either:
+    // the cap bounds what the model spawns on its own, not what the person asked for.
+    // The refusal names what `close` should end.
+    const cap = spec.by === 'person' ? null : sleepingCapRefusal([...this.children]
+      .filter((child) => child.spawnedBy !== 'person' && this.childState(child).status === 'idle')
       .map((child) => ({ label: child.label, key: child.key })));
     if (cap) return { refused: cap };
     // The child's writes capability decides what it may change (`childPolicy`); the
@@ -3045,7 +3046,9 @@ export class Conversation {
     const next = findInstructions(this.deps.config() as Record<string, unknown>, this.shell.cwd());
     const note = instructionsNote(this.project, next, this.contextWindow());
     this.project = next;
-    if (!note) return;
+    // A scope that drops `agents-md` leaves the block out of the prompt: the note telling
+    // the person what the model reads about the project has nothing to say here.
+    if (!note || this.scope?.drop.includes('agents-md')) return;
     if (this.inTurn) this.projectNote = note;
     else this.pushProjectNote(note);
   }

@@ -268,12 +268,22 @@ export function agentsNowOf(c: Conversation): string {
   } catch { return ''; }
 }
 
+// Whether the run may load skills at all: the scope's skills mode is not `none`, the
+// shape does not withhold the tool, and a scope's allow-list does not leave the skill tool
+// out — a list the model cannot reach is no list to show it.
+export function skillsLoadable(c: Conversation): boolean {
+  if (c.scope?.skills === 'none') return false;
+  if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return false;
+  if (c.scope && !allowToolsOf(c.scope.tools, [SKILL_TOOL]).includes(SKILL_TOOL)) return false;
+  return true;
+}
+
 // The skills the model may load, listed for every kind that has the core tools. The list
 // is frozen at the conversation's first request — `c.skillsList` — and returned byte for
-// byte after it; '' with none where the scope drops the list or the tool is withheld.
+// byte after it; '' where the scope drops the list, withholds the tool or narrows its
+// allow-list past the skill tool (`skillsLoadable`).
 export function skillsNowOf(c: Conversation): string {
-  if (c.scope?.skills === 'none') return '';
-  if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return '';
+  if (!skillsLoadable(c)) return '';
   if (c.skillsList) return c.skillsList.block;
   try {
     const found = skillsFinderOf(c)();
@@ -295,8 +305,7 @@ const HOST_FROM: InboxItem['from'] = { key: 'host', label: 'the host', what: 'pl
 // change is told once and nothing is said while nothing changed.
 export function noteSkillsChange(c: Conversation): void {
   if (c.closed || !c.skillsList) return;
-  if (c.scope?.skills === 'none') return;
-  if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return;
+  if (!skillsLoadable(c)) return;
   let found: FoundSkills;
   try { found = skillsFinderOf(c)(); } catch { return; }
   const trusted = trustedSkillsNow();

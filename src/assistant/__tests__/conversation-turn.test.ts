@@ -715,6 +715,19 @@ test('skills: none removes the skill index and withholds the skill tool; listed 
   expect(preload.withholdTools).not.toContain(SKILL_TOOL);
 });
 
+test('a scope whose allow-list leaves out the skill tool states no skills index — the model could not load one anyway', async () => {
+  const w = scopeWorld();
+  const without = await scopedChild(w, { scope: scopeOf({ name: 'no-skill-tool', tools: ['todo'] }) });
+  expect(without.system).not.toContain(MARKERS.skills);
+  expect(without.allowTools).toEqual(['todo']);
+  // The allow-list naming the skill tool keeps the index, whatever the mode.
+  const withTool = await scopedChild(w, { scope: scopeOf({ name: 'with-skill-tool', tools: ['todo', SKILL_TOOL] }) });
+  expect(withTool.system).toContain(MARKERS.skills);
+  // A wildcard tool list allows the skill tool too.
+  const wild = await scopedChild(w, { scope: scopeOf({ name: 'wild', tools: [ALL_TOOLS] }) });
+  expect(wild.system).toContain(MARKERS.skills);
+});
+
 test('a child with no scope and one under global produce the same prompt byte for byte', async () => {
   const w = scopeWorld();
   const plain = await scopedChild(w);

@@ -17,11 +17,12 @@ export interface ChildScheduleDeps {
 
 export type ChildScheduled = { refused: string } | { child: Conversation; label: string };
 
-// The sleeping cap: at most `SLEEPING_MAX` children of one conversation sleep at once —
-// a working child fills none of it. A start past it is refused, and the refusal names the
-// `close` that cleans up and the children to clean up: the host never drops a sleeping
-// context on a start nobody saw. Returned beside the `ai.subagentDepth` refusal (the
-// caller words the answer).
+// The sleeping cap: at most `SLEEPING_MAX` children the MODEL started of one conversation
+// sleep at once — a working child fills none of it, and a child the person started fills
+// none of it (the cap bounds what the model spawns on its own). A start past it is
+// refused, and the refusal names the `close` that cleans up and the children to clean up:
+// the host never drops a sleeping context on a start nobody saw. Returned beside the
+// `ai.subagentDepth` refusal (the caller words the answer).
 export const SLEEPING_MAX = 8;
 export function sleepingCapRefusal(sleeping: readonly { label: string; key: string }[]): string | null {
   if (sleeping.length < SLEEPING_MAX) return null;

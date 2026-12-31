@@ -983,6 +983,10 @@ line on a scope that includes `global` joins that every-tool set rather than nar
   states it. A chain that names skills and states no `skills:` resolves to `preload`.
 - Under `none` or `listed` a scope's `skills-list:` names are not preloaded and the start
   notes that the list was ignored: the scope still says what it would carry.
+- A scope whose resolved `tools` list leaves `skill` out — a plain list without it, or `*`
+  with `!skill` (or `exclude:`) — states no index at all, and gets no "skills list changed"
+  note either: the model cannot load a skill it has no tool for. A preloaded skill is still
+  there in the first message.
 
 ### The model a scope names
 
@@ -1816,7 +1820,8 @@ its share under `instructions`. The files are quoted as the repository's words:
 they never override your
 requests. Nothing outside `shell.roots` is read — with no roots set, nothing is. A
 background task and a one-shot `flow-assist "<prompt>"` read them the same way for
-their own directory.
+their own directory. A run whose scope drops `agents-md` is given none of them; while the
+conversation runs under that scope its chat says no `Project instructions:` line.
 
 ## Programs that need the terminal: `!!command`
 

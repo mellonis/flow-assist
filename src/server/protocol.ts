@@ -715,7 +715,9 @@ export interface StartChildSpec {
   summary?: string;
   agent?: { id: string; hash: string; source: string };
   toolGroups?: string[];
-  skills?: Array<{ id: string; source: string; path: string; hash: string }>;
+  // Each skill the start preloads — `PreloadedSkill` without its body; `scope` names the
+  // scope that named it, when one did.
+  skills?: Array<{ id: string; source: string; path: string; hash: string; scope?: string }>;
   head?: string;
   model?: string;
   writes?: 'ask' | 'allow' | 'deny';

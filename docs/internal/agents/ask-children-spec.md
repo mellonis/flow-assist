@@ -495,7 +495,9 @@
   the person started is refused on every targeted verb (`«<label>» is the person's — ask
   them (/subagent stop)`) and listed all the same. **The sleeping cap is 8** per
   conversation (`SLEEPING_MAX`, refused in `startChild` beside the `ai.subagentDepth`
-  refusal, naming the sleepers to close): a working child fills none of it. A `tell` may
+  refusal, naming the sleepers to close): a working child fills none of it, and neither
+  does a child the PERSON started (`spawnedBy: 'person'`) — the cap bounds what the model
+  spawns on its own, and the person's own start is never refused by it. A `tell` may
   name `from` — one of the model's OWN **direct** children — and then travels to a DIRECT
   SIBLING, arriving under `«<label>» says:` with the words fenced `<child-says …>` (a fresh
   `n=` nonce per block, `frameItem`'s discipline), never the person's, capped at
