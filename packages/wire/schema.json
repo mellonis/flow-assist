@@ -6367,6 +6367,9 @@
         "model": {
           "type": "string"
         },
+        "preloadText": {
+          "type": "string"
+        },
         "prompt": {
           "type": "string"
         },

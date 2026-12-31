@@ -25,7 +25,7 @@ const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): Chi
 
 // The child's own model replies, routed by the worker prompt its task carries.
 const workerScript = (model: ScriptedModel, task: string) =>
-  model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+  model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 
 // The child, scheduled through the host's slots with no delay, as a slash command does it.
 function scheduled(rig: Rig, s: ChildSpec, from: Conversation = rig.conv, delayMs = 0) {
@@ -154,7 +154,7 @@ test('a bad sender is refused naming why, and a person-started child never sends
   const model = new ScriptedModel();
   const naps: ScriptedModel[] = [];
   for (const task of ['nap one', 'nap two', 'nap theirs']) {
-    const s = model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+    const s = model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
     s.script([{ hold: true }, { text: 'never' }]);
     naps.push(s);
   }

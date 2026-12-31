@@ -303,7 +303,7 @@ test('a fork starts with no outcome — the branch declares its own work, the pa
 test('a fork drops the sleeping subtree: the branch saves and restores with none', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const w = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes("The person's task: watch it") && (req as { stream?: boolean }).stream === true);
+  const w = model.when((req) => JSON.stringify(req.messages).includes("The person's task: watch it") && (req as { stream?: boolean }).stream === true);
   w.script([{ hold: true }, { text: 'never' }]);
   const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
   await rig.conv.send('go');

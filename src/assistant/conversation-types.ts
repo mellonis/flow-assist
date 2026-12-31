@@ -198,6 +198,11 @@ export interface SendOptions {
   preloaded?: readonly string[]; // an agent's first message: the ids of the skills its text carries, marked on the message for the compaction line
   jobLines?: number;             // with `fromInbox`: how many lines the job printed, for the row
   framed?: string;               // with `fromInbox`: the item as the model reads it (`frameItem`); the screen row and the journal keep the plain text — but a peer message's, whose row keeps the frame itself (its honest block)
+  // A child's task, its first message: the model reads the text under a heading —
+  // `The person's task: ` for a subagent, `Task: ` for a task — while the screen row and
+  // the journal keep the words alone. Never part of the system prompt: that stays the same
+  // bytes from one run of the same agent to the next (a provider caches its prefix).
+  task?: 'person' | 'model';
   steered?: boolean;             // a queued message going out as its own turn after the turn it was written during: the model reads it framed (`frameSteered`, previous-turn variant); the screen row and the journal keep the line as typed
   from?: { sibling: string } | { peer: string };    // with `steered`: the writer is a sibling child — the model reads it as that child's words (`frameSteered`, the sibling variant), never the person's; the screen row and the journal keep the line as typed. With `fromInbox`: a peer session's message (`{ peer }` carries the sending session's name) — `framePeer` words the block the row and the model read, and the journal row's `by` names the sender.
   // A message that is not the person's words: the daemon's own pipeline leg — the run's
@@ -343,7 +348,7 @@ export type OutcomeInput = Omit<Outcome, 'at'>;
 // is not `'deny'` also starts in the auto mode of the conversation that started it.
 // `agent`: the agent file it was started from, recorded in the journal's start lines.
 // `toolGroups`: the tool groups it may use besides the core group (absent: every group).
-// `skills`: the skills of the agent file already in `prompt`; the first message carries their ids as a mark, and a `skill-load` line records each. `head`: the prompt without the skills' text, which rides the child's system prompt in place of `prompt` (the bodies are sent once, in the first message).
+// `skills`: the skills of the agent file already in `prompt`; the first message carries their ids as a mark, and a `skill-load` line records each. `preloadText`: their framed bodies, which ride the child's system prompt after the skills index.
 // `model`: the model id the child runs, resolved from its role at the start (absent: the
 // conversation's own).
 // `scope`: the resolved scope the child runs under — its prompt parts and skills mode; absent:
@@ -359,7 +364,7 @@ export interface AgentRef { id: string; source: 'project' | 'person' | 'plugin';
 // `run_command` — and says it in the log, `'ask'` waits for the person's yes on each,
 // `'deny'` declines every write.
 export type TaskWrites = 'allow' | 'ask' | 'deny';
-export interface ChildSpec { kind: 'task' | 'subagent'; label: string; prompt: string; by: 'model' | 'person'; summary?: string; writes?: TaskWrites; agent?: AgentRef; toolGroups?: readonly string[]; skills?: readonly PreloadedSkill[]; head?: string; model?: string; scope?: ResolvedScope; note?: string; hold?: boolean }
+export interface ChildSpec { kind: 'task' | 'subagent'; label: string; prompt: string; by: 'model' | 'person'; summary?: string; writes?: TaskWrites; agent?: AgentRef; toolGroups?: readonly string[]; skills?: readonly PreloadedSkill[]; preloadText?: string; model?: string; scope?: ResolvedScope; note?: string; hold?: boolean }
 // How a child's run ended, as the tool that started it reports it.
 export interface ChildResult {
   outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed';

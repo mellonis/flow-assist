@@ -468,7 +468,7 @@ test('a compaction reports its waits as log lines, with no countdown', async () 
 });
 
 test('the worker prompt lets a child ask once with ask_parent instead of forbidding questions', () => {
-  for (const p of [workerPrompt('x'), subagentPrompt('x')]) {
+  for (const p of [workerPrompt(), subagentPrompt()]) {
     expect(p).toContain('ask_parent');
     expect(p).not.toContain('Do not ask questions');
     expect(p).toContain('Do not wait for the user');
@@ -610,11 +610,12 @@ const MARKERS = {
 } as const;
 
 function scopeWorld() {
-  const seen: { system: string; withholdTools?: readonly string[]; allowTools?: readonly string[]; toolLoading?: string; allowGroups?: readonly string[] }[] = [];
+  const seen: { system: string; task: string; withholdTools?: readonly string[]; allowTools?: readonly string[]; toolLoading?: string; allowGroups?: readonly string[] }[] = [];
   const deps = fakeDeps({
     chatLLM: (async (_wire: unknown[], o: Record<string, any>) => {
       seen.push({
         system: typeof o.systemPrompt === 'function' ? String(o.systemPrompt() ?? '') : '',
+        task: JSON.stringify(_wire ?? []),
         ...(o.withholdTools ? { withholdTools: o.withholdTools as readonly string[] } : {}),
         ...(o.allowTools ? { allowTools: o.allowTools as readonly string[] } : {}),
         ...(o.toolLoading ? { toolLoading: o.toolLoading as string } : {}),
@@ -660,7 +661,7 @@ async function scopedChild(w: ReturnType<typeof scopeWorld>, opts: { scope?: Res
   }
   w.seen.length = 0;
   await started.run();
-  const got = w.seen.find((s) => s.system.includes(subagentPrompt('SCOPE-TASK-TEXT'))) ?? w.seen.at(-1)!;
+  const got = w.seen.find((s) => s.task.includes("The person's task: SCOPE-TASK-TEXT")) ?? w.seen.at(-1)!;
   started.child.close('exit');
   grand?.close('exit');
   return got;
@@ -672,7 +673,8 @@ test('a scope with drop: all leaves the child its work prompt, its frame note an
   for (const marker of Object.values(MARKERS)) expect(control.system).toContain(marker);
   const bare = await scopedChild(w, { scope: BARE_SCOPE, withGrandchild: true });
   for (const marker of Object.values(MARKERS)) expect(bare.system).not.toContain(marker);
-  expect(bare.system).toContain(subagentPrompt('SCOPE-TASK-TEXT'));
+  expect(bare.system).not.toContain('SCOPE-TASK-TEXT');
+  expect(bare.task).toContain("The person's task: SCOPE-TASK-TEXT");
   expect(bare.system).toContain(FRAME_NOTE);
   expect(bare.system).toContain(languageDirective());
 });
@@ -686,7 +688,8 @@ test('drop: [agents-md] removes projectBlock only — the work prompt, the frame
   for (const [part, marker] of Object.entries(MARKERS)) {
     if (part !== 'agents-md') expect(dropped.system).toContain(marker);
   }
-  expect(dropped.system).toContain(subagentPrompt('SCOPE-TASK-TEXT'));
+  expect(dropped.system).not.toContain('SCOPE-TASK-TEXT');
+  expect(dropped.task).toContain("The person's task: SCOPE-TASK-TEXT");
   expect(dropped.system).toContain(FRAME_NOTE);
   expect(dropped.system).toContain(languageDirective());
 });

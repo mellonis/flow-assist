@@ -286,15 +286,15 @@ test('the scope\'s skills mode decides whether the file\'s skills preload: prelo
   expect(plain.calls).toEqual([[{ name: 'alpha' }]]);
   expect(plain.plan.skills).toEqual([alpha]);
   expect(plain.plan.note).toBe('@a: skills preloaded — alpha');
-  expect(plain.plan.prompt).toContain('PRELOAD-TEXT a');
-  expect(plain.plan.head).not.toContain('PRELOAD-TEXT');
+  // The preloaded text is not part of the task: it goes into the child's system prompt.
+  expect(plain.plan.prompt).not.toContain('PRELOAD-TEXT');
   // `global` and an explicit `preload` mode are today's behaviour.
   for (const name of ['global', 'withIt']) {
     const kept = run(name);
     expect(kept.calls).toEqual([[{ name: 'alpha' }]]);
     expect(kept.plan.skills).toEqual([alpha]);
     expect(kept.plan.note).toBe('@a: skills preloaded — alpha');
-    expect(kept.plan.prompt).toContain('PRELOAD-TEXT a');
+    expect(kept.plan.prompt).not.toContain('PRELOAD-TEXT');
   }
   for (const name of ['listed', 'none']) {
     const skipped = run(name);
@@ -303,7 +303,6 @@ test('the scope\'s skills mode decides whether the file\'s skills preload: prelo
     // The file names skills the mode does not preload: the start runs and says so.
     expect(skipped.plan.note).toBe(`@a: skills ignored — the scope's mode is ${name}`);
     expect(skipped.plan.prompt).not.toContain('PRELOAD-TEXT');
-    expect(skipped.plan.head).not.toContain('PRELOAD-TEXT');
   }
 });
 
@@ -328,8 +327,7 @@ test('a scope\'s skills-list: reaches the starter after the file\'s names, and t
   ]]);
   expect(plan.skills).toEqual(framed);
   expect(plan.note).toBe('@a: skills preloaded — alpha, plainlog/plainlog (scope journal), plainlog/notes (scope journal)');
-  expect(plan.prompt).toContain('PRELOAD-TEXT');
-  expect(plan.head).not.toContain('PRELOAD-TEXT');
+  expect(plan.prompt).not.toContain('PRELOAD-TEXT');
 });
 
 test('a scope that names skills while its mode is none preloads nothing and notes the ignored list', () => {
@@ -359,7 +357,8 @@ test('a scope\'s include: bare with skills: preload preloads the names it lists'
   if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
   expect(calls).toEqual([[{ name: 'plainlog/plainlog', scope: 'journalPreload' }]]);
   expect(plan.note).toBe('@a: skills preloaded — plainlog/plainlog (scope journalPreload)');
-  expect(plan.prompt).toContain('PRELOAD-TEXT');
+  expect(plan.prompt).not.toContain('PRELOAD-TEXT');
+  expect(plan.skills).toEqual(framed);
 });
 
 test('the trust question carries the writes of its file — the loudest grant the person is consenting to', () => {

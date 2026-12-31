@@ -109,6 +109,9 @@ export interface SavedChild {
   by: 'model' | 'person';
   task: string;
   model?: string;
+  // The framed skill bodies the child's start preloaded, kept so a restored child's
+  // system prompt carries them again.
+  preloadText?: string;
   // The subagent's own journal file id (session-paths.ts): a rebuilt child's lines follow
   // its record where it lies. Absent for a task (its lines go to the journal above).
   subJournalId?: string;
@@ -629,6 +632,7 @@ export const childRead = (v: unknown): SavedChild | null => {
     by: o.by === 'model' ? 'model' : 'person',
     task: o.task,
     ...(typeof o.model === 'string' && o.model ? { model: o.model } : {}),
+    ...(typeof o.preloadText === 'string' && o.preloadText ? { preloadText: o.preloadText } : {}),
     ...(typeof o.subJournalId === 'string' && ID.test(o.subJournalId) ? { subJournalId: o.subJournalId } : {}),
     queue: (Array.isArray(o.queue) ? o.queue : []).map(queuedRead).filter((q): q is SavedQueued => q !== null),
     messages: (Array.isArray(o.messages) ? o.messages : []).filter(

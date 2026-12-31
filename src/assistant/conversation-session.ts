@@ -120,6 +120,7 @@ export function savedChildren(c: Conversation): SavedChild[] {
       by: child.spawnedBy ?? 'model',
       task: child.task,
       ...(child.model ? { model: child.model } : {}),
+      ...(child.preloadText ? { preloadText: child.preloadText } : {}),
       ...(child.subJournalId ? { subJournalId: child.subJournalId } : {}),
       queue: child.queue.map((q) => ({ text: q.text, by: q.by ?? 'person' })),
       messages: child.api.slice(),
@@ -174,7 +175,7 @@ function restoreChildren(c: Conversation, saved: readonly SavedChild[] | undefin
 // that came from a save made before a subagent kept its journal id mints a file of its
 // own, said on the log once for the row; the journal itself stays silent either way.
 function restoreNode(parent: Conversation, row: SavedChild, journalId: string): void {
-  const spec: ChildSpec = { kind: row.kind, label: row.label, prompt: row.task, by: row.by, ...(row.model ? { model: row.model } : {}) };
+  const spec: ChildSpec = { kind: row.kind, label: row.label, prompt: row.task, by: row.by, ...(row.model ? { model: row.model } : {}), ...(row.preloadText ? { preloadText: row.preloadText } : {}) };
   const started = parent.startChild(spec, journalId, { subJournalId: row.subJournalId });
   if ('refused' in started) { parent.deps.pushLog(`[session] child not restored: «${row.label}» — ${started.refused}`); return; }
   if (row.kind === 'subagent' && !row.subJournalId) parent.deps.pushLog(`[session] no saved journal id for «${row.label}» — its lines start a file of their own`);

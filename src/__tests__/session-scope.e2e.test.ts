@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { hostStateDir } from '../config/load.ts';
+import { HOST_API } from '../version.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
 import { listTree } from './helpers/session-files';
 
@@ -28,9 +29,18 @@ async function chat(plugins: Record<string, Record<string, unknown>> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-scope-new-sessions-'));
   made.push(root, dir);
   fs.mkdirSync(path.join(root, '.git'));
+  // One plugin offering a skill, so a scope that preloads it has a body to preload.
+  const available = path.join(root, 'plugins-available');
+  const enabled = path.join(root, 'plugins-enabled');
+  const plug = path.join(available, 'painter');
+  writeFile(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'painter', version: '1.0.0', hostApi: HOST_API, skills: ['skills/fix-flap'] }));
+  writeFile(path.join(plug, 'index.ts'), "export default ({ make }) => make('painter', {});\n");
+  writeFile(path.join(plug, 'skills', 'fix-flap', 'SKILL.md'), '---\ndescription: when the flap must be fixed\n---\nFix the flap.\n');
+  fs.mkdirSync(enabled, { recursive: true });
+  fs.symlinkSync(plug, path.join(enabled, 'painter'));
   const model = new ScriptedModel();
   const extra = { sessions: { dir }, shell: { roots: [root] }, plugins, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } };
-  const ui = await bootApp(model, 200, 40, undefined, extra, { toastMs: 10_000, startDir: root });
+  const ui = await bootApp(model, 200, 40, undefined, extra, { dirs: { available, enabled }, toastMs: 10_000, startDir: root });
   await ui.press('F');
   return { root, dir, model, ui };
 }
@@ -158,12 +168,51 @@ test('/new @@ completes the scope names, and an argument that is not @@<scope> i
   ui.app.unmount();
 });
 
-test('a scope naming skills-list starts the session with the list only and says so', async () => {
+test('a scope with skills: preload preloads its skills-list into the session prompt and says so', async () => {
   const { root, model, ui } = await chat();
-  writeFile(path.join(root, '.flow-assist', 'scopes', 'with-list.md'), scopeDoc('With a list', 'skills: preload\nskills-list: plainlog/pocket-log\n'));
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'with-list.md'), scopeDoc('With a list', 'skills: preload\nskills-list: painter/fix-flap\n'));
   model.script([{ text: 'answer' }]);
   await ask(ui, '/new @@with-list');
-  await settleUntil(() => frameOf(ui).includes('not preloaded in a session'), 300);
-  expect(frameOf(ui)).toContain('scope with-list: skills plainlog/pocket-log are not preloaded in a session');
+  await settleUntil(() => frameOf(ui).includes('preloaded'), 300);
+  expect(frameOf(ui)).toContain('scope with-list: skills painter/fix-flap preloaded');
+  await ask(ui, 'what does the skill say');
+  await settleUntil(() => model.requests.length >= 1 && firstUser(model.requests.at(-1)!).includes('what does the skill say'));
+  const prompt = JSON.stringify(model.requests.at(-1)!.messages);
+  expect(prompt).toContain('[The skill «painter/fix-flap»');
+  expect(prompt).toContain('Fix the flap.');
+  ui.app.unmount();
+});
+
+test('a scope whose mode lists skills needs the skill tool in its allow-list, and says so when it is missing', async () => {
+  const { root, model, ui } = await chat();
+  // `skills: listed` beside a `skills-list:` in one file is a contradiction — the mode
+  // comes from a scope that includes the file naming the skill.
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'with-list.md'), scopeDoc('With a list', 'skills-list: painter/fix-flap\n'));
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'listed.md'), scopeDoc('Listed', 'include: with-list\nskills: listed\ntools: web_fetch\n'));
+  model.script([{ text: 'answer' }]);
+  await ask(ui, '/new @@listed');
+  await settleUntil(() => frameOf(ui).includes('leave out the skill tool'), 300);
+  expect(frameOf(ui)).toContain('scope listed: skills painter/fix-flap are not preloaded — its tools leave out the skill tool');
+  await ask(ui, 'what does the skill say');
+  await settleUntil(() => model.requests.length >= 1 && firstUser(model.requests.at(-1)!).includes('what does the skill say'));
+  // No skill tool, no index — the model is never told of a list it cannot reach.
+  expect(toolNames(model.requests.at(-1)!)).toEqual(['web_fetch']);
+  expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain('painter/fix-flap');
+  ui.app.unmount();
+});
+
+test('a scope with skills: listed and the skill tool keeps the index only — not the body', async () => {
+  const { root, model, ui } = await chat();
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'with-list.md'), scopeDoc('With a list', 'skills-list: painter/fix-flap\n'));
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'listed.md'), scopeDoc('Listed', 'include: global, with-list\nskills: listed\n'));
+  model.script([{ text: 'answer' }]);
+  await ask(ui, '/new @@listed');
+  await settleUntil(() => frameOf(ui).includes('the index lists them'), 300);
+  expect(frameOf(ui)).toContain('scope listed: skills painter/fix-flap are not preloaded — the index lists them');
+  await ask(ui, 'what does the skill say');
+  await settleUntil(() => model.requests.length >= 1 && firstUser(model.requests.at(-1)!).includes('what does the skill say'));
+  const prompt = JSON.stringify(model.requests.at(-1)!.messages);
+  expect(prompt).toContain('painter/fix-flap — when the flap must be fixed');
+  expect(prompt).not.toContain('Fix the flap.');
   ui.app.unmount();
 });

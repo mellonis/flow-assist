@@ -85,13 +85,13 @@ import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
 import { resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
 import { BUILTIN_SCOPES, findScopes, resolveScopeName } from '../assistant/scope-find.js';
-import { resolveAgentScope, resolveScope, scopeChainOf, type ResolvedScope } from '../assistant/scope-resolve.js';
+import { allowToolsOf, resolveAgentScope, resolveScope, scopeChainOf, type ResolvedScope } from '../assistant/scope-resolve.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, parseModelRef, providerNameOf, providersOf, resolveModelRef, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
-import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { DiskLoadedSkill, LoadedAgents, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
@@ -3118,10 +3118,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (!named.ok) return { ok: false, message: named.reason === 'unknown' ? `scope "${raw}" is not found — /scope lists them` : named.message };
             const resolved = resolveScope(named.scope.id, found);
             if (!resolved.ok) return { ok: false, message: resolved.message };
-            // A session shows the skills index and loads no body ahead of its first
-            // message: a scope that names skills-list entries says so and lists them only.
+            // A scope with `skills: preload` preloads its skills-list bodies into the
+            // session's prompt; another mode lists them only when the allow-list keeps the
+            // skill tool, and says so when it does not.
             const list = resolved.scope.preload;
-            const note = list.length ? `scope ${resolved.scope.name}: skills ${list.join(', ')} are not preloaded in a session — the index lists them` : '';
+            const name = resolved.scope.name;
+            const skillTool = allowToolsOf(resolved.scope.tools, ['skill']).includes('skill');
+            const note = !list.length
+              ? ''
+              : resolved.scope.skills === 'preload'
+                ? `scope ${name}: skills ${list.join(', ')} preloaded`
+                : skillTool
+                  ? `scope ${name}: skills ${list.join(', ')} are not preloaded — the index lists them`
+                  : `scope ${name}: skills ${list.join(', ')} are not preloaded — its tools leave out the skill tool`;
             return { ok: true, scope: resolved.scope, ...(note ? { note } : {}) };
           };
           const startNew = (scope?: ResolvedScope, note?: string): boolean => {
@@ -4395,7 +4404,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // child may change is the agent file's own `writes` (omitted — `ask`); a
                 // plain prompt starts one that may write under each write's y/n. The
                 // `--auto` flag or the agent file's capped mode is the spec's `autoMode`.
-                const begin = (spec: Pick<ChildSpec, 'label' | 'prompt' | 'agent' | 'toolGroups' | 'skills' | 'head' | 'model' | 'writes' | 'scope'>, mode: AutoMode | null, notes: string, onStarted?: () => void): boolean => {
+                const begin = (spec: Pick<ChildSpec, 'label' | 'prompt' | 'agent' | 'toolGroups' | 'skills' | 'preloadText' | 'model' | 'writes' | 'scope'>, mode: AutoMode | null, notes: string, onStarted?: () => void): boolean => {
                   const t = target();
                   void t.startChild({
                     kind: 'subagent', label: spec.label, prompt: spec.prompt, journalLine: `/${cmd.trim()}`,
@@ -4403,7 +4412,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     ...(spec.agent ? { agent: spec.agent } : {}),
                     ...(spec.toolGroups ? { toolGroups: [...spec.toolGroups] } : {}),
                     ...(spec.skills ? { skills: [...spec.skills] } : {}),
-                    ...(spec.head ? { head: spec.head } : {}),
+                    ...(spec.preloadText ? { preloadText: spec.preloadText } : {}),
                     ...(spec.model ? { model: spec.model } : {}),
                     ...(spec.scope ? { scope: spec.scope } : {}),
                     writes: spec.writes ?? 'ask',
@@ -4493,7 +4502,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), ignoredSkillsNote(id, wantsPreload, names, scope), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: fillPrompt(agent, values), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(loaded.text ? { preloadText: loaded.text } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), ignoredSkillsNote(id, wantsPreload, names, scope), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the

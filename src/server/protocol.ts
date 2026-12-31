@@ -720,6 +720,9 @@ export interface StartChildSpec {
   // Each skill the start preloads — `PreloadedSkill` without its body; `scope` names the
   // scope that named it, when one did.
   skills?: Array<{ id: string; source: string; path: string; hash: string; scope?: string }>;
+  // The framed skill bodies the start read, for the child's system prompt after the index.
+  preloadText?: string;
+  // Accepted from an older client and ignored: the task is the child's first message.
   head?: string;
   model?: string;
   writes?: 'ask' | 'allow' | 'deny';

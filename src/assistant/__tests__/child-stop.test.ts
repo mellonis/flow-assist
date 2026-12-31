@@ -107,7 +107,7 @@ test('stopping a parent journals each descendant; they stay addressable', async 
   const A1_PARTIAL = 'deep dig so far';
   const model = new ScriptedModel();
   const leg = (task: string, partial: string) =>
-    model.when((req) => systemOf(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true)
+    model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true)
       .script([{ text: partial }, { hold: true }]);
   leg('watch the tree', PARENT_PARTIAL);
   leg('work the tree', A_PARTIAL);

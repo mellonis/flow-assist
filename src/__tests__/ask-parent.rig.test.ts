@@ -17,8 +17,8 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
-const taskScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`Task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const taskScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`Task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const ask = (question: string) => [{ tool: 'ask_parent', args: { question } }];
 const bg = { ai: { backgroundFollowUp: false } };
@@ -50,8 +50,8 @@ test('ask_parent is offered to a task and to a subagent turn, not to a session o
   scheduled(rig, spec('s', 'sub job'));
   scheduled(rig, spec('t', 'task job', { kind: 'task', by: 'model' }));
   await settledAll(rig);
-  const subReq = model.requests.find((r) => system(r).includes("The person's task: sub job"));
-  const taskReq = model.requests.find((r) => system(r).includes('Task: task job'));
+  const subReq = model.requests.find((r) => JSON.stringify(r.messages).includes("The person's task: sub job"));
+  const taskReq = model.requests.find((r) => JSON.stringify(r.messages).includes('Task: task job'));
   expect(toolNames(subReq)).toContain('ask_parent');
   expect(toolNames(taskReq)).toContain('ask_parent');
   const chat = new ScriptedModel();
@@ -267,7 +267,7 @@ test('a model-started child\'s ask_parent reaches a session the chat has left an
   sub.release(); // the child's turn asks; the question lands in the session's inbox (its turn is held)
   await rig.until(() => session.inbox.length === 1, 5_000);
   model.release(); // the held turn ends; the question is in the inbox, so a turn wakes
-  await rig.until(() => model.requests.some((r) => !system(r).includes("The person's task: look") && JSON.stringify(r.messages).includes('which one?')), 5_000);
+  await rig.until(() => model.requests.some((r) => !JSON.stringify(r.messages).includes("The person's task: look") && JSON.stringify(r.messages).includes('which one?')), 5_000);
   await rig.until(() => !session.busy, 5_000);
 });
 
@@ -287,7 +287,7 @@ test('at the budget a child\'s question lands as a row and the child gets the no
   expect(outcome).toBe('kept');
   session.deliver({ kind: 'result', from: { key: 'c1', label: 'scout', what: 'subagent' }, text: 'scout finished:\nlooked', quiet: false });
   model.release(); // the turn ends and the inbox spends the one turn of the budget
-  await rig.until(() => model.requests.filter((r) => !system(r).includes("The person's task: look")).length === 2, 5_000);
+  await rig.until(() => model.requests.filter((r) => !JSON.stringify(r.messages).includes("The person's task: look")).length === 2, 5_000);
   await rig.until(() => !session.busy, 5_000);
   sub.release(); // the child asks: the budget is spent, so the question lands as a row
   await settledAll(rig);

@@ -163,7 +163,7 @@ export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 't
       ? 'read-only: no write tools are offered, and a write behind another name is declined'
       : 'each write and command waits for your y/n';
   const skills = preloadNames(agent.skills ?? [], scope ?? null);
-  const skillsGloss = scope && scope.skills !== 'preload' ? `not loaded — the scope's mode is ${scope.skills}` : 'loaded into its first message';
+  const skillsGloss = scope && scope.skills !== 'preload' ? `not loaded — the scope's mode is ${scope.skills}` : 'loaded into its system prompt';
   return {
     title: `⚠ ${changed ? `@${id} changed since you last started it` : `@${id} is a project file you have not started`} — start it? (y/n)`,
     line: [

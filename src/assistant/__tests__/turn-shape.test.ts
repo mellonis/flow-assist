@@ -29,8 +29,8 @@ test('a task turn: the worker prompt, twelve rounds, no tail, no boundary, no re
   const o = m.seen[0]!;
   const first = o.wire[0] as { role: string; content: string };
   expect(first.role).toBe('system');
-  expect(first.content.startsWith(workerPrompt('do it'))).toBe(true);
-  expect(o.systemPrompt()).toBe(workerPrompt('do it'));
+  expect(first.content.startsWith(workerPrompt())).toBe(true);
+  expect(o.systemPrompt()).toBe(workerPrompt());
   expect(o.maxRounds).toBe(12);
   // The key rides with the count: a task's cap is `ai.taskRounds`.
   expect(o.maxRoundsKey).toBe('taskRounds');
@@ -43,7 +43,7 @@ test('a task turn: the worker prompt, twelve rounds, no tail, no boundary, no re
 });
 
 test('a task turn\'s prompt asks for its assumptions, and `ask_user` is not among its tools; the one-shot keeps it listed', () => {
-  expect(workerPrompt('x')).toContain('Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result.');
+  expect(workerPrompt()).toContain('Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result.');
   // The session keeps the declaration's tool; a child and a one-shot record nothing.
   expect(TASK_WITHHELD).toEqual(['ask_user', 'answer_child', 'set_outcome', 'peer']);
   expect(SESSION_WITHHELD).not.toContain('set_outcome');

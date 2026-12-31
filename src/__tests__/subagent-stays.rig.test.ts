@@ -8,7 +8,7 @@ import { scheduleChild } from '../assistant/child-schedule.ts';
 import { keepPersonWork } from '../assistant/conversation-session.ts';
 import type { Conversation } from '../assistant/conversation.ts';
 import type { ChildSpec } from '../assistant/conversation-types.ts';
-import { ScriptedModel, type RecordedRequest } from './helpers/scripted';
+import { ScriptedModel, firstUser, type RecordedRequest } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -17,7 +17,7 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const bgRows = (c: Conversation): string[] => c.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
 const system0 = (model: ScriptedModel, at: number): string => system(model.requests[at]!);
@@ -58,7 +58,7 @@ test('a subagent the person started is idle after its answer: counted, not close
 
 test('a task, and a subagent the model started, sleep after their answer: counted, not closed, nothing ended', async () => {
   const model = new ScriptedModel();
-  model.when((req) => system(req).includes('Task: a task')).script([{ text: 'task answer' }]);
+  model.when((req) => JSON.stringify(req.messages).includes('Task: a task')).script([{ text: 'task answer' }]);
   subScript(model, 'by model').script([{ text: 'model answer' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const task = scheduled(rig, { kind: 'task', label: 't', prompt: 'a task', by: 'model' });
@@ -165,7 +165,7 @@ test('an answer that lands while nobody has read the previous one keeps the row 
   expect(rig.conv.tree()[0]!.answered).toBe(true);
 });
 
-test('the system prompt of every turn carries the original task, never a later message', async () => {
+test('the task is the child\'s first message on every turn: the system prompt carries neither it nor a later message', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'ORIGINAL TASK');
   sub.script([{ text: 'one' }], [{ text: 'two' }]);
@@ -176,8 +176,10 @@ test('the system prompt of every turn carries the original task, never a later m
   child.receive('something quite different');
   await rig.until(() => sub.requests.length === 2);
   await rig.until(() => child.idle);
-  expect(system0(model, 1)).toContain("The person's task: ORIGINAL TASK");
+  expect(system0(model, 1)).not.toContain('ORIGINAL TASK');
   expect(system0(model, 1)).not.toContain('something quite different');
+  // The task is still the first message of the conversation the second turn replays.
+  expect(firstUser(sub.requests[1]!)).toBe("The person's task: ORIGINAL TASK");
   // The message itself is an ordinary turn of the person in its history.
   expect(rig.sent(-1).at(-1)).toEqual({ role: 'user', content: 'something quite different' });
 });
@@ -231,7 +233,7 @@ test('a session with no children still parks when it is left', async () => {
 test('a session left with an idle subagent is put away with it: the subagent is saved, and a tell reaches it when the person comes back', async () => {
   const model = new ScriptedModel();
   subScript(model, 'leave').script([{ text: 'left alone' }], [{ text: 'welcome back' }]);
-  const helper = model.when((req) => system(req).includes('Task: help'));
+  const helper = model.when((req) => JSON.stringify(req.messages).includes('Task: help'));
   helper.script([{ tool: 'datetime', args: {} }], [{ text: 'helped' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const first = rig.conv;
@@ -435,7 +437,7 @@ test('a turn of a closed conversation is refused: nothing is sent', async () => 
 test('a message reaches a task and a subagent the model started as it reaches any child; an empty one is refused', async () => {
   const model = new ScriptedModel();
   subScript(model, 'm').script([{ text: 'm' }], [{ text: 'm again' }]);
-  model.when((req) => system(req).includes('Task: tk')).script([{ text: 'tk' }], [{ text: 'tk again' }]);
+  model.when((req) => JSON.stringify(req.messages).includes('Task: tk')).script([{ text: 'tk' }], [{ text: 'tk again' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const task = scheduled(rig, { kind: 'task', label: 'tk', prompt: 'tk', by: 'model' });
   const byModel = scheduled(rig, spec('m', 'm', { by: 'model' }));

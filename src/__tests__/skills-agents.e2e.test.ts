@@ -71,13 +71,14 @@ test('the person\'s start loads the named skills after the prompt in order, note
   await ask(ui, '/subagent @job T-1');
   await settleUntil(() => child.requests.length === 1);
   const first = firstUser(child.requests[0]!);
-  expect(first.startsWith('GO-P T-1\n\n[The skill «beta» — person, ')).toBe(true);
+  // The task is the first message; the skill bodies are not part of it.
+  expect(first).toBe("The person's task: GO-P T-1");
   const sys = String((child.requests[0]!.messages as Array<{ role: string; content?: unknown }>).find((m) => m.role === 'system')?.content ?? '');
-  expect(sys).toContain('GO-P T-1');
-  expect(sys).not.toContain('BETA-BODY');
-  expect(sys).not.toContain('ALPHA-BODY');
-  expect(first.indexOf('BETA-BODY')).toBeLessThan(first.indexOf('«alpha»'));
-  expect(first).toContain('ALPHA-BODY');
+  expect(sys).not.toContain('GO-P T-1');
+  // The bodies ride the system prompt after the skills index, in the file's order.
+  expect(sys).toContain('[The skill «beta» — person, ');
+  expect(sys.indexOf('BETA-BODY')).toBeLessThan(sys.indexOf('«alpha»'));
+  expect(sys).toContain('ALPHA-BODY');
   expect(((child.requests[0]!.tools ?? []) as Array<{ function: { name: string } }>).map((t) => t.function.name)).toContain('skill');
   await settleUntil(() => frameOf(ui).includes('skills preloaded'));
   expect(frameOf(ui)).toContain('@job: skills preloaded — beta, alpha');
@@ -123,10 +124,11 @@ test('a project agent\'s first-start question lists its skills', async () => {
   child.script([{ text: 'ok' }]);
   await ask(ui, '/subagent @job');
   await settleUntil(() => frameOf(ui).includes('(y/n)'));
-  expect(frameOf(ui)).toContain('skills: alpha (loaded into its first message)');
+  expect(frameOf(ui)).toContain('skills: alpha (loaded into its system prompt)');
   await ui.press('y');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toContain('The skill «alpha»');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: GO-Q go");
+  expect(String((child.requests[0]!.messages as Array<{ role: string; content?: unknown }>).find((m) => m.role === 'system')?.content ?? '')).toContain('The skill «alpha»');
   ui.app.unmount();
 });
 
@@ -197,7 +199,7 @@ test('a scope whose mode is none preloads nothing and the note says the file\'s 
   child.script([{ text: 'ok' }]);
   await ask(ui, '/subagent @job');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('GO-NONE go');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: GO-NONE go");
   await settleUntil(() => frameOf(ui).includes('skills ignored'));
   expect(frameOf(ui)).toContain("@job: skills ignored — the scope's mode is none");
   ui.app.unmount();

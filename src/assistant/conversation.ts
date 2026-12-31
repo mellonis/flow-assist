@@ -277,6 +277,10 @@ export class Conversation {
   // `FrozenSkills`): a later change is one quiet note, never a rewritten prompt. A child
   // keeps it in memory only — a child keeps no state file.
   skillsList: FrozenSkills | null = null;
+  // The framed skill bodies a child's start resolved to preload (its agent file's `skills:`
+  // and the scope's `skills-list:`, checked and recorded at the start): they ride the
+  // child's system prompt after the skills index (`skillsNowOf`). '' — none.
+  preloadText = '';
   // The model this conversation's requests carry: its own (a child's role, resolved at
   // the start) or `ai.model`; undefined is the provider's own default.
   model: string | undefined = undefined;
@@ -1786,9 +1790,12 @@ export class Conversation {
     }
     // Every started child sleeps after its answer (see `staying`).
     for (const s of spec.skills ?? []) about({ t: 'skill-load', name: s.id, source: s.source, path: s.path, hash: s.hash, by: 'agent', ...(spec.agent ? { agent: spec.agent.id } : {}) });
-    // Its task is the one it was given — it rides the system prompt of every turn this
-    // child runs, whatever the message of the turn says.
-    child.task = spec.head ?? spec.prompt;
+    // Its task is the one it was given: the child's first message, worded for its kind —
+    // never the system prompt, whose bytes stay the same from one run of the same agent to
+    // the next so a provider can reuse its cached prefix. The record and the saved child
+    // carry the task's words (`child.task`); the model reads it under the heading.
+    child.task = spec.prompt;
+    child.preloadText = spec.preloadText ?? '';
     child.staying = true;
     let ran = false;
     // The end of one turn on `prompt`, as the tool reports it; never throws.
@@ -1860,6 +1867,27 @@ export class Conversation {
       // A subagent is never on screen: its watch is opened by the person.
       return { delivered, landedIn: { title: home.parent ? home.label : home.title, onScreen: !home.parent && (!shown || shown === home) } };
     };
+    // The child's task, as its first message: the person's own for a subagent, the
+    // model's for a task. The heading (`The person's task: ` / `Task: `) is the model's
+    // only (`SendOptions.task`): the screen row and the journal keep the words alone.
+    const taskKind = spec.kind === 'subagent' ? ('person' as const) : ('model' as const);
+    const taskHeading = taskKind === 'person' ? "The person's task: " : 'Task: ';
+    // An empty prompt is no task: a turn that sends nothing fails, `nothing to send`.
+    const task = spec.prompt.trim() ? spec.prompt : '';
+    const taskOptions = (): SendOptions => ({ task: taskKind, ...(spec.skills?.length ? { preloaded: spec.skills.map((s) => s.id) } : {}) });
+    let taskSent = false;
+    // A child paused before its first run ever sent (a child stopped at once, a delayed one
+    // stopped before its delay ran out) has never read its task. The first turn it does get
+    // — a wake, a tell, a resume — carries the task as its first message, seeded into the
+    // history ahead of that turn's text, so the child still knows what it was started for.
+    const seedTask = (): void => {
+      if (taskSent || !task) return;
+      taskSent = true;
+      if (child.api.length) return;
+      child.api = [...child.api, { role: 'user', content: `${taskHeading}${task}` }];
+      child.journal({ t: 'row', role: 'user', text: task }, { person: true });
+      child.setRows((cur) => [...cur, { role: 'user', content: task } as ChatMsg]);
+    };
     const run = async (skipped = false): Promise<ChildResult> => {
       // A child runs once: a second `run` sends nothing on the closed child.
       if (ran) return { outcome: 'failed', text: '', error: 'already run' };
@@ -1867,7 +1895,10 @@ export class Conversation {
       if (!skipped) child.idleNow = false;
       // `skipped`: a pause settled it while it waited for its delay or a slot — the run
       // sends nothing and reports the stop below.
-      const r: ChildResult = child.closed || skipped ? { outcome: 'stopped', text: '' } : await outcomeOf(spec.prompt, spec.skills?.length ? { preloaded: spec.skills.map((s) => s.id) } : undefined);
+      // Its task is the child's first message; a paused run sends nothing, and the first
+      // turn the child gets later seeds the task itself (`seedTask`).
+      if (!skipped && task) taskSent = true;
+      const r: ChildResult = child.closed || skipped ? { outcome: 'stopped', text: '' } : await outcomeOf(task, taskOptions());
       // Stopped with the conversation that holds it, or at exit: its result goes nowhere.
       const stopped = child.closeReason === 'parent' || child.closeReason === 'exit';
       // A pause ended this run: the journal says so, naming who paused it (`stoppedBy`).
@@ -1923,6 +1954,7 @@ export class Conversation {
     const again = async (text: string, turn?: LaterTurn, skipped = false): Promise<ChildResult> => {
       if (!skipped) child.idleNow = false;
       // `skipped`: a pause settled it before the turn began — the turn sends nothing.
+      if (!child.closed && !skipped) seedTask();
       const r: ChildResult = child.closed || skipped ? { outcome: 'stopped', text: '' } : await outcomeOf(text, turn?.options);
       const stopped = child.closeReason === 'parent' || child.closeReason === 'exit';
       // The pause's report is owed the moment the pause recorded it (see `run` above): it

@@ -18,7 +18,7 @@ afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
 
 const WORKER = 'You are a background worker';
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const taskScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(WORKER) && system(req).includes(`Task: ${task}`));
+const taskScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(WORKER) && JSON.stringify(req.messages).includes(`Task: ${task}`));
 const lockOf = (rig: Rig, id: string) => path.join(homeIn(rig.sessionsDir!, id), `${id}.lock`);
 const taskEnds = (rig: Rig, c: Conversation) => rig.journal(c.sessionId).filter((e) => e.t === 'task-end');
 const bgSaved = (rig: Rig, c: Conversation) => (rig.sessionFile(c.sessionId)?.messages ?? [])
@@ -126,7 +126,7 @@ test('at exit a task in the middle of its turn stops: no tool call and no reques
   const s = rig.conv;
   await s.send('find it in the background');
   await rig.until(() => task.held);
-  const taskRequests = () => model.requests.filter((r) => system(r).includes('Task: find it')).length;
+  const taskRequests = () => model.requests.filter((r) => JSON.stringify(r.messages).includes('Task: find it')).length;
   expect(taskRequests()).toBe(1);
   rig.registry.closeAll('exit');
   task.release();
@@ -175,7 +175,7 @@ test('a task waiting on its delay at exit never starts: its timer is cleared, th
   expect(rig.registry.children.backgroundCount()).toBe(0);
   // Past the delay: a timer left armed would have fired by now.
   await new Promise((r) => setTimeout(r, 400));
-  expect(model.requests.filter((r) => system(r).includes('Task: later'))).toHaveLength(0);
+  expect(model.requests.filter((r) => JSON.stringify(r.messages).includes('Task: later'))).toHaveLength(0);
   expect(saidAbout(rig, 'late')).toEqual({ toasts: [], log: [] });
   expect(rig.registry.children.backgroundCount()).toBe(0);
 });

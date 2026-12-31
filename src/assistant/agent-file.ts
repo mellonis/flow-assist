@@ -9,7 +9,7 @@
 //   tools:       comma-separated tool group ids
 //   scope:       a scope name, or `<plugin>/<name>` — the scope whose tools, skills mode,
 //                dropped prompt parts, model and leash a run of the agent wears
-//   skills:      comma-separated skill names, loaded into the agent's first message when it starts
+//   skills:      comma-separated skill names, loaded into the run's system prompt when it starts
 //   auto:        ask | reads | all (omitted: ask)
 //   model:       a role the config marks on a model — never a model id, so the
 //                file travels between machines unchanged

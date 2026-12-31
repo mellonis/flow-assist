@@ -2431,7 +2431,10 @@ export function startChildSpec(raw: unknown): StartChildSpec | string {
   if (typeof c.journalLine !== 'string' || !c.journalLine) return 'startChild: its journal line is required';
   const spec: StartChildSpec = { kind: c.kind, label: c.label, prompt: c.prompt, journalLine: c.journalLine };
   if (c.summary !== undefined) { if (typeof c.summary !== 'string') return 'startChild: summary must be text'; spec.summary = c.summary; }
-  if (c.head !== undefined) { if (typeof c.head !== 'string') return 'startChild: head must be text'; spec.head = c.head; }
+  // `head` is still accepted for an older client and ignored: the child's task is its
+  // first message and the preloaded bodies ride its system prompt.
+  if (c.head !== undefined && typeof c.head !== 'string') return 'startChild: head must be text';
+  if (c.preloadText !== undefined) { if (typeof c.preloadText !== 'string') return 'startChild: preloadText must be text'; spec.preloadText = c.preloadText; }
   if (c.model !== undefined) { if (typeof c.model !== 'string') return 'startChild: model must be a word'; spec.model = c.model; }
   if (c.writes !== undefined) {
     if (c.writes !== 'ask' && c.writes !== 'allow' && c.writes !== 'deny') return 'startChild: writes must be ask, allow or deny';

@@ -16,7 +16,7 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const bgRows = (c: Conversation): string[] => c.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
 const noFollowUp = { ai: { backgroundFollowUp: false } };
@@ -72,7 +72,7 @@ test('a stop pauses the subtree: a working grandchild is aborted with it and bot
   const model = new ScriptedModel();
   const parent = subScript(model, 'parent job');
   parent.script([{ tool: 'subagent', args: { task: 'child job', label: 'g' } }], [{ text: 'half of s' }, { hold: true }, { text: 'never' }]);
-  const g = model.when((req) => system(req).includes('Task: child job'));
+  const g = model.when((req) => JSON.stringify(req.messages).includes('Task: child job'));
   g.script([{ text: 'half of g' }, { hold: true }, { text: 'never' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const first = rig.conv;

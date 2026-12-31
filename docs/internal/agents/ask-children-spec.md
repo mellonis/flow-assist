@@ -299,8 +299,11 @@
   `turnShape` (`conversation-turn.ts`), a table with a row per kind; the `task` row hands the
   worker prompt (plus the project block) as the system prompt, `ai.taskRounds` rounds (12 by default), no screen tail,
   round boundary, recall, `ask_user` or images, and withholds `ask_user` and `answer_child` from its tool list. The `subagent` row
-  hands the same worker prompt with the person's prompt framed as `The person's task:`,
-  then the memory block and the language directive (read once for the message) and,
+  hands the same worker prompt — the standing rules alone, never the task: the task is the
+  child's FIRST MESSAGE (`SendOptions.task` puts `Task: ` or `The person's task: ` before
+  it for the model, while the row and the journal keep the words alone), so the system
+  prompt is the same bytes from one run of the same agent to the next and a provider
+  caches its prefix — then the memory block and the language directive, and,
   read again every round, the project block and the conversation's own summary — a
   summary handed over at the start (`ChildSpec.summary`) or one an automatic compaction
   made, so a long run keeps its context; no screen tail; the round boundary on (the
@@ -711,11 +714,16 @@
   the names, `none` or `listed` frames none and a name — the file's or the scope's — is
   ignored with a note (`@<id>: the scope's skills list was ignored — the scope's mode is
   <mode>`, or `@<id>: skills ignored — …` when only the file named skills). The skills are
-  framed after the filled prompt and before the follow-up in the first message
-  (`ChildSpec.skills`; `ChildSpec.head` keeps the bodies out of a task's system prompt;
-  `ChildSpec.note` carries the preload or ignored note, which `startChild` journals as a note
-  row — the reviewer seat's path), at most `PRELOAD_MAX_CHARS` (64 KiB) in all; the person's
-  start reads again after the first-start y/n. A pipeline run preloads no skills.
+  framed into the child's SYSTEM PROMPT, after the skills index (`skillsNowOf`;
+  `ChildSpec.preloadText`, read once by the start and kept on the child as
+  `Conversation.preloadText`, so a restored child carries them again; `ChildSpec.note` carries
+  the preload or ignored note, which `startChild` journals as a note row — the reviewer
+  seat's path), at most `PRELOAD_MAX_CHARS` (64 KiB) in all; the person's start reads again
+  after the first-start y/n. A session started under a `skills: preload` scope gets the
+  scope's `skills-list:` bodies the same way — `skillsNowOf` resolves them at its first
+  request and freezes the block with the index. The system prompt is where the body
+  survives compaction (the history becomes a handoff) and stays the same for every run of
+  the agent. A pipeline run preloads no skills.
 - **A child's tool groups are an allow-list** (`Conversation.toolGroups`,
   `AgentOpts.allowGroups`). `tools:` of an agent file gives the child the `core` group
   plus the groups it names; `readTools` in `agent.ts` withholds every other tool of the

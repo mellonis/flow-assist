@@ -16,7 +16,7 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const noFollowUp = { ai: { backgroundFollowUp: false } };
 
 function scheduled(rig: Rig, label: string, prompt: string, from: Conversation = rig.conv) {
@@ -38,7 +38,7 @@ const answered = (rig: Rig): string[] => rig.toasts.filter((t) => t.includes('an
 async function restingWithTurn() {
   const model = new ScriptedModel();
   subScript(model, 'rest').script([{ text: 'resting' }]);
-  const own = model.when((req) => !system(req).includes("The person's task:") && JSON.stringify(req.messages).includes('question A'));
+  const own = model.when((req) => !JSON.stringify(req.messages).includes("The person's task:") && JSON.stringify(req.messages).includes('question A'));
   own.script([{ hold: true }, { text: 'Answer A.' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   rig.registry.show(rig.conv);
@@ -91,7 +91,7 @@ test('the session put away with its subagent does not say its answer twice', asy
 
 test('a session with no subagent is put away as before: one toast, one count', async () => {
   const model = new ScriptedModel();
-  const own = model.when((req) => !system(req).includes("The person's task:") && JSON.stringify(req.messages).includes('question A'));
+  const own = model.when((req) => !JSON.stringify(req.messages).includes("The person's task:") && JSON.stringify(req.messages).includes('question A'));
   own.script([{ hold: true }, { text: 'Answer A.' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   rig.registry.show(rig.conv);

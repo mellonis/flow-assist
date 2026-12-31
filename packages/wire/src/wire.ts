@@ -1245,6 +1245,8 @@ const StartChildSpec = z.looseObject({
   agent: z.looseObject({ id: z.string(), hash: z.string(), source: z.string() }).optional(),
   toolGroups: z.array(z.string()).optional(),
   skills: z.array(z.looseObject({ id: z.string(), source: z.string(), path: z.string(), hash: z.string() })).optional(),
+  // The framed skill bodies the start read, for the child's system prompt after the index.
+  preloadText: z.string().optional(),
   head: z.string().optional(),
   model: z.string().optional(),
   writes: z.enum(['ask', 'allow', 'deny']).optional(),

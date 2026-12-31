@@ -14,7 +14,7 @@ afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
 
 const WORKER = 'You are a background worker';
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const taskScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(WORKER) && system(req).includes(`Task: ${task}`));
+const taskScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(WORKER) && JSON.stringify(req.messages).includes(`Task: ${task}`));
 const bgRows = (c: Conversation): string[] => c.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
 
 // A conversation that starts a task whose request waits for `release()`; `postToChat`
@@ -208,7 +208,7 @@ test('/clear cancels a delayed task and disarms only what is still armed', async
   expect(first.childTimers.size).toBe(0);
   expect(second.childTimers.size).toBe(1);
   await rig.until(() => rig.registry.children.backgroundCount() === 1);
-  expect(model.requests.some((r) => system(r).includes('Task: x'))).toBe(false);
+  expect(model.requests.some((r) => JSON.stringify(r.messages).includes('Task: x'))).toBe(false);
   expect(taskEnds(rig, first).map((e) => e.task).sort()).toEqual(['late', 'r']);
 });
 
@@ -224,7 +224,7 @@ test('/clear stops a task queued for a slot before it sends anything', async () 
   first.close('clear');
   expect(rig.registry.children.backgroundCount()).toBe(2);
   await rig.until(() => rig.registry.children.backgroundCount() === 0);
-  expect(model.requests.some((r) => system(r).includes('Task: two'))).toBe(false);
+  expect(model.requests.some((r) => JSON.stringify(r.messages).includes('Task: two'))).toBe(false);
   expect(rig.log).toContain('[bg] a stopped with its conversation');
   expect(rig.log).toContain('[bg] b stopped with its conversation');
   expect(rig.toasts).toEqual([]);
