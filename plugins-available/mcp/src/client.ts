@@ -39,6 +39,8 @@ export type McpContent =
   | { type: 'resource_link'; uri?: string; name?: string }
   | { type: string; [k: string]: unknown };
 export type McpCallResult = { content?: McpContent[]; structuredContent?: unknown; isError?: boolean };
+// A `resources/read` result as this client reads it: the content items, text or base64.
+export type ResRead = { contents?: Array<{ uri?: string; text?: string; blob?: string }> };
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 // What a Streamable HTTP client takes: its address and headers, the fetch it speaks
@@ -344,6 +346,26 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     return tools;
   }
 
+  // The skill list a server declaring the skills extension serves, page by page with the
+  // same 50-page bound as the tool list. The entries are validated by `skills.ts`.
+  async function listSkills(): Promise<unknown[]> {
+    const skills: unknown[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const r = (await request('skills/list', cursor ? { cursor } : {}, connectTimeoutMs)) as { skills?: unknown[]; nextCursor?: string };
+      for (const skill of r?.skills ?? []) skills.push(skill);
+      cursor = r?.nextCursor;
+      if (!cursor) break;
+    }
+    return skills;
+  }
+
+  // One resource of this connection's server (`resources/read`); a modern request carries
+  // the URI as its `Mcp-Name`.
+  async function readResource(uri: string): Promise<ResRead> {
+    return (await request('resources/read', { uri }, callTimeoutMs)) as ResRead;
+  }
+
   // What a `tools/call` answer is: a task to poll to its end, an `input_required` refusal,
   // or the CallToolResult itself. `resultType` belongs to the modern era; on legacy the
   // answer comes back as it is, whatever fields it carries.
@@ -422,6 +444,8 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
       return era;
     },
     listTools,
+    listSkills,
+    readResource,
     // Whether the server is there, within `connectTimeoutMs`: the legacy era's `ping`,
     // the modern era's `server/discover` (any RPC proves a modern server is there). An
     // answer is a JSON-RPC result or a JSON-RPC error (a server without the method still

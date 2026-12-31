@@ -1,10 +1,12 @@
 // The MCP plugin against a fake Streamable HTTP server: what goes over the wire, what
 // the model gets, what is asked about. No network.
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { McpError, PROTOCOL_VERSION, createMcpClient, createProtocol, mcpName, resultText, type Fetcher, type McpTransport } from '../client.ts';
 import { EVENTS_BANNER, EXT, PROTOCOL_MODERN } from '../extensions.ts';
 import { allServers, buildMcpPlugin, connectServers, extensionsSuffix, parseServers, specProblem, statusLine, toolGroup, toolName, unknownReadOnly } from '../index.ts';
 import type { ServerView } from '../servers.ts';
+import { listingHash, type PluginSkill } from '../skills.ts';
 import { fakeTimers } from './fixtures/fake-timers.ts';
 
 type Call = { url: string; headers: Record<string, string>; body: any };
@@ -22,8 +24,10 @@ type TaskGet = { result?: any; error?: { code: number; message: string } };
 // other method with `-32601` as a server that does not know it does; `sse` answers as an
 // event stream with a notification first; `pages` splits the tool list. `task` makes
 // `tools/call` answer this CreateTaskResult instead of a CallToolResult, `taskGets`
-// scripts successive `tasks/get` answers, and `tasks/cancel` answers `{}`.
-function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover; mismatches?: number[]; toolsAfterMismatch?: any[]; task?: any; taskGets?: TaskGet[] } = {}) {
+// scripts successive `tasks/get` answers, and `tasks/cancel` answers `{}`. `skills` is
+// the skills/list catalog, `skillPages` splits it, and `resources` answers `resources/read`
+// by URI with the result as given.
+function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover; mismatches?: number[]; toolsAfterMismatch?: any[]; task?: any; taskGets?: TaskGet[]; skills?: any[]; skillPages?: number; resources?: Record<string, unknown> } = {}) {
   const calls: Call[] = [];
   let tools = opts.tools ?? [{ name: 'get_file_text', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } } }, annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }];
   const mismatches = [...(opts.mismatches ?? [])];
@@ -74,6 +78,18 @@ function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; sessio
         : { jsonrpc: '2.0', id: body.id, result: next?.result ?? {} };
     } else if (body.method === 'tasks/cancel') {
       msg = { jsonrpc: '2.0', id: body.id, result: {} };
+    } else if (body.method === 'skills/list') {
+      const all = opts.skills ?? [];
+      const per = Math.ceil(all.length / (opts.skillPages ?? 1));
+      const at = Number(body.params?.cursor ?? 0);
+      const next = at + per < all.length ? String(at + per) : undefined;
+      msg = { jsonrpc: '2.0', id: body.id, result: { skills: all.slice(at, at + per), ...(next ? { nextCursor: next } : {}) } };
+    } else if (body.method === 'resources/read') {
+      const uri = String(body.params?.uri);
+      const read = opts.resources && Object.hasOwn(opts.resources, uri) ? opts.resources[uri] : undefined;
+      msg = read !== undefined
+        ? { jsonrpc: '2.0', id: body.id, result: read }
+        : { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: `Invalid params: ${uri}` } };
     }
     else msg = unknown;
     const text = opts.sse
@@ -1206,5 +1222,86 @@ describe('the tasks extension', () => {
     expect(methods(s, 'tasks/get')).toEqual([]);
     expect(methods(s, 'tasks/cancel').length).toBe(1);
     expect(t.count()).toBe(0);
+  });
+});
+
+// Skills a server serves (SEP-2640): the plugin lists them after connect into its shape's
+// `skills` hook, answers synchronously from that listing, and reads each file verified
+// against the listing's size and digest on the server that serves it.
+describe('a server\'s skills', () => {
+  const digestOf = (text: string) => 'sha256:' + createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
+  const listed = (uri: string, text: string) => ({ uri, digest: digestOf(text), size: Buffer.byteLength(text, 'utf8') });
+  const skillText = '---\nname: git-workflow\ndescription: Follow the team rules\n---\n\nDo the work.\n';
+  const uri = 'skill://git-workflow/SKILL.md';
+  const guideText = 'Read the guide.\n';
+  const guideUri = 'skill://git-workflow/references/guide.md';
+  const refundText = '---\nname: refunds\ndescription: Refund policy\n---\n\nRefund.\n';
+  const refundUri = 'skill://acme/billing/refunds/SKILL.md';
+
+  const boot = async (s: ReturnType<typeof fakeServer>, lines: string[]) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((u: string, i: RequestInit) => s.fetch(u, i)) as unknown as typeof globalThis.fetch;
+    try {
+      const shape = (await buildMcpPlugin({
+        make: (_n, s2) => s2,
+        config: { plugins: { mcp: { servers: { webstorm: { url: 'http://x/stream' } } } } },
+      })) as { skills?: () => PluginSkill[]; setup: (api: unknown) => void; ready: Promise<unknown> };
+      await shape.ready;
+      shape.setup({ ui: {}, host: { services: { pushLog: (m: string) => lines.push(m) } } });
+      return shape;
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+
+  test('a modern fake lists two pages of skills and serves resources/read; the hook answers the last listing, and read() verifies', async () => {
+    const s = fakeServer({
+      discover: 'modern',
+      skills: [
+        { uri, frontmatter: { name: 'git-workflow', description: 'Follow the team rules' }, resources: [listed(uri, skillText), listed(guideUri, guideText)] },
+        { uri: refundUri, frontmatter: { name: 'refunds', description: 'Refund policy' }, resources: [listed(refundUri, refundText)] },
+      ],
+      skillPages: 2,
+      resources: {
+        [uri]: { contents: [{ uri, text: skillText }] },
+        [guideUri]: { contents: [{ uri: guideUri, text: guideText }] },
+      },
+    });
+    const lines: string[] = [];
+    const shape = await boot(s, lines);
+    const skills = shape.skills!();
+    expect(skills.map((k) => k.id)).toEqual(['mcp/webstorm/git-workflow', 'mcp/webstorm/acme/billing/refunds']);
+    expect(skills[0]).toMatchObject({
+      name: 'git-workflow', description: 'Follow the team rules', path: uri,
+      filePaths: ['SKILL.md', 'references/guide.md'],
+    });
+    expect(skills[0]!.hash).toBe(listingHash([listed(uri, skillText), listed(guideUri, guideText)]));
+    expect(lines).toEqual(['[mcp] webstorm: WebStorm 2026.2, 2 tools, 2026-07-28, skills 2 · tasks']);
+    // Two pages of one skill each were read, the cursor carried between them.
+    expect(s.calls.filter((c) => c.body.method === 'skills/list').map((c) => c.body.params?.cursor)).toEqual([undefined, '1']);
+    // The hook answers synchronously from the last listing — no request is made for it.
+    const before = s.calls.length;
+    expect(shape.skills!().map((k) => k.id)).toEqual(skills.map((k) => k.id));
+    expect(s.calls.length).toBe(before);
+    // read() reads the SKILL.md and a supporting file from the same server.
+    expect(await skills[0]!.read()).toEqual({ ok: true, text: skillText });
+    expect(await skills[0]!.read('references/guide.md')).toEqual({ ok: true, text: guideText });
+    const reads = s.calls.filter((c) => c.body.method === 'resources/read');
+    expect(reads.map((c) => c.body.params.uri)).toEqual([uri, guideUri]);
+    expect(reads[0]!.headers['Mcp-Name']).toBe(uri);
+  });
+
+  test('a skill past 512 resources is not offered, with one note', async () => {
+    const many = [listed(uri, skillText), ...Array.from({ length: 512 }, (_, i) => listed(`skill://git-workflow/f${i}.md`, 'x'))];
+    const s = fakeServer({
+      discover: 'modern',
+      skills: [{ uri, frontmatter: { name: 'git-workflow', description: 'Follow the team rules' }, resources: many }],
+    });
+    const lines: string[] = [];
+    const shape = await boot(s, lines);
+    expect(shape.skills!()).toEqual([]);
+    expect(lines.filter((l) => l.includes('not offered'))).toEqual([
+      `[mcp] webstorm: skill «${uri}» not offered — it lists 513 resources — the limit is 512`,
+    ]);
   });
 });

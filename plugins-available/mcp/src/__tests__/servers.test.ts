@@ -2,6 +2,7 @@
 // at start is tried again on the schedule and its group arrives when it answers; a
 // 401/403 is not tried again; a server that drops is; disable, enable, restart, add and
 // remove act at once and leave no attempt behind them.
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { PROTOCOL_VERSION, type Fetcher } from '../client.ts';
 import { EXT, PROTOCOL_MODERN } from '../extensions.ts';
@@ -14,8 +15,8 @@ afterEach(() => stopAllServers());
 // A server that answers with `status` (a number) or as MCP ('ok') — switchable while the
 // test runs. `era` is the era it speaks: a legacy server answers `server/discover` with
 // `-32601`, a modern one with its version list and the extensions it advertises.
-function flaky(initial: number | 'ok' = 'ok', opts: { era?: 'legacy' | 'modern'; extensions?: Record<string, Record<string, never>> } = {}) {
-  const box = { mode: initial as number | 'ok', calls: [] as string[] };
+function flaky(initial: number | 'ok' = 'ok', opts: { era?: 'legacy' | 'modern'; extensions?: Record<string, Record<string, never>>; legacyExtensions?: Record<string, Record<string, never>>; skills?: unknown[] } = {}) {
+  const box = { mode: initial as number | 'ok', calls: [] as string[], skills: (opts.skills ?? []) as unknown[] };
   const fetch: Fetcher = async (_url, init) => {
     const body = JSON.parse(String(init.body));
     box.calls.push(body.method);
@@ -23,9 +24,10 @@ function flaky(initial: number | 'ok' = 'ok', opts: { era?: 'legacy' | 'modern';
     if (body.id === undefined) return new Response(null, { status: 202 });
     if (body.method === 'server/discover' && opts.era === 'modern')
       return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [PROTOCOL_MODERN], capabilities: { tools: {}, ...(opts.extensions ? { extensions: opts.extensions } : {}) } } });
-    const result = body.method === 'initialize' ? { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'Tracker', version: '1' }, capabilities: { tools: {} } }
+    const result = body.method === 'initialize' ? { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'Tracker', version: '1' }, capabilities: { tools: {}, ...(opts.legacyExtensions ? { extensions: opts.legacyExtensions } : {}) } }
       : body.method === 'tools/list' ? { tools: [{ name: 'find', annotations: { readOnlyHint: true } }, { name: 'edit' }] }
       : body.method === 'tools/call' ? { content: [{ type: 'text', text: 'ok' }] }
+      : body.method === 'skills/list' ? { skills: box.skills }
       : undefined;
     if (!result) return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: `Method not found: ${body.method}` } });
     return Response.json({ jsonrpc: '2.0', id: body.id, result });
@@ -477,5 +479,58 @@ describe('the era of a connection', () => {
     });
     await m4.start();
     expect(off).toEqual([]);
+  });
+});
+
+
+// Skills a server serves (SEP-2640): listed on every connect into the entry, answered by
+// `skills()` in config order, and let go with the server — on a reconnect, a lost call,
+// disable or remove.
+describe('the skills a server serves', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const skillOf = (uri: string, name: string, description: string) => ({
+    uri,
+    frontmatter: { name, description },
+    resources: [{ uri, digest, size: 10 }],
+  });
+  const git = (description: string) => skillOf('skill://git-workflow/SKILL.md', 'git-workflow', description);
+
+  test('a legacy server that advertises skills lists them; a reconnect re-lists; a lost call, disable and remove take them', async () => {
+    const s = flaky('ok', { era: 'legacy', legacyExtensions: { [EXT.skills]: {} }, skills: [git('Follow the rules')] });
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'webstorm', spec: { url: 'http://x' } }], { fetch: s.fetch, schedule, timers: t.timers });
+    await m.start();
+    expect(s.box.calls).toContain('skills/list');
+    expect(m.skills().map((k) => [k.id, k.description])).toEqual([['mcp/webstorm/git-workflow', 'Follow the rules']]);
+    expect(m.list()[0]).toMatchObject({ extensions: ['skills'], skillCount: 1, era: 'legacy' });
+    // A reconnect reads the listing again: a changed description arrives.
+    s.box.skills = [git('New rules')];
+    await m.restart('webstorm');
+    expect(m.skills().map((k) => k.description)).toEqual(['New rules']);
+    // A lost call drops the skills with the tools.
+    s.box.mode = 502;
+    await m.groups()[0]!.exec('webstorm:find', {});
+    expect(m.skills()).toEqual([]);
+    expect(m.list()[0]!.skillCount).toBeUndefined();
+    // Back again, then disabled and removed: the skills go with it.
+    s.box.mode = 'ok';
+    await m.restart('webstorm');
+    expect(m.skills()).toHaveLength(1);
+    m.disable('webstorm');
+    expect(m.skills()).toEqual([]);
+    await m.enable('webstorm');
+    expect(m.skills()).toHaveLength(1);
+    m.remove('webstorm');
+    expect(m.skills()).toEqual([]);
+  });
+
+  test('a modern server that does not advertise skills sends no skills/list', async () => {
+    const s = flaky('ok', { era: 'modern' });
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'tracker', spec: { url: 'http://x' } }], { fetch: s.fetch, schedule, timers: t.timers });
+    await m.start();
+    expect(s.box.calls).not.toContain('skills/list');
+    expect(m.skills()).toEqual([]);
+    expect('skillCount' in m.list()[0]!).toBe(false);
   });
 });

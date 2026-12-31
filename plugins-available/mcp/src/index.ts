@@ -553,6 +553,9 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
   const built = make('mcp', {
     name: 'mcp',
     tools: manager.groups(),
+    // The skills the connected servers listed; the host calls this hook whenever it reads
+    // its skill list, so it answers synchronously from the last listing.
+    skills: () => manager.skills(),
     surface: undefined,
     configSchema: configSchema(z),
     // `/mcp` in the chat, `:mcp` on the command line — the person's, never the model's.
@@ -562,7 +565,7 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
       services = host.services;
       for (const line of early.splice(0)) host.services?.pushLog?.(line);
     },
-  }) as { tools?: unknown[]; ready?: Promise<unknown> };
+  }) as { tools?: unknown[]; skills?: () => unknown[]; ready?: Promise<unknown> };
   plugin = built;
   built.ready = manager.start();
   return built;
