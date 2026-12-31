@@ -103,12 +103,13 @@ skills: () => [{
 The id is the whole identity: `mcp/<server>/<skill-path>`, three segments or more, each
 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, and the host reads the server from the id's second
 segment (the skill's `source` is that server). The host offers an entry only when its id
-has that form and it carries a non-empty `name`, `path` and `hash`, at least one
-`filePaths` entry and a `read` function; anything else is dropped, with a log line naming
-the plugin and the id. The first plugin to serve an id keeps it; a later plugin's same id
-is dropped and said so. `filePaths` names the files under the skill's root, `SKILL.md`
-first, and `read(file)` answers `{ ok: true, text }` with that file's text (`SKILL.md`
-when no file is named) or `{ ok: false, message }` saying why it cannot be read.
+has that form and it carries a non-empty `name`, `path` and `hash`, a string
+`description`, at least one `filePaths` entry and a `read` function; anything else is
+dropped, with a log line naming the plugin and the id (said once per plugin in the app).
+The first plugin to serve an id keeps it; a later plugin's same id is dropped and said so.
+`filePaths` names the files under the skill's root, `SKILL.md` first, and `read(file)`
+answers `{ ok: true, text }` with that file's text (`SKILL.md` when no file is named) or
+`{ ok: false, message }` saying why it cannot be read.
 
 A served skill is listed only once the person approved it: its trust record is its own
 (`skill:mcp:<server>:<uri>`, held against the listing's `hash`), and trusting the plugin
@@ -291,6 +292,14 @@ is there before you call, as with `pipelines`:
   daemon half fired, to this app, `cb` getting `{ plugin, kind, payload?, at }` per event
   and answering with its own unsubscribe. The delivery is per plugin and per app: one
   plugin never hears another's bus, and every attached app hears its own copy.
+
+One reading of a `payload` is the host's own: the trigger engine reads an event's payload as
+`{ captures, dryRun?, eventId? }` — `captures` an object of scalars (strings, numbers and
+booleans) matched by a trigger rule's captures, `dryRun: true` a rehearsal, and `eventId` a
+non-empty string of at most 200 characters appended to the dedupe claim (`:<eventId>`): two
+events with the same captures and different ids start two runs, while the same id twice starts
+one. A bad `eventId` is dropped with one log line and the event runs without it. The rule's
+own binding is docs/usage.md's "The trigger binding".
 
 The `log` kind is the delivery a person reads: every app that hears a `log`-kind event
 puts a line of it in ITS log — `[<plugin>] <text>`, with `text` read from `payload.text` —

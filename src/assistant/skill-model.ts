@@ -176,8 +176,15 @@ export async function skillToolResult(finder: () => FoundSkills, args: Record<st
 // skill's through the plugin's own `read` (its hash and files stay the listing's).
 export async function readSkillBody(listed: FoundSkill): Promise<{ ok: true; skill: FoundSkill; body: string } | { ok: false; message: string }> {
   if (isServedSkill(listed)) {
-    const r = await listed.read();
-    return r.ok ? { ok: true, skill: listed, body: r.text } : { ok: false, message: r.message };
+    // A plugin's `read` that rejects answers the same refusal shape a resolved `{ ok: false }`
+    // does, in the plugin's own words under the skill's id: a caller past the person's y/n
+    // has no second path for a rejection.
+    try {
+      const r = await listed.read();
+      return r.ok ? { ok: true, skill: listed, body: r.text } : { ok: false, message: r.message };
+    } catch (e) {
+      return { ok: false, message: `${listed.id}: ${e instanceof Error ? e.message : String(e)}` };
+    }
   }
   const again = rereadSkill(listed);
   return again.ok ? { ok: true, skill: { ...listed, ...again.skill, source: listed.source }, body: again.skill.body } : { ok: false, message: again.message };

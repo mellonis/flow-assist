@@ -416,6 +416,11 @@ test('readSkillBody reads a disk directory again, and a served skill through its
   expect(isServedSkill(served)).toBe(true);
 });
 
+test('a served read that rejects answers its own message under the skill id, never a rejection', async () => {
+  const served = fakeServed({ read: async () => { throw new Error('the server dropped'); } });
+  expect(await readSkillBody(served)).toEqual({ ok: false, message: 'mcp/webstorm/git-workflow: the server dropped' });
+});
+
 // ── the bytes shown are the bytes hashed ───────────────────────────────────────
 test('a file beside the body is framed from the walk the skill was hashed in, not read again', () => {
   const w = world();

@@ -20,6 +20,9 @@ function entryError(entry: unknown, seen: ReadonlySet<string>): string | null {
   const label = typeof s.id === 'string' ? s.id : '(no id)';
   if (typeof s.id !== 'string' || !PLUGIN_SKILL_ID.test(s.id)) return `${label}: id is not mcp/<server>/<skill-path>`;
   if (!present(s.name)) return `${label}: name is empty`;
+  // The description is a string the listing and the block print as it is: a non-string would
+  // throw in `skillsBlock` and `skillListing` rather than fail here.
+  if (typeof s.description !== 'string') return `${label}: description is not a string`;
   if (!present(s.path)) return `${label}: path is empty`;
   if (!present(s.hash)) return `${label}: hash is empty`;
   if (!Array.isArray(s.filePaths) || s.filePaths.length === 0) return `${label}: filePaths is empty`;

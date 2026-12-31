@@ -83,16 +83,18 @@ test('an entry with a bad id or a missing field is dropped and reported', () => 
   const noRead = skill('mcp/notes/unreadable', { read: undefined as never });
   const noHash = skill('mcp/notes/hashless', { hash: '' });
   const noFiles = skill('mcp/notes/fileless', { filePaths: [] });
-  const plugin = pluginOf('notes', () => [good, badId, tooShort, noRead, noHash, noFiles]);
+  const noDescription = skill('mcp/notes/describeless', { description: 7 as never });
+  const plugin = pluginOf('notes', () => [good, badId, tooShort, noRead, noHash, noFiles, noDescription]);
   const errors: Array<{ plugin: string; why: string }> = [];
   const kept = pluginSkillsOf([plugin], { builtins: [], disabled: new Set(), untrusted: [] }, (p, why) => errors.push({ plugin: p, why }));
   expect(kept).toEqual([good]);
-  expect(errors.map((e) => e.plugin)).toEqual(['notes', 'notes', 'notes', 'notes', 'notes']);
+  expect(errors.map((e) => e.plugin)).toEqual(['notes', 'notes', 'notes', 'notes', 'notes', 'notes']);
   expect(errors[0]!.why).toContain('notes/style');
   expect(errors[1]!.why).toContain('mcp/a');
   expect(errors[2]!.why).toContain('mcp/notes/unreadable');
   expect(errors[3]!.why).toContain('mcp/notes/hashless');
   expect(errors[4]!.why).toContain('mcp/notes/fileless');
+  expect(errors[5]!.why).toBe('mcp/notes/describeless: description is not a string');
 });
 
 test('a throwing skills hook gives nothing for that plugin and is named through onError', () => {
