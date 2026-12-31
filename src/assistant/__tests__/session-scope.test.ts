@@ -4,6 +4,7 @@
 import { expect, test } from 'bun:test';
 import { Conversation } from '../conversation.ts';
 import { NO_FILE, applySession, snapshotSession } from '../conversation-session.ts';
+import { systemPromptOf } from '../conversation-turn.ts';
 import { SKILL_TOOL } from '../skill-file.ts';
 import { BARE_SCOPE, type ResolvedScope } from '../scope-resolve.ts';
 import { fakeDeps } from './conversation-deps.ts';
@@ -93,6 +94,16 @@ test('writes: deny withholds the write tools from the session\'s own turn, and a
   expect(o.withholdTools).toContain('write_file');
   expect(o.withholdTools).toContain('run_command');
   expect(o.allowTools).toEqual(['read_file', 'search']);
+});
+
+test('a session under a preload scope carries its skills-list body in the system prompt; a child of it does not (the child gets it in its first message)', () => {
+  // The skill does not resolve here; the refusal line is the marker that the preload was
+  // attempted at all — it names the scope the names came from.
+  const preloadScope = scopeOf({ skills: 'preload', preload: ['plainlog/plainlog'], tools: ['read_file', 'search', 'skill'] });
+  const session = new Conversation(fakeDeps(), { kind: 'session', scope: preloadScope });
+  expect(systemPromptOf(session) ?? '').toContain('skills not preloaded — ');
+  const child = new Conversation(fakeDeps(), { kind: 'subagent', scope: preloadScope });
+  expect(systemPromptOf(child) ?? '').not.toContain('skills not preloaded');
 });
 
 test('no scope keeps the screens block', () => {

@@ -13,7 +13,7 @@ import type { AutoMode } from './auto.js';
 import type { AgentRef, TaskWrites } from './conversation-types.js';
 import type { OnAsk } from './agent-rules.js';
 import { uniqueLabel } from './subagent-command.js';
-import { ignoredSkillsNote, preloadNames, preloadNote, withPreload, type Preload, type PreloadName, type PreloadedSkill } from './agent-skills.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, type Preload, type PreloadName, type PreloadedSkill } from './agent-skills.js';
 
 // What the host gives a `subagent` call so it can start an agent: the agent files as of
 // now, the cap on their auto mode, the tool groups loaded, the labels of the live children.
@@ -45,7 +45,7 @@ export const AGENTS_LISTED_MAX = 20;
 
 export type AgentStartPlan =
   | { ok: false; message: string }
-  | { ok: true; id: string; label: string; prompt: string; mode: AutoMode; agent: AgentRef; toolGroups: string[] | null; absent: string[]; skills: PreloadedSkill[]; head: string; note: string; writes: TaskWrites; onAsk: OnAsk[]; model?: string; roleNote: string; scope?: ResolvedScope };
+  | { ok: true; id: string; label: string; prompt: string; mode: AutoMode; agent: AgentRef; toolGroups: string[] | null; absent: string[]; skills: PreloadedSkill[]; preloadText: string; note: string; writes: TaskWrites; onAsk: OnAsk[]; model?: string; roleNote: string; scope?: ResolvedScope };
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -109,7 +109,10 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
   const loaded: Preload = wantsPreload && names.length ? (starter.preload ? starter.preload(names, id) : { ok: false, message: `@${id} names skills, which cannot be loaded here` }) : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { ok: false, message: `subagent: ${loaded.message}` };
   const filled = fillPrompt(agent, values);
-  const body = withPreload(filled, loaded.text);
+  // The prompt is the task the child reads as its first message; the preloaded skill bodies
+  // ride the child's system prompt (`skillsNowOf`, after the skills index), so the prompt
+  // stays the same whatever the files say and `head` and `prompt` are one text.
+  const prompt = extra ? `${filled}\n\n${AGENT_FOLLOW_UP}\n${extra}` : filled;
   // A scope's tool names replace the file's groups (#185): the plan carries the scope
   // and names no group — the groups belong to a file with no `scope:`.
   const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
@@ -117,8 +120,7 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     ok: true,
     id,
     label: uniqueLabel(id, starter.labels()),
-    prompt: extra ? `${body}\n\n${AGENT_FOLLOW_UP}\n${extra}` : body,
-    head: extra ? `${filled}\n\n${AGENT_FOLLOW_UP}\n${extra}` : filled,
+    prompt,
     mode: leashOf(agent.auto, scope?.auto ?? null, starter.cap()),
     // What a run of the agent may change: the scope's `writes` when it states one (the
     // last scope in its chain wins), else the file's own, the worker default where both
@@ -129,6 +131,7 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     toolGroups: groups.groups,
     absent: groups.absent,
     skills: loaded.skills,
+    preloadText: loaded.text,
     note: [preloadNote(id, loaded.skills), ignoredSkillsNote(id, wantsPreload, names, scope)].filter(Boolean).join('\n'),
     ...(started.model ? { model: started.model } : {}),
     roleNote: started.note ?? '',

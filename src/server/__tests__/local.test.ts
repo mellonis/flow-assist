@@ -61,7 +61,7 @@ const textOf = (rows: RowData[]): string => rows.map((r) => String(r.content ?? 
 // its system, as the ask-parent tests route theirs.
 const systemOf = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
 const subScript = (model: ScriptedModel) =>
-  model.when((req) => systemOf(req).includes("The person's task: job") && (req as { stream?: boolean }).stream === true);
+  model.when((req) => JSON.stringify(req.messages).includes("The person's task: job") && (req as { stream?: boolean }).stream === true);
 
 // A child of `conv` whose question stays parked, as a route that settles it later leaves
 // it: the session offers the ask with the child's label as its path.

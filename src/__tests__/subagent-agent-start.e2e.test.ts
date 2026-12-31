@@ -77,10 +77,10 @@ test('positional values fill the parameters in the declared order; an optional o
   child.script([{ text: 'ok' }], [{ text: 'ok' }]);
   await ask(ui, '/subagent @job T-1');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('POS-A ticket=T-1 branch=[]');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: POS-A ticket=T-1 branch=[]");
   await ask(ui, '/subagent @job T-2 feature');
   await settleUntil(() => child.requests.length === 2);
-  expect(firstUser(child.requests[1]!)).toBe('POS-A ticket=T-2 branch=[feature]');
+  expect(firstUser(child.requests[1]!)).toBe("The person's task: POS-A ticket=T-2 branch=[feature]");
   ui.app.unmount();
 });
 
@@ -93,7 +93,7 @@ test('the last parameter takes the rest of the line, spaces and line break kept'
   await ui.type('second line');
   await ui.press('return');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('REST-A T-1|fix  the export\nsecond line');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: REST-A T-1|fix  the export\nsecond line");
   ui.app.unmount();
 });
 
@@ -103,10 +103,10 @@ test('name=value pairs come first, a value one word or "quoted", positional valu
   child.script([{ text: 'ok' }], [{ text: 'ok' }]);
   await ask(ui, '/subagent @job branch="feat x" T-5');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('NAMED-A T-5|feat x|');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: NAMED-A T-5|feat x|");
   await ask(ui, '/subagent @job note=hello ticket=T-6 branch=b');
   await settleUntil(() => child.requests.length === 2);
-  expect(firstUser(child.requests[1]!)).toBe('NAMED-A T-6|b|hello');
+  expect(firstUser(child.requests[1]!)).toBe("The person's task: NAMED-A T-6|b|hello");
   ui.app.unmount();
 });
 
@@ -139,7 +139,7 @@ test('a missing required parameter is asked in a block titled @name: parameter; 
   expect(child.requests).toHaveLength(0);
   await ask(ui, 'main');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('ASK-A T-1|main');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: ASK-A T-1|main");
   ui.app.unmount();
 });
 
@@ -158,7 +158,7 @@ test('two missing parameters are asked one after the other, in the declared orde
   expect(frameOf(ui)).toContain('→ T-9');
   await ask(ui, 'dev');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('ASK-B T-9|dev');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: ASK-B T-9|dev");
   ui.app.unmount();
 });
 
@@ -187,8 +187,9 @@ test('the child receives the filled prompt, is labeled by the agent\'s id, and s
   // drawn fact that the subagent is here is the door's badge.
   await settleUntil(() => frameOf(ui).includes('↓ 1 in background'));
   await settleUntil(() => frameOf(ui).includes('first answer'));
-  expect(firstUser(child.requests[0]!)).toBe('START-A T-1');
-  expect(String((child.requests[0]!.messages as Array<{ role: string; content: string }>)[0]!.content)).toContain("The person's task: START-A T-1");
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: START-A T-1");
+  // The task is the first message; the system prompt holds the standing rules only.
+  expect(String((child.requests[0]!.messages as Array<{ role: string; content: string }>)[0]!.content)).not.toContain('START-A T-1');
   await ask(ui, '/subagent');
   // The child stays after its answer: its last run delivered, so the default listing
   // folds it, and `list all` draws the row with its number.
@@ -233,7 +234,7 @@ test('--auto with an agent is refused; --with-context hands the summary over as 
   await ask(ui, '/subagent @job --with-context T-1');
   await settleUntil(() => child.requests.length === 1);
   expect(JSON.stringify(child.requests[0])).toContain('SUMMARY-MARK');
-  expect(firstUser(child.requests[0]!)).toBe('FLAG-A T-1');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: FLAG-A T-1");
   ui.app.unmount();
 });
 
@@ -453,7 +454,8 @@ test('the person\'s start preloads the scope\'s skills-list: and notes its origi
   child.script([{ text: 'ok' }]);
   await ask(ui, '/subagent @job');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toContain('TICKET-BODY');
+  expect(firstUser(child.requests[0]!)).not.toContain('TICKET-BODY');
+  expect(String((child.requests[0]!.messages as Array<{ role: string; content?: unknown }>).find((m) => m.role === 'system')?.content ?? '')).toContain('TICKET-BODY');
   await settleUntil(() => frameOf(ui).includes('skills preloaded'));
   expect(frameOf(ui)).toContain('@job: skills preloaded — tk/ticket (scope journal)');
   ui.app.unmount();
@@ -479,7 +481,7 @@ test('the person\'s start under a scope whose mode is none preloads nothing and 
   child.script([{ text: 'ok' }]);
   await ask(ui, '/subagent @job');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('SCOPE-IGN go');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: SCOPE-IGN go");
   await settleUntil(() => frameOf(ui).includes('was ignored'));
   expect(frameOf(ui)).toContain("@job: the scope's skills list was ignored — the scope's mode is none");
   ui.app.unmount();

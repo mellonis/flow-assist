@@ -15,8 +15,8 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
-const taskScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`Task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const taskScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`Task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const rigOf = (model: ScriptedModel) => conversationRig(model, { ai: { backgroundFollowUp: false } });
 
 // A child of `rig.conv` whose run is begun, not awaited — as a tool call starts one.

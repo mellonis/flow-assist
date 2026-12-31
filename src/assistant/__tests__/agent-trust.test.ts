@@ -210,7 +210,7 @@ test('the trust ask lists the file\'s skills first, then the scope\'s with (scop
   const scope = resolveAgentScope('journal', w.found());
   if (!scope.ok) throw new Error(scope.message);
   const { line } = agentTrustRequest(agent, 'job', 'ask', false, scope.scope);
-  expect(line).toContain('skills: notes/base, plainlog/plainlog (scope journal) (loaded into its first message)');
+  expect(line).toContain('skills: notes/base, plainlog/plainlog (scope journal) (loaded into its system prompt)');
 });
 
 test('the trust ask has no skills line when neither the file nor the scope names one', () => {

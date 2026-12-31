@@ -15,8 +15,8 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
-const taskScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`Task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const taskScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`Task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const taskSpec = (label: string, prompt: string): ChildSpec => spec(label, prompt, { kind: 'task', by: 'model' });
 const ask = (question: string): Step[] => [{ tool: 'ask_parent', args: { question } }];
@@ -266,8 +266,8 @@ test('answer_child is offered to a session and a subagent, withheld from a task 
   scheduled(rig, taskSpec('t', 'task job'));
   await settledAll(rig);
   await rig.idle();
-  const subReq = model.requests.find((r) => system(r).includes("The person's task: sub job"));
-  const taskReq = model.requests.find((r) => system(r).includes('Task: task job'));
+  const subReq = model.requests.find((r) => JSON.stringify(r.messages).includes("The person's task: sub job"));
+  const taskReq = model.requests.find((r) => JSON.stringify(r.messages).includes('Task: task job'));
   expect(toolNames(subReq)).toContain('answer_child');
   expect(toolNames(subReq)).toContain('ask_parent');
   expect(toolNames(taskReq)).not.toContain('answer_child');

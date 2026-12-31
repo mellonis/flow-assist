@@ -41,13 +41,13 @@ const lockMark = (file: string) => { const st = fs.statSync(file); return `${st.
 const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 const RESULT = 'job finished:\njob result';
 // The chat's own requests, the task's left out.
-const chatRequests = (model: ScriptedModel) => model.requests.filter((r) => !system(r).includes('Task: slow job')).length;
+const chatRequests = (model: ScriptedModel) => model.requests.filter((r) => !JSON.stringify(r.messages).includes('Task: slow job')).length;
 
 // Session A asks; its answer starts a background task, held until the test releases it.
 async function startWithTask(model: ScriptedModel) {
   const dir = dirOf();
   model.script([{ tool: 'subagent', args: { task: 'slow job', label: 'job' } }], [{ text: 'Started it.' }]);
-  const task = model.when((req) => system(req).includes('Task: slow job'));
+  const task = model.when((req) => JSON.stringify(req.messages).includes('Task: slow job'));
   task.script([{ hold: true }, { text: 'job result' }]);
   const ui = await bootApp(model, 236, 28, undefined, { sessions: { dir }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');
@@ -271,9 +271,9 @@ test('a session left with two tasks reads `here · working` after the first resu
   const model = new ScriptedModel();
   const dir = dirOf();
   model.script([{ tool: 'subagent', args: { task: 'slow job', label: 'job' } }], [{ tool: 'subagent', args: { task: 'second job', label: 'job2' } }], [{ text: 'Started both.' }]);
-  const first = model.when((req) => system(req).includes('Task: slow job'));
+  const first = model.when((req) => JSON.stringify(req.messages).includes('Task: slow job'));
   first.script([{ hold: true }, { text: 'job result' }]);
-  const second = model.when((req) => system(req).includes('Task: second job'));
+  const second = model.when((req) => JSON.stringify(req.messages).includes('Task: second job'));
   second.script([{ hold: true }, { text: 'second result' }]);
   const ui = await bootApp(model, 236, 28, undefined, { sessions: { dir }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');

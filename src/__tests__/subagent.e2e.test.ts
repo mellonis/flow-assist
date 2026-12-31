@@ -115,7 +115,7 @@ test('the prompt reaches the model as written: its spacing and line breaks are k
   await ui.type('gamma');
   await ui.press('return');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('KEEP-ALPHA  beta\ngamma');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: KEEP-ALPHA  beta\ngamma");
   ui.app.unmount();
 });
 
@@ -228,7 +228,7 @@ test('--with-context hands the summary to the child, and never the history', asy
   expect(sent).not.toContain('HISTORY-WORD');
   expect(sent).not.toContain('POST-WORD');
   // The flag is not part of the prompt the child is given.
-  expect(firstUser(child.requests[0]!)).toBe('WITH-CTX carry on');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: WITH-CTX carry on");
   ui.app.unmount();
 });
 
@@ -252,7 +252,7 @@ test('--auto is accepted as a leading flag, with --with-context in either order:
   await settleUntil(() => frameOf(ui).includes('◆ auto-one-fix finished:'));
   expect(frameOf(ui)).not.toContain('needs writes');
   expect(child.requests).toHaveLength(1);
-  expect(firstUser(child.requests[0]!)).toBe('AUTO-ONE fix it');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: AUTO-ONE fix it");
   expect(model.requests).toHaveLength(1);
   ui.app.unmount();
 });

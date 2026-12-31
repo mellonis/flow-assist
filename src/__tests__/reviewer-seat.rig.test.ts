@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const checkScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const checkScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 
 // A session whose record holds `report`, and then a final answer — through the
 // channels the real ones use: the report is a child's, delivered (the record's only
@@ -155,7 +155,7 @@ function scopedReviewer(rig: Rig, scopeName: string, scopeText: string, doc: str
 // the person's key does.
 async function routed(report: string, answers: string[], opts: { file?: 'trusted' | 'untrusted' | 'none'; doc?: string; reviewer?: 'on' | 'ask'; consent?: boolean; setup?: (rig: Rig) => void } = {}) {
   const model = new ScriptedModel();
-  const sub = model.when((req) => system(req).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
+  const sub = model.when((req) => JSON.stringify(req.messages).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
   sub.script([{ text: report }]);
   model.script(...answers.map((text) => [{ text }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false, reviewer: opts.reviewer ?? 'on' } });
@@ -191,7 +191,7 @@ test('a claim with no verdict behind it runs one reviewer, and the answer names 
   // The child's task is its file's body (the checklist instruction) with the draft
   // answer and the replayed plan block as the checklist input — the named-agent path's
   // composition, nothing more.
-  expect(firstUser(sub.requests[0]!)).toBe(`${REVIEW_BODY}\n\n${AGENT_FOLLOW_UP}\nDone.`);
+  expect(firstUser(sub.requests[0]!)).toBe(`The person's task: ${REVIEW_BODY}\n\n${AGENT_FOLLOW_UP}\nDone.`);
   // The verdict the delivery parsed into the record is the one the claim names.
   const fixed = `Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`;
   expect(rig.conv.content).toBe(fixed);
@@ -205,7 +205,7 @@ test('a non-empty plan rides the routed input after the draft answer', async () 
   // draws — the reviewer checks the plan's items beside the answer.
   const block = planBlock(rig.conv.plan.snapshot(), rig.conv.plan.promises());
   expect(block).toContain('seal the valve');
-  expect(firstUser(sub.requests[0]!)).toBe(`${REVIEW_BODY}\n\n${AGENT_FOLLOW_UP}\nDone.\n\n${block}`);
+  expect(firstUser(sub.requests[0]!)).toBe(`The person's task: ${REVIEW_BODY}\n\n${AGENT_FOLLOW_UP}\nDone.\n\n${block}`);
 });
 
 test('a needs-fixes verdict is named as it stands — no second run, no repair loop', async () => {
@@ -264,7 +264,7 @@ test('a reviewer file with a required parameter nothing fills bounces the claim 
   expect(rig.conv.content).toBe(SHELF);
 });
 
-test('a skill the reviewer file names is preloaded into its prompt, after the body and before the follow-up', async () => {
+test('a skill the reviewer file names is preloaded into its system prompt, after the skills index, never its task message', async () => {
   const doc = `---\ndescription: checks work against the design and ends with a verdict\nskills: review-notes\nwrites: deny\n---\n${REVIEW_BODY}\n`;
   const { rig, sub } = await routed('The seal is checked.\nVerdict: approve', ['Done.'], {
     doc,
@@ -272,17 +272,17 @@ test('a skill the reviewer file names is preloaded into its prompt, after the bo
   });
   expect(spawned(rig)).toEqual(['reviewer']);
   const prompt = firstUser(sub.requests[0]!);
-  // The named skill's framed body rides the prompt exactly where the named-agent path
-  // puts it: after the file's body, before the follow-up that carries the checklist
-  // input.
-  expect(prompt).toContain('THE-REVIEW-NOTES');
-  expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeGreaterThan(prompt.indexOf(REVIEW_BODY));
-  expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeLessThan(prompt.indexOf(AGENT_FOLLOW_UP));
+  const sys = system(sub.requests[0]!);
+  // The named skill's framed body rides the SYSTEM prompt, after the skills index — the
+  // same place the named-agent path puts it; the task message stays the body alone.
+  expect(prompt).not.toContain('THE-REVIEW-NOTES');
+  expect(sys).toContain('THE-REVIEW-NOTES');
+  expect(sys.indexOf('THE-REVIEW-NOTES')).toBeGreaterThan(sys.indexOf('Skills you can load'));
   expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
 });
 
 
-test('a reviewer file under a scope with skills-list: preloads the scope\'s skills and the journal carries the note', async () => {
+test('a reviewer file under a scope with skills-list: preloads the scope\'s skills into its system prompt and the journal carries the note', async () => {
   const plug = pluginWithSkill('tk', 'ticket', 'TICKET-BODY');
   const scopeText = '---\ninclude: global\nskills-list: tk/ticket\n---\n';
   const doc = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\nscope: journal\n---\n${REVIEW_BODY}\n`;
@@ -295,9 +295,10 @@ test('a reviewer file under a scope with skills-list: preloads the scope\'s skil
   });
   expect(spawned(rig)).toEqual(['reviewer']);
   const prompt = firstUser(sub.requests[0]!);
-  expect(prompt).toContain('TICKET-BODY');
-  expect(prompt.indexOf('TICKET-BODY')).toBeGreaterThan(prompt.indexOf(REVIEW_BODY));
-  expect(prompt.indexOf('TICKET-BODY')).toBeLessThan(prompt.indexOf(AGENT_FOLLOW_UP));
+  const sys = system(sub.requests[0]!);
+  expect(prompt).not.toContain('TICKET-BODY');
+  expect(sys).toContain('TICKET-BODY');
+  expect(sys.indexOf('TICKET-BODY')).toBeGreaterThan(sys.indexOf('Skills you can load'));
   const notes = rig.journal().filter((e) => e.t === 'row' && e.role === 'note').map((e) => String(e.text));
   expect(notes).toContain('@reviewer: skills preloaded — tk/ticket (scope journal)');
   expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);

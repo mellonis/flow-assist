@@ -61,8 +61,10 @@ test('a message to an idle subagent runs a turn of it: the answer is another row
   await ask(ui, '/subagent');
   // The second run delivered too: the child rests folded on.
   await settleUntil(() => chatText(ui).includes('◦ 1 children resting'));
-  // The task is the original one in both requests; the message is a turn of the person's.
-  expect(firstUser(child!.requests[1]!)).toBe('TALK-ONE go');
+  // The task is the first message in both requests; the tell is a turn of the person's.
+  expect(firstUser(child!.requests[1]!)).toBe("The person's task: TALK-ONE go");
+  const said = (child!.requests[1]!.messages as Array<{ role: string; content?: unknown }>).filter((m) => m.role === 'user');
+  expect(said.map((m) => m.content)).toEqual(["The person's task: TALK-ONE go", 'and once more?']);
   // Its sleeping row is folded in the strip until `a` shows every row, and ⏎ on it opens
   // the watch: the answer is read there.
   await ui.press('down');

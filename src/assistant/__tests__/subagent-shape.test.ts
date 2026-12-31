@@ -26,7 +26,7 @@ test('the subagent row: worker-shaped prompt, a boundary and recall, no screens,
   expect(row).toEqual({ system: 'subagent', screen: false, boundary: true, recall: true, askUser: false, askParent: true, answerChild: true, images: false, withholdTools: SUBAGENT_WITHHELD });
   expect(row).not.toHaveProperty('maxRounds');
   expect(SUBAGENT_WITHHELD).toEqual(['remind', 'ask_user', 'set_outcome', 'peer']);
-  expect(subagentPrompt('x')).toContain('Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result.');
+  expect(subagentPrompt()).toContain('Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result.');
 });
 
 test('a subagent turn: the framed task, the language directive, no tail, the boundary, recall, nothing to ask, `remind` withheld, a y/n that says no', async () => {
@@ -37,8 +37,11 @@ test('a subagent turn: the framed task, the language directive, no tail, the bou
   const o = m.seen[0]!;
   const first = o.wire[0] as { role: string; content: string };
   expect(first.role).toBe('system');
-  expect(first.content.startsWith(subagentPrompt('do it'))).toBe(true);
-  expect(subagentPrompt('do it')).toContain("The person's task: do it");
+  expect(first.content.startsWith(subagentPrompt())).toBe(true);
+  // The task is the turn's own message, never the system prompt.
+  expect(first.content).not.toContain('do it');
+  const said = o.wire[1] as { role: string; content: string };
+  expect(said).toMatchObject({ role: 'user', content: 'do it' });
   expect(first.content).toContain(languageDirective());
   expect(o.systemPrompt()).toBe(first.content);
   expect(o).not.toHaveProperty('maxRounds');
@@ -48,6 +51,22 @@ test('a subagent turn: the framed task, the language directive, no tail, the bou
   expect(o.toolCtx.askUser).toBeUndefined();
   expect(o.withholdTools).toEqual(['remind', 'ask_user', 'set_outcome', 'peer']);
   expect(await o.confirmWrite('run_command', {}, '')).toBe(false);
+});
+
+test('two subagents with different tasks send the same system prompt byte for byte: the task is the message, not the prompt', async () => {
+  const m = answering('Done.');
+  const deps = fakeDeps({ chatLLM: m.chatLLM });
+  const a = subagentOf(deps);
+  const b = subagentOf(deps);
+  await a.send('first task');
+  await b.send('second task');
+  const [one, two] = m.seen;
+  expect(one!.systemPrompt()).toBe(two!.systemPrompt());
+  expect(one!.systemPrompt()).not.toContain('first task');
+  expect(two!.systemPrompt()).not.toContain('second task');
+  // Each task is the conversation's own message.
+  expect((one!.wire.at(-1) as { content: string }).content).toBe('first task');
+  expect((two!.wire.at(-1) as { content: string }).content).toBe('second task');
 });
 
 test('a subagent\'s own summary rides every round\'s system prompt, the handed one included, and a later one replaces it', async () => {

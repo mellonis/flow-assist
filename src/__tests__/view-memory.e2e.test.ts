@@ -327,7 +327,7 @@ test('a session left scrolled up and then put away comes back at its line throug
 // keeps it loaded.
 async function leftAtItsEnd(away: boolean) {
   const model = new ScriptedModel();
-  const task = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes('Task: slow job'));
+  const task = model.when((req) => JSON.stringify(req.messages).includes('Task: slow job'));
   task.script([{ hold: true }, { text: 'job result' }]);
   const aSub = model.when((req) => firstUser(req).includes('session A one'));
   aSub.script(
@@ -493,7 +493,7 @@ test('/resume of the session already on screen folds what was opened, though the
 const fieldRow = (ui: UI) => frameOf(ui).split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 async function leftWithDraft(failTurn: boolean) {
   const model = new ScriptedModel();
-  const task = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes('Task: slow job'));
+  const task = model.when((req) => JSON.stringify(req.messages).includes('Task: slow job'));
   task.script([{ hold: true }, { text: 'job result' }]);
   model.script(
     [{ text: 'B answer.' }],

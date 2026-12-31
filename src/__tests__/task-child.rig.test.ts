@@ -43,8 +43,8 @@ test('a child sends the worker prompt with its task, answers with its text, and 
   const sys = rig.messages(0)[0]!;
   expect(sys.role).toBe('system');
   expect(String(sys.content)).toContain('You are a background worker');
-  expect(String(sys.content)).toContain('Task: узнать время');
-  expect(rig.sent(0)).toEqual([{ role: 'user', content: 'узнать время' }]);
+  expect(String(sys.content)).not.toContain('узнать время');
+  expect(rig.sent(0)).toEqual([{ role: 'user', content: 'Task: узнать время' }]);
   // The run is over and the child goes on: it sleeps, unclosed, with its answer kept.
   expect(child.closed).toBe(false);
   expect(child.idle).toBe(true);

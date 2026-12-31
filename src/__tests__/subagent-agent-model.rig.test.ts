@@ -71,7 +71,7 @@ test('the model starts an agent by name: the filled prompt, the id as label, the
     expect(answer).toContain('Background task started (job)');
     await rig.until(() => child.requests.length === 1);
     await childDone(rig);
-    expect(firstUser(child.requests[0]!)).toBe('GO-A ticket=T-1');
+    expect(firstUser(child.requests[0]!)).toBe("Task: GO-A ticket=T-1");
     const names = toolNames(child.requests[0]!);
     expect(names).toContain('band_look');
     expect(names).toContain('datetime');
@@ -224,7 +224,7 @@ test('prompt (task) is appended after the filled body under its line', async () 
   await call(rig, model, { agent: 'job', args: { ticket: 'T-2' }, task: 'Be brief.' });
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toBe('GO-D T-2\n\nAdditional instructions from the conversation that started you:\nBe brief.');
+  expect(firstUser(child.requests[0]!)).toBe("Task: GO-D T-2\n\nAdditional instructions from the conversation that started you:\nBe brief.");
 });
 
 test('refusals are the tool\'s answer, worded for the model, and nothing starts', async () => {
@@ -277,7 +277,7 @@ test('a parameter named like an Object.prototype member is asked for, and filled
   await call(rig, model, { agent: 'job', args: { toString: 'x' } });
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toBe('GO-P x');
+  expect(firstUser(child.requests[0]!)).toBe("Task: GO-P x");
 });
 
 test('a person\'s agent the person never started is untrusted; once started by the person it starts', async () => {
@@ -295,7 +295,7 @@ test('a person\'s agent the person never started is untrusted; once started by t
   await rig.idle();
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toBe('GO-F mine');
+  expect(firstUser(child.requests[0]!)).toBe("Task: GO-F mine");
 });
 
 test('a changed project file is untrusted again', async () => {
@@ -343,7 +343,7 @@ test('without agent the tool is as it was: the task is the label, no start line'
   expect(answer).toContain('Background task started (plain)');
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toBe('GO-J count things');
+  expect(firstUser(child.requests[0]!)).toBe("Task: GO-J count things");
   expect(rig.journal().filter((e) => e.t === 'task-start')).toHaveLength(0);
   expect(await call(rig, model, {})).toBe('Error: task is required — the work to do in the background (or `agent`, a named agent from the list).');
 });

@@ -14,7 +14,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-signal-exit-'));
 // As the app's exit path begins: the exit hooks first, then the process goes.
 exitOnSignals(() => { runExitHooks(); process.exit(0); });
 
-const isTask = (req: RecordedRequest) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes('Task: slow job');
+const isTask = (req: RecordedRequest) => JSON.stringify(req.messages).includes('Task: slow job');
 const model = new ScriptedModel();
 model.script([{ tool: 'subagent', args: { task: 'slow job', label: 'job' } }], [{ text: 'Started it.' }]);
 const task = model.when(isTask);

@@ -3,6 +3,40 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+A run's task is its first message — never part of the system prompt — and a preloaded skill
+body is in the system prompt, for a session and for a child alike. `HOST_API` stays 4,
+`WIRE_V` stays 2.
+
+- **A child's task moves out of its system prompt into its first message.** `workerPrompt()`
+  and `subagentPrompt()` are the standing worker rules alone; the task arrives as the
+  child's first message (`The person's task: <prompt>` for a subagent, `Task: <prompt>` for
+  a background task — `SendOptions.task` puts the heading before the words for the model
+  while the watch, the row and the journal keep the words alone). The system prompt
+  (`workerSystem`, `subagentHead`) therefore holds only what the agent standing gets, and
+  is the same bytes from one run of the same agent to the next: a provider's prefix cache
+  covers it up to the task (Anthropic's `cache_control` on the last system block, the
+  OpenAI-compatible prefix cache). `planAgentStart` no longer builds `head` (it was the
+  filled prompt without the skill bodies, which now ride the system prompt anyway); a
+  child stopped before its first run ever sent carries its task on the first turn it does
+  get (`seedTask` in `startChild`), so a `tell` or a wake still says what it was started
+  for. `preloaded` skills still mark the first message.
+- **A preloaded skill body rides the system prompt for every kind, not the first message.**
+  `skillsNowOf` folds the framed bodies (`preloadSkills`) after the skills index into the
+  block frozen at the conversation's first request: a session's scope preloads under
+  `skills: preload`, a child the text its start read (`ChildSpec.preloadText` →
+  `Conversation.preloadText`, kept in the saved child too) — the framing a subagent's
+  start makes. The body is in a place a compaction leaves alone (the history becomes a
+  handoff, `withLoadedSkills` keeps only a note) and in a place every run of the agent
+  shares. A skill that cannot be read answers in one line in the block, never a thrown
+  turn. Under `listed` only the index is kept (and the scope's `tools` must keep `skill`
+  for it to appear at all).
+- **The `/new @@<scope>` note matches the mode.** A `preload` scope reads `skills … are
+  preloaded`; `listed` reads `are not preloaded — the index lists them` when the allow-list
+  keeps `skill`, and `are not preloaded — its tools leave out the skill tool` when it does
+  not (the index is withheld then, so the old wording promised a list the model never saw).
+
 ## 0.4.2 — 2026-12-31
 
 A chat session can run under a scope, the lens a subagent gets. `HOST_API` stays 4,

@@ -1662,7 +1662,7 @@ export class LocalBrainClient implements BrainClient {
           ...(spec.agent ? { agent: spec.agent as never } : {}),
           ...(spec.toolGroups ? { toolGroups: spec.toolGroups } : {}),
           ...(spec.skills ? { skills: spec.skills as never } : {}),
-          ...(spec.head ? { head: spec.head } : {}),
+          ...(spec.preloadText ? { preloadText: spec.preloadText } : {}),
           ...(spec.model ? { model: spec.model } : {}),
           ...(spec.scope ? { scope: spec.scope } : {}),
         },

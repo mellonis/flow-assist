@@ -19,7 +19,7 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const write = (file: string) => [{ tool: 'run_command', args: { command: `echo x > ${file}` } }];
 const made = (rig: Rig, file: string) => fs.existsSync(path.join(rig.root, file));
@@ -356,7 +356,7 @@ test('scheduled through the host\'s slots, a subagent that waits still settles o
   expect(made(rig, 's.txt')).toBe(true);
 });
 
-const worker = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes('You are a background worker') && system(req).includes(`Task: ${task}`));
+const worker = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes('You are a background worker') && JSON.stringify(req.messages).includes(`Task: ${task}`));
 const landed = (rig: Rig): string[] => rig.conv.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
 const over = (rig: Rig) => rig.until(() => rig.registry.children.backgroundCount() === 0 && landed(rig).length === 1, 5_000);
 

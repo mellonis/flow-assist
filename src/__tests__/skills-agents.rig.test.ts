@@ -72,10 +72,10 @@ const systemOf = (req: { messages: { role: string; content?: unknown }[] }): str
 const childDone = (rig: Rig) => rig.until(() => rig.registry.children.backgroundCount() === 0);
 
 test('the named skills are framed after the filled prompt in the file\'s order, before the follow-up; the answer, the journal and the first message name them; the child keeps the skill tool', async () => {
-  const sent: Array<{ self: Conversation; options: { preloaded?: string[] } | undefined }> = [];
+  const sent: Array<{ self: Conversation; options: { preloaded?: string[]; task?: string } | undefined }> = [];
   const real = Conversation.prototype.send;
   const spy = spyOn(Conversation.prototype, 'send').mockImplementation(function (this: Conversation, ...a: Parameters<Conversation['send']>) {
-    if (this.parent) sent.push({ self: this, options: a[1] as { preloaded?: string[] } | undefined });
+    if (this.parent) sent.push({ self: this, options: a[1] as { preloaded?: string[]; task?: string } | undefined });
     return real.apply(this, a);
   });
   try {
@@ -90,13 +90,16 @@ test('the named skills are framed after the filled prompt in the file\'s order, 
     await rig.until(() => child.requests.length === 1);
     await childDone(rig);
     const first = firstUser(child.requests[0]!);
-    expect(first.startsWith('GO-S ticket=T-1\n\n[The skill «beta» — project, ')).toBe(true);
-    const at = (s: string) => first.indexOf(s);
-    expect(at('GO-S ticket=T-1')).toBeLessThan(at('BETA-BODY'));
+    const sys = systemOf(child.requests[0]!);
+    // The task message is the filled prompt and the follow-up alone — no skill body.
+    expect(first).toBe('Task: GO-S ticket=T-1\n\nAdditional instructions from the conversation that started you:\nFOLLOW-UP');
+    // The bodies ride the system prompt, after the skills index, in the file's order.
+    expect(sys).toContain('[The skill «beta» — project, ');
+    expect(sys).toContain('<skill n=');
+    const at = (t: string) => sys.indexOf(t);
+    expect(at('Skills you can load')).toBeLessThan(at('BETA-BODY'));
     expect(at('BETA-BODY')).toBeLessThan(at('«alpha»'));
     expect(at('«alpha»')).toBeLessThan(at('ALPHA-BODY'));
-    expect(at('ALPHA-BODY')).toBeLessThan(at('FOLLOW-UP'));
-    expect(first).toContain('<skill n=');
     // The skill tool is not narrowed away from the child.
     expect(toolNames(child.requests[0]!)).toContain('skill');
     // One journal line per skill, by the agent, with the hash that was read.
@@ -111,7 +114,7 @@ test('the named skills are framed after the filled prompt in the file\'s order, 
     expect(loads[1]).toMatchObject({ name: 'alpha', source: 'person', path: path.join(fs.realpathSync(alpha), 'SKILL.md'), hash: hashOf(alpha, { kind: 'person' }), by: 'agent' });
     // The first message carries the ids as a host mark; nothing else of the child is marked.
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.options).toEqual({ preloaded: ['beta', 'alpha'] });
+    expect(sent[0]!.options).toEqual({ preloaded: ['beta', 'alpha'], task: 'model' });
     expect(sent[0]!.self.api[0]).toMatchObject({ role: 'user', skills: ['beta', 'alpha'] });
   } finally { spy.mockRestore(); }
 });
@@ -146,7 +149,7 @@ test('an agent without skills sends a plain first message: no mark, no skill-loa
   const answer = await call(rig, model, { agent: 'job' });
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toBe('GO-P go');
+  expect(firstUser(child.requests[0]!)).toBe('Task: GO-P go');
   expect(answer).not.toContain('preloaded');
   expect(rig.journal().filter((e) => e.t === 'skill-load')).toEqual([]);
 });
@@ -162,9 +165,10 @@ test('a skill is read fresh at each start: an edit the person recorded is what t
   record(dir, { kind: 'person' });
   await call(rig, model, { agent: 'job' });
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toContain('FIRST-BODY');
-  expect(firstUser(child.requests[1]!)).toContain('SECOND-BODY');
-  expect(firstUser(child.requests[1]!)).not.toContain('FIRST-BODY');
+  expect(systemOf(child.requests[0]!)).toContain('FIRST-BODY');
+  expect(systemOf(child.requests[1]!)).toContain('SECOND-BODY');
+  expect(systemOf(child.requests[1]!)).not.toContain('FIRST-BODY');
+  expect(firstUser(child.requests[1]!)).not.toContain('BODY');
 });
 
 test('a skill that is not trusted fails the start, naming it and the person\'s command; nothing starts, nothing is journaled', async () => {
@@ -217,12 +221,13 @@ test('a trusted plugin\'s skill in the list is preloaded without a record', asyn
     expect(answer).toContain('@job: skills preloaded — tk/ticket');
     await rig.until(() => child.requests.length === 1);
     await childDone(rig);
-    expect(firstUser(child.requests[0]!)).toContain('PLUGIN-BODY');
+    expect(systemOf(child.requests[0]!)).toContain('PLUGIN-BODY');
+    expect(firstUser(child.requests[0]!)).not.toContain('PLUGIN-BODY');
     expect(rig.journal().filter((e) => e.t === 'skill-load')[0]).toMatchObject({ name: 'tk/ticket', source: 'plugin', by: 'agent' });
   } finally { fs.rmSync(plug, { recursive: true, force: true }); }
 });
 
-test('the bodies are sent once: the first message carries them, the child\'s system prompt only the prompt without them', async () => {
+test('the bodies are sent once: in the child\'s system prompt, never in its task message — the task message is the prompt alone', async () => {
   const { model, child, rig } = rigFor('GO-ONCE');
   person('alpha', 'ALPHA-BODY');
   agent(rig, 'job', 'skills: alpha\n', 'GO-ONCE go');
@@ -231,11 +236,43 @@ test('the bodies are sent once: the first message carries them, the child\'s sys
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
   const req = child.requests[0]!;
-  expect(firstUser(req)).toContain('ALPHA-BODY');
-  expect(systemOf(req)).toContain('GO-ONCE go');
-  expect(systemOf(req)).toContain('FOLLOW');
-  expect(systemOf(req)).not.toContain('ALPHA-BODY');
-  expect(systemOf(req)).not.toContain('«alpha»');
+  // The task — the filled prompt and the follow-up — is the child's first message.
+  expect(firstUser(req)).toBe('Task: GO-ONCE go\n\nAdditional instructions from the conversation that started you:\nFOLLOW');
+  expect(firstUser(req)).not.toContain('ALPHA-BODY');
+  // The skill body is in the system prompt, once, and the task text is not.
+  expect(systemOf(req)).toContain('ALPHA-BODY');
+  expect(systemOf(req)).toContain('«alpha»');
+  expect(systemOf(req)).not.toContain('GO-ONCE go');
+  expect(systemOf(req)).not.toContain('FOLLOW');
+});
+
+test('a preloaded skill body survives a compaction: it is in the system prompt, the handoff replaces the history only', async () => {
+  const caught: Conversation[] = [];
+  const real = Conversation.prototype.send;
+  const spy = spyOn(Conversation.prototype, 'send').mockImplementation(function (this: Conversation, ...a: Parameters<Conversation['send']>) {
+    if (this.parent) caught.push(this);
+    return real.apply(this, a);
+  });
+  try {
+    const { model, child, rig } = rigFor('GO-COMP');
+    person('alpha', 'ALPHA-BODY');
+    agent(rig, 'job', 'skills: alpha\n', 'GO-COMP go');
+    child.script([{ text: 'ok' }], [{ text: 'after' }]);
+    await call(rig, model, { agent: 'job' });
+    await rig.until(() => child.requests.length === 1);
+    await childDone(rig);
+    // A compaction: the history becomes the handoff and the summary names the skill without
+    // its text — the next turn's system prompt still carries the body.
+    const c = caught[0]!;
+    model.script([{ text: handoff('CH') }]);
+    const folded = await foldIntoHandoff(c, c.api.slice(), new AbortController().signal);
+    expect(folded.summary).toContain(SKILLS_LINE);
+    expect(folded.summary).not.toContain('ALPHA-BODY');
+    void c.send('go on');
+    await rig.until(() => child.requests.some((r) => JSON.stringify(r.messages).includes('go on')));
+    const after = child.requests.find((r) => JSON.stringify(r.messages).includes('go on'))!;
+    expect(systemOf(after)).toContain('ALPHA-BODY');
+  } finally { spy.mockRestore(); }
 });
 
 test('the preload is capped at 64 KiB in all: the start fails naming the skill that crosses it', async () => {
@@ -273,11 +310,13 @@ test('a scope\'s skills-list: preloads beside the file\'s skills, deduped by res
     expect(answer).toContain('@job: skills preloaded — tk/ticket, tk/notes (scope journal)');
     await rig.until(() => child.requests.length === 1);
     await childDone(rig);
-    const first = firstUser(child.requests[0]!);
-    expect(first.indexOf('TICKET-BODY')).toBeGreaterThan(first.indexOf('GO-SC go'));
-    expect(first.indexOf('TICKET-BODY')).toBeLessThan(first.indexOf('NOTES-BODY'));
+    const sys = systemOf(child.requests[0]!);
+    expect(sys.indexOf('TICKET-BODY')).toBeGreaterThan(sys.indexOf('Skills you can load'));
+    expect(sys.indexOf('TICKET-BODY')).toBeLessThan(sys.indexOf('NOTES-BODY'));
     // One framed ticket: the file's short name resolved to the scope's skill.
-    expect(first.split('TICKET-BODY')).toHaveLength(2);
+    expect(sys.split('TICKET-BODY')).toHaveLength(2);
+    expect(firstUser(child.requests[0]!)).toBe('Task: GO-SC go');
+    expect(firstUser(child.requests[0]!)).not.toContain('TICKET-BODY');
     expect(rig.journal().filter((e) => e.t === 'skill-load').map((e) => e.name)).toEqual(['tk/ticket', 'tk/notes']);
   } finally { fs.rmSync(plug, { recursive: true, force: true }); }
 });
@@ -295,7 +334,7 @@ test('a scope whose mode is none preloads nothing and the answer says the file\'
   expect(answer).toContain("@job: skills ignored — the scope's mode is none");
   await rig.until(() => child.requests.length === 1);
   await childDone(rig);
-  expect(firstUser(child.requests[0]!)).toBe('GO-IGN go');
+  expect(firstUser(child.requests[0]!)).toBe('Task: GO-IGN go');
   expect(rig.journal().filter((e) => e.t === 'skill-load')).toEqual([]);
 });
 
@@ -321,7 +360,7 @@ test('a scope that names skills while its mode is none notes the ignored list in
     expect(answer).toContain("@job: the scope's skills list was ignored — the scope's mode is none");
     await rig.until(() => child.requests.length === 1);
     await childDone(rig);
-    expect(firstUser(child.requests[0]!)).toBe('GO-IGNS go');
+    expect(firstUser(child.requests[0]!)).toBe('Task: GO-IGNS go');
     expect(rig.journal().filter((e) => e.t === 'skill-load')).toEqual([]);
   } finally { fs.rmSync(plug, { recursive: true, force: true }); }
 });

@@ -17,7 +17,7 @@ const children: Conversation[] = [];
 afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(0)) c.close('exit'); closeRigs(); });
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 
 // A subagent of the rig's session, started as a slash command does: from the journal id
@@ -114,7 +114,7 @@ test('a task a subagent starts writes its tagged lines into that subagent\'s fil
   const model = new ScriptedModel();
   const sub = subScript(model, 'parent job');
   sub.script([{ tool: 'subagent', args: { task: 'child job', label: 'g' } }], [{ text: 'started' }]);
-  model.when((req) => system(req).includes('Task: child job')).script([{ tool: 'datetime', args: {} }], [{ text: 'g done' }]);
+  model.when((req) => JSON.stringify(req.messages).includes('Task: child job')).script([{ tool: 'datetime', args: {} }], [{ text: 'g done' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
   const { run } = startFrom(rig, spec('s', 'parent job'));
   await run();

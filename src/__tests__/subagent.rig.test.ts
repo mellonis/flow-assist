@@ -22,7 +22,7 @@ afterEach(() => { globalThis.fetch = realFetch; for (const c of children.splice(
 
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
 // The requests of a subagent whose task is `task`, apart from the rest.
-const subScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 const spec = (label: string, prompt: string, over: Partial<ChildSpec> = {}): ChildSpec => ({ kind: 'subagent', label, prompt, by: 'person', ...over });
 const bgRows = (c: Conversation): string[] => c.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
 // Alternating arguments: identical calls would trip the tool-call repeat guard
@@ -80,12 +80,14 @@ test('a subagent\'s request carries the framed task, the memory block and the la
   const { run } = startFrom(rig, spec('mem', 'check the style'));
   await run();
   const sys = system(model.requests[0]!);
-  expect(sys).toContain("The person's task: check the style");
+  // The system prompt holds the standing rules, never the task: its bytes stay the same
+  // from one run of the agent to the next.
+  expect(sys).not.toContain('check the style');
   expect(sys).toContain('SUBAGENT-FACT');
   expect(sys).toContain('Always respond in');
   expect(sys).not.toContain('## Screens');
-  // The conversation ends with the task itself: nothing is appended after it.
-  expect(rig.sent(0)).toEqual([{ role: 'user', content: 'check the style' }]);
+  // The task is the conversation's first message, and it is the only message.
+  expect(rig.sent(0)).toEqual([{ role: 'user', content: "The person's task: check the style" }]);
 });
 
 test('a model\'s subagent declines a write, journaled `confirm` by background, in its own file', async () => {
@@ -141,7 +143,7 @@ test('a task a subagent starts reports to the subagent, whose answer then reache
   const model = new ScriptedModel();
   const sub = subScript(model, 'one');
   sub.script([{ tool: 'subagent', args: { task: 'two', label: 'g' } }], [{ hold: true }, { text: 's done' }]);
-  model.when((req) => system(req).includes('Task: two')).script([{ text: 'g done' }]);
+  model.when((req) => JSON.stringify(req.messages).includes('Task: two')).script([{ text: 'g done' }]);
   const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
   const first = rig.conv;
   rig.registry.show(first);
@@ -414,7 +416,7 @@ test('stopping a subagent pauses the task it started: each reports once and both
   const model = new ScriptedModel();
   const sub = subScript(model, 'parent job');
   sub.script([{ tool: 'subagent', args: { task: 'child job', label: 'g' } }], [{ hold: true }, { text: 'never' }]);
-  const g = model.when((req) => system(req).includes('Task: child job'));
+  const g = model.when((req) => JSON.stringify(req.messages).includes('Task: child job'));
   g.script([{ hold: true }, { text: 'g done' }]);
   const rig = attachedRig(model);
   const first = rig.conv;
@@ -457,7 +459,7 @@ test('a subagent the person stops says so in its end line, and /export reads "by
 
 test('a task the person stops writes its task-end line by the person; the one that finishes writes none', async () => {
   const model = new ScriptedModel();
-  const t = model.when((req) => system(req).includes('Task: slow job'));
+  const t = model.when((req) => JSON.stringify(req.messages).includes('Task: slow job'));
   t.script([{ hold: true }, { text: 'never' }]);
   const rig = attachedRig(model, { backgroundFollowUp: false });
   const task = scheduled(rig, { kind: 'task', label: 'tk', prompt: 'slow job', by: 'model' });
@@ -472,7 +474,7 @@ test('the children closed because their parent was stopped write the person too,
   const model = new ScriptedModel();
   const sub = subScript(model, 'parent job');
   sub.script([{ tool: 'subagent', args: { task: 'child job', label: 'g' } }], [{ hold: true }, { text: 'never' }]);
-  const g = model.when((req) => system(req).includes('Task: child job'));
+  const g = model.when((req) => JSON.stringify(req.messages).includes('Task: child job'));
   g.script([{ hold: true }, { text: 'g done' }]);
   const rig = attachedRig(model, { backgroundFollowUp: false });
   const s = scheduled(rig, spec('s', 'parent job'));
@@ -505,7 +507,7 @@ test('a child closed because its parent closes still delivers nothing', async ()
 
 test('the ended children are remembered as plain data, newest last, twenty at most, until /clear', async () => {
   const model = new ScriptedModel();
-  const sub = model.when((req) => system(req).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
+  const sub = model.when((req) => JSON.stringify(req.messages).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
   sub.usage = { prompt_tokens: 40, completion_tokens: 2 };
   sub.script(...Array.from({ length: 22 }, (_, i) => [{ text: `r${i}` }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });

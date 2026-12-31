@@ -74,7 +74,7 @@ test('the TUI record is the started object’s: a file moved under the ask stand
   await ui.press('y');
   // What started is what was asked about…
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('MOVED-A T-1');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: MOVED-A T-1");
   // …and what is recorded is what started: the asked bytes stand recorded and the
   // file's new bytes stand unrecorded — a next start of this file asks again.
   expect(agentTrusted(asked)).toBe(true);
@@ -102,7 +102,7 @@ test('a project agent\'s first start asks with what it will be allowed; yes reco
   expect(agentTrusted(agentAt(file))).toBe(false);
   await ui.press('y');
   await settleUntil(() => child.requests.length === 1);
-  expect(firstUser(child.requests[0]!)).toBe('TRUST-A T-1');
+  expect(firstUser(child.requests[0]!)).toBe("The person's task: TRUST-A T-1");
   expect(agentTrusted(agentAt(file))).toBe(true);
   await settleUntil(() => frameOf(ui).includes('one'));
   await ask(ui, '/subagent @job T-2');

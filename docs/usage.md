@@ -681,7 +681,7 @@ Read the diff, then answer with the findings, worst first. In a code block, brac
   `auto`/`writes` override the file's (still capped by `agents.maxAuto`), and a scope that
   states a `model:` sets what the run runs on; a file with no `scope:` reads as these
   bullets say.
-- `skills` names skills loaded into the agent's first message (see Skills, below).
+- `skills` names skills loaded into the run's system prompt (see Skills, below).
 - `auto` is `ask`, `reads` or `all`; without it the agent asks.
 - `model` names the ROLE the agent runs on — a role your config marks on a model (see
   Which model it runs).
@@ -882,9 +882,13 @@ A chat session can wear a scope too: `/new @@<scope>` starts one that sees throu
 lens — the scope's exact `tools` allow-list, its skills mode, its dropped prompt parts,
 its `model` and its leash (`auto`, `writes`, never above `agents.maxAuto`; `writes: deny`
 offers no write tool at all, as for a subagent). The scope is resolved at the start, saved
-with the session's file and comes back with it on `/resume`. A session keeps the skills
-index and loads no skill body ahead of its first message: a scope's `skills-list:` names
-are listed, never preloaded, and the start says so. The lens cannot change while the
+with the session's file and comes back with it on `/resume`. The session's skills arrive
+by the scope's skills mode: under `preload` the scope's `skills-list:` bodies are framed
+into the session's own system prompt at its first request — the same framing an agent's
+start makes — and the start's note says `skills … preloaded` (a subagent or task the
+session starts gets the skill the same way, in its own system prompt, never twice); under
+`listed` only the index lists them (the scope's `tools` must keep `skill`, and the start's
+note says so when it does not). The lens cannot change while the
 session lives: a different lens is a new session — `/clear` in a scoped session keeps the
 same lens, `/new` opens an ordinary one. While the lens is in force the chat's hint row
 carries `scope <name>` beside the mode. The session's own turns and everything it starts
@@ -903,9 +907,11 @@ The keys a scope states:
 - `skills-list` names the skills the scope preloads, comma-separated, each `<plugin>/<name>`
   with a required slash — a plugin's skill only (a project or person skill has a plain id and
   belongs in the agent file's `skills:`). The names union along the include chain and are
-  preloaded under the `preload` mode; under `none` or `listed` they are kept but not preloaded,
-  and the start notes that they were ignored. `skills-list:` alone implies `preload`;
-  `skills: none` or `skills: listed` beside it in one file is an error.
+  preloaded under the `preload` mode — into the run's system prompt, for a child and for a
+  session started under the scope; under `none` or `listed` they are kept but not preloaded,
+  and the start notes that they were ignored (naming an allow-list that leaves out
+  `skill`). `skills-list:` alone implies `preload`; `skills: none` or `skills: listed`
+  beside it in one file is an error.
 - `drop` names the prompt parts the run is not given: `agents-md` (the project's
   instructions), `memory` (the memory block), `agents-list` (the agent files the assistant
   may start), `children` (what runs below the conversation), `summary` (the compacted
@@ -996,14 +1002,20 @@ line on a scope that includes `global` joins that every-tool set rather than nar
 - **`none`** drops the skills index from the prompt and the `skill` tool with it.
 - **`listed`** keeps the index — what there is to load — and loads nothing ahead of time.
 - **`preload`** shows the index and loads the agent file's own `skills:` names first, then the
-  scope's `skills-list:` names, into its first message (see Agent files and skills); `global`
-  states it. A chain that names skills and states no `skills:` resolves to `preload`.
+  scope's `skills-list:` names, framed into the run's system prompt after the index (see
+  Agent files and skills); `global` states it. A session started under such a scope gets the
+  scope's `skills-list:` bodies the same way, at its first request, and the start's note
+  reads `skills … preloaded`. The system prompt is where the body survives a compaction (the
+  history becomes a handoff) and stays the same for every run of the same agent — the task
+  is the run's first message, never part of it. A chain that names skills and states no
+  `skills:` resolves to `preload`.
 - Under `none` or `listed` a scope's `skills-list:` names are not preloaded and the start
-  notes that the list was ignored: the scope still says what it would carry.
+  notes that the list was ignored (naming an allow-list that leaves out `skill`): the scope
+  still says what it would carry.
 - A scope whose resolved `tools` list leaves `skill` out — a plain list without it, or `*`
   with `!skill` (or `exclude:`) — states no index at all, and gets no "skills list changed"
   note either: the model cannot load a skill it has no tool for. A preloaded skill is still
-  there in the first message.
+  in the system prompt.
 
 ### The model a scope names
 
@@ -1165,16 +1177,25 @@ y/n and its fence of `shell.roots`, and a skill's directory gives it no exceptio
 ### Agent files and skills
 
 An agent file's `skills:` key names skills (comma-separated, a plugin's as `<plugin>/<name>`)
-that are loaded into the agent's first message when it starts, after its prompt. A scope's
+that are loaded into the run's system prompt when it starts, after the skills index. A scope's
 `skills-list:` names skills the same way, each `<plugin>/<name>`; under the scope's `preload`
 mode the run loads the file's names first and then the scope's, a skill both name is framed
 once, and a scope-named skill carries `(scope <name>)` in the start's note and in a refusal.
-Under `none` or `listed` nothing is preloaded, and the start says the skills list was ignored.
+A chat session started under a `preload` scope gets the scope's `skills-list:` bodies the same
+way, at its first request. Under `none` or `listed` nothing is preloaded, and the start says
+the skills list was ignored.
 Each must be one the assistant may load, as above: a start that names a missing, ambiguous or
 untrusted skill fails, saying which and what to run, and nothing starts. The bodies together,
 framed, are limited to 64 K characters. The agent keeps the `skill` tool. The start note and the
 journal list the skills. A pipeline run preloads no skills at all — neither the file's `skills:`
-nor a scope's `skills-list:` reaches its first message.
+nor a scope's `skills-list:` reaches its system prompt.
+
+The run's first message is its task: `The person's task: <prompt>` for a subagent,
+`Task: <prompt>` for a background task (the person watching sees the words alone). The
+system prompt carries the standing rules only — the worker prompt, the frame note, memory,
+the project's instructions, the agents list, the skills index and any preloaded skill, the
+summary — so two runs of the same agent with different tasks send the same system prompt
+and the provider's cache covers it up to the task.
 
 ## The hint row, and the `? keys` dialog
 

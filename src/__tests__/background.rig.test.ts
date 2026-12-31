@@ -18,7 +18,7 @@ afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
 const WORKER = 'You are a background worker';
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
 // A task's requests, apart from the chat's: the worker prompt names the task.
-const taskScript = (model: ScriptedModel, task: string) => model.when((req) => system(req).includes(WORKER) && system(req).includes(`Task: ${task}`));
+const taskScript = (model: ScriptedModel, task: string) => model.when((req) => JSON.stringify(req.messages).includes(WORKER) && JSON.stringify(req.messages).includes(`Task: ${task}`));
 // The results that landed as inbox rows in the conversation whose turn started the tasks.
 const delivered = (rig: Rig): string[] => rig.conv.rows().filter((m) => m.role === 'bg').map((m) => String(m.content));
 // A task is over when nothing is in flight and its result has landed; a test waits for
@@ -71,7 +71,9 @@ test('a task runs in the background and reports back', async () => {
   const sys = system(task.requests[0]!);
   expect(sys).toContain('`datetime` tool');
   expect(sys).toContain('stale');
-  expect(sys).toContain('Task: run the build');
+  // The task is the first message of the worker, not part of its system prompt.
+  expect(sys).not.toContain('run the build');
+  expect(JSON.stringify(task.requests[0]!.messages)).toContain('Task: run the build');
   expect(rig.log).toContain('[bg] build: build ok');
   expect(rig.toasts).toContain('⏳ build done');
   // No "[background]" prefix: the row's role marks it.
@@ -274,6 +276,6 @@ test('a chain refuses at the configured depth', async () => {
   await rig.conv.send('go');
   await settled(rig, 1);
   expect(String(taskCall(rig, 'a', 'subagent')?.result)).toContain('depth exceeded (max 1)');
-  expect(model.requests.some((r) => system(r).includes('Task: two'))).toBe(false);
+  expect(model.requests.some((r) => JSON.stringify(r.messages).includes('Task: two'))).toBe(false);
   expect(delivered(rig)).toEqual(['a finished:\na done']);
 });

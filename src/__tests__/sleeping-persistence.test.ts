@@ -62,9 +62,9 @@ const busyWords = (rig: Rig) => workInFlight(busyFacts([{ id: 'desk', snap: { bu
 // them: two saved conversations never share a child.
 test('two sleeping children round-trip the state file, and a receive wakes exactly one', async () => {
   const model = new ScriptedModel();
-  const one = model.when((req) => system(req).includes("The person's task: watch one"));
+  const one = model.when((req) => JSON.stringify(req.messages).includes("The person's task: watch one"));
   one.script([{ hold: true }], [{ text: 'one woke' }], [{ text: 'one keeps this back' }]); // the held run, its wake turn, and its kept queue riding it
-  const two = model.when((req) => system(req).includes('Task: watch two'));
+  const two = model.when((req) => JSON.stringify(req.messages).includes('Task: watch two'));
   two.script([{ hold: true }], [{ text: 'two woke' }], [{ text: 'two keeps this back' }]); // the held run, the wake turn, and its kept queue riding it
   const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
   const session = rig.conv;
@@ -132,8 +132,8 @@ test('two sleeping children round-trip the state file, and a receive wakes exact
   // The wake turn and then its kept queue, which rides the same wake (the wake-set rule).
   await rig.until(() => kids[1]!.idle && kids[1]!.queue.length === 0 && kids[1]!.lastAnswer() === 'two keeps this back', 5_000);
   const woke = model.requests.slice(mark);
-  expect(woke.filter((r) => system(r).includes('watch two'))).toHaveLength(2);
-  expect(woke.filter((r) => system(r).includes('watch one'))).toHaveLength(0);
+  expect(woke.filter((r) => JSON.stringify(r.messages).includes('watch two'))).toHaveLength(2);
+  expect(woke.filter((r) => JSON.stringify(r.messages).includes('watch one'))).toHaveLength(0);
   expect(kids[0]!.idle).toBe(true);
   expect(kids[0]!.queue.map((q) => q.text)).toEqual(['one keeps this']);
   // The queued line the model wrote rides its wake framed as the model's words, never
@@ -163,7 +163,7 @@ test('two sleeping children round-trip the state file, and a receive wakes exact
 // (put away) instead of holding its lock under routines sleep.
 test('a session with only sleeping children parks — quiescent is true and nothing is running', async () => {
   const model = new ScriptedModel();
-  const one = model.when((req) => system(req).includes("The person's task: nap"));
+  const one = model.when((req) => JSON.stringify(req.messages).includes("The person's task: nap"));
   one.script([{ text: 'done' }]);
   const rig = conversationRig(model, {});
   const session = rig.conv;
@@ -181,7 +181,7 @@ test('a session with only sleeping children parks — quiescent is true and noth
 // string it is — no newline smuggles a second row into the file or into a rebuilt child.
 test('a hostile label round-trips as one field — no injection into the state file', async () => {
   const model = new ScriptedModel();
-  const one = model.when((req) => system(req).includes("The person's task: hostile"));
+  const one = model.when((req) => JSON.stringify(req.messages).includes("The person's task: hostile"));
   one.script([{ text: 'hi' }]);
   const rig = conversationRig(model, {});
   const session = rig.conv;
@@ -202,7 +202,7 @@ test('a hostile label round-trips as one field — no injection into the state f
 // registry-park mock's shell claim stands on this real job.
 test('a running background shell blocks the park even beside sleeping children', async () => {
   const model = new ScriptedModel();
-  const one = model.when((req) => system(req).includes("The person's task: nap"));
+  const one = model.when((req) => JSON.stringify(req.messages).includes("The person's task: nap"));
   one.script([{ text: 'done' }]);
   const rig = conversationRig(model, {});
   const session = rig.conv;
@@ -227,11 +227,11 @@ const names = (rows: Record<string, unknown>[]) => rows.map((r) => String(r.labe
 // both ends of the round trip.
 test('a three-deep sleeping tree round-trips whole: every level keeps its label, owner, task, history and queue', async () => {
   const model = new ScriptedModel();
-  const one = model.when((req) => system(req).includes("The person's task: deep one"));
+  const one = model.when((req) => JSON.stringify(req.messages).includes("The person's task: deep one"));
   one.script([{ hold: true }], [{ text: 'one back' }]);
-  const two = model.when((req) => system(req).includes('Task: deep two'));
+  const two = model.when((req) => JSON.stringify(req.messages).includes('Task: deep two'));
   two.script([{ hold: true }], [{ text: 'two back' }]);
-  const three = model.when((req) => system(req).includes("The person's task: deep three"));
+  const three = model.when((req) => JSON.stringify(req.messages).includes("The person's task: deep three"));
   three.script([{ hold: true }], [{ text: 'three back' }]);
   const rig = conversationRig(model, { inbox: true, ai: { subagentDepth: 3, backgroundFollowUp: false } });
   const session = rig.conv;
@@ -293,11 +293,11 @@ test('a three-deep sleeping tree round-trips whole: every level keeps its label,
 // mid-work is no saved state at any depth.
 test('a working great-grandchild keeps its whole top row out of the file and blocks the park', async () => {
   const model = new ScriptedModel();
-  const one = model.when((req) => system(req).includes("The person's task: quiet top"));
+  const one = model.when((req) => JSON.stringify(req.messages).includes("The person's task: quiet top"));
   one.script([{ text: 'top said' }]);
-  const two = model.when((req) => system(req).includes('Task: quiet mid'));
+  const two = model.when((req) => JSON.stringify(req.messages).includes('Task: quiet mid'));
   two.script([{ text: 'mid said' }]);
-  const three = model.when((req) => system(req).includes("The person's task: loud low"));
+  const three = model.when((req) => JSON.stringify(req.messages).includes("The person's task: loud low"));
   three.script([{ hold: true }], [{ text: 'low said' }]);
   const rig = conversationRig(model, { inbox: true, ai: { subagentDepth: 3, backgroundFollowUp: false } });
   const session = rig.conv;

@@ -241,7 +241,7 @@ test('a turn ending at the limit keeps a waiting child failure rows-only', async
 
 test('a quiet stopped row beside a failed one starts nothing by itself', async () => {
   const { c, requests, release } = boundaryOwner('failed', async (text, o) => {
-    if (text === 'watch it') {
+    if (text === "The person's task: watch it") {
       // The watcher commits its report, then hangs; the stop's abort ends its turn.
       o.onLive?.('the report');
       o.onLiveCommit?.('the report', true);
@@ -473,7 +473,7 @@ test('a limit or empty end never marks the label — the mark is a failed end on
   // mark — and an empty end is a finished turn that said nothing. `outcomeOf` can
   // hand both to the postlude (`goesOn && !paused`), and neither marks the child.
   const { c } = markOwner(async (text) => {
-    if (text === 'map it') return { content: '', transcript: [] };
+    if (text === "The person's task: map it") return { content: '', transcript: [] };
     return { content: '', transcript: [], roundLimit: 1, lastStep: 'datetime {}' };
   });
   const scout = startScout(c);
@@ -539,7 +539,7 @@ test('a stop of a sleeping child ends its rest: the row is drawn again', async (
 // ── a failed child's close hands over its last words ─────────────────────────
 test('a failed child\'s close hands over its last words, one line', async () => {
   const { c } = markOwner(async (text, o) => {
-    if (text === 'look around') {
+    if (text === "The person's task: look around") {
       o.onLiveCommit?.('the report', true);
       return { content: 'the report', transcript: [{ role: 'assistant', content: 'the report' }] };
     }
@@ -577,7 +577,7 @@ test('an answered child\'s close carries no last words — failed children only'
 test('the last words are one line: flattened, and cut when long', async () => {
   const answer = `first line\n${'word '.repeat(60)}`; // multi-line, 300+ characters
   const { c } = markOwner(async (text, o) => {
-    if (text === 'look around') {
+    if (text === "The person's task: look around") {
       o.onLiveCommit?.(answer, true);
       return { content: answer, transcript: [{ role: 'assistant', content: answer }] };
     }

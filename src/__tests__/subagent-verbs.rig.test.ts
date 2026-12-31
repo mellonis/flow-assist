@@ -55,7 +55,7 @@ const waitCall = async (rig: Rig, ms = 5_000): Promise<string> => {
 
 // A child's own model reply, routed by the worker prompt its task carries.
 const workerScript = (model: ScriptedModel, task: string) =>
-  model.when((req) => system(req).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
+  model.when((req) => JSON.stringify(req.messages).includes(`The person's task: ${task}`) && (req as { stream?: boolean }).stream === true);
 
 // (a) `op: 'list'` — one line per live child, its four fields in the order the block in
 // the prompt names them (label · kind · state · node).
@@ -80,7 +80,7 @@ test('op list: one line per child with label, kind, state and node', async () =>
 // with its partial, stays addressable, and the answer is the verb's own word.
 test('op stop: the model pauses its own task and the answer is `stopped`', async () => {
   const model = new ScriptedModel();
-  const t = model.when((req) => system(req).includes('Task: busy work'));
+  const t = model.when((req) => JSON.stringify(req.messages).includes('Task: busy work'));
   t.script([{ text: 'half a report' }, { hold: true }, { text: 'never' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const task = scheduled(rig, { kind: 'task', label: 't', prompt: 'busy work', by: 'model' });
@@ -155,7 +155,7 @@ test('op close: a working grandchild refuses its parent\'s close and nothing is 
   const model = new ScriptedModel();
   const parent = workerScript(model, 'parent job');
   parent.script([{ tool: 'subagent', args: { task: 'child job', label: 'g' } }], [{ text: 'parent done' }]);
-  const g = model.when((req) => system(req).includes('Task: child job'));
+  const g = model.when((req) => JSON.stringify(req.messages).includes('Task: child job'));
   g.script([{ text: 'half of g' }, { hold: true }, { text: 'never' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const s = scheduled(rig, spec('s', 'parent job'));
@@ -307,7 +307,7 @@ test('a no-op pause records nothing: the next stop names its own actor', async (
 // AND the close row, exactly once — never twice, never dropped, no third delivery.
 test('stop then close in one breath: the close refuses until the partial landed, exactly once', async () => {
   const model = new ScriptedModel();
-  const t = model.when((req) => system(req).includes('Task: busy work'));
+  const t = model.when((req) => JSON.stringify(req.messages).includes('Task: busy work'));
   t.script([{ text: 'half a report' }, { hold: true }, { text: 'never' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const task = scheduled(rig, { kind: 'task', label: 'c', prompt: 'busy work', by: 'model' });
@@ -330,7 +330,7 @@ test('stop then close in one breath: the close refuses until the partial landed,
 // close's end rows, and anything later gets the refusal's own words.
 test('close a parent whose grandchild is armed: nothing starts behind the close', async () => {
   const model = new ScriptedModel();
-  const armed = model.when((req) => system(req).includes('Task: grand job'));
+  const armed = model.when((req) => JSON.stringify(req.messages).includes('Task: grand job'));
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const parent = scheduled(rig, spec('p', 'parent nap'));
   parent.stopSubtree('x');

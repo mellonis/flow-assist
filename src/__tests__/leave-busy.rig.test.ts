@@ -386,7 +386,7 @@ test('/clear during a turn still drops that turn\'s deferred screens', async () 
 
 const WORKER = 'You are a background worker';
 const systemOf = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const isTask = (req: RecordedRequest, task: string) => systemOf(req).includes(WORKER) && systemOf(req).includes(`Task: ${task}`);
+const isTask = (req: RecordedRequest, task: string) => JSON.stringify(req.messages).includes(WORKER) && JSON.stringify(req.messages).includes(`Task: ${task}`);
 const isSession = (req: RecordedRequest, question: string) => !systemOf(req).includes(WORKER) && firstUser(req).includes(question);
 // A guest tool with no arguments that runs `read` where it is called from.
 const probeTool = (name: string, read: () => void) => (make: Make) => make(`${name}-plugin`, {

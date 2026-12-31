@@ -239,7 +239,7 @@ test('heavy fields stop at HEAVY_KEEP_TURNS', async () => {
 
 test("a restored child keeps its finished turns' heavy fields", async () => {
   const model = new ScriptedModel();
-  const kid = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes("The person's task: weigh things"));
+  const kid = model.when((req) => JSON.stringify(req.messages).includes("The person's task: weigh things"));
   // Two finished turns, each with a framed result whose data rides beside it, then the wake.
   kid.script(
     [{ tool: 'heavy_result', args: { n: 1 } }], [{ text: 'weighed 1' }],

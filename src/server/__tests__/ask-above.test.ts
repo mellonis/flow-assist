@@ -41,7 +41,7 @@ function clientOn(model: ScriptedModel) {
 
 // The scripted model's answer to a child whose prompt is `job`.
 const systemOf = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
-const subScript = (model: ScriptedModel) => model.when((req) => systemOf(req).includes("The person's task: job") && (req as { stream?: boolean }).stream === true);
+const subScript = (model: ScriptedModel) => model.when((req) => JSON.stringify(req.messages).includes("The person's task: job") && (req as { stream?: boolean }).stream === true);
 
 // A child of `conv` whose route leaves its question parked for the session to offer.
 function holding(brain: Brain, conv: Conversation, spec: ChildSpec = { kind: 'subagent', label: 'maker', prompt: 'job', by: 'person' }): Conversation {
