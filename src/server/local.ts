@@ -62,7 +62,7 @@ import { modelChoice, modelPanelRows, modelRows } from '../assistant/model-roles
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel, effortPanelRows } from '../assistant/thinking.js';
 import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackAllOwnOutcome, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
-import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
+import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_BYTES, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
 import { completePath as completeWord, lastWord, listDirectory } from '../config/fieldcomplete.js';
 import type { ReloadOutcome } from './protocol.js';
@@ -262,6 +262,29 @@ export const SCREENS_OVERFLOW = 64;
 export interface PluginCommandDeps {
   repo: Pick<PluginRepo, 'list' | 'enabledPlugins' | 'remove'>;
   enabledDir: string;
+}
+
+// A row's weight against `WATCH_ROWS_BYTES`: its own text and its views' data — a
+// console view carries a command's whole output. Measured without serialising a row that
+// has no views: its content is nearly all it holds.
+const rowWeight = (row: RowData): number =>
+  128 + (typeof row.content === 'string' ? row.content.length : 0)
+  + (Array.isArray(row.views) && row.views.length ? JSON.stringify(row.views).length : 0);
+
+// A child's transcript as the snapshot carries it: its newest `WATCH_ROWS_MAX` rows, cut
+// from the front while their weight stays over `WATCH_ROWS_BYTES`. The newest row is
+// always kept, so the watch has the child's latest line whatever its size.
+export function childRows(child: Conversation): RowData[] {
+  const recent = child.getSnapshot().messages.slice(-WATCH_ROWS_MAX) as RowData[];
+  let bytes = 0;
+  let from = recent.length;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const weight = rowWeight(recent[i]!);
+    if (from < recent.length && bytes + weight > WATCH_ROWS_BYTES) break;
+    bytes += weight;
+    from = i;
+  }
+  return recent.slice(from);
 }
 
 export class LocalBrainClient implements BrainClient {
@@ -2678,7 +2701,7 @@ export class LocalBrainClient implements BrainClient {
           node: child.key,
           label: child.label,
           path: at,
-          rows: child.getSnapshot().messages.slice(-WATCH_ROWS_MAX) as RowData[],
+          rows: childRows(child),
           ask: this.askWithin(root, child),
           ...(child.lastEnd ? { end: child.lastEnd } : {}),
           ...(child.closeReason ? { closeReason: child.closeReason } : {}),

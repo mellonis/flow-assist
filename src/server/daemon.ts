@@ -51,6 +51,7 @@ import { createServices, type StampedPluginEvent } from '../runtime/services.js'
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
+import { createSnapshotPush } from './snapshot-push.js';
 import { busyFacts, workInFlight } from './busy-work.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
@@ -102,6 +103,14 @@ const SETTLE_MAX_MS = 1_000;
 // first interval after it, and a slept window is covered on the start's first tick.
 const SCHEDULE_TICK_MS = 30_000;
 
+// How many bytes of undelivered pushes one peer may have queued before its snapshot
+// pushes are dropped rather than queued: past this the peer has stopped reading (a client
+// pinned on a big heap), and keeping a whole copy of the read side for it on every
+// movement is what turns one slow client into a daemon that eats the machine. One fresh
+// frame goes out when the queue drains. Events and replies are always queued: a snapshot
+// is the whole state rebuilt from nothing, so the next one stands for every one dropped.
+export const PEER_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
+
 // Where the daemon listens: the host state dir's own file, resolved on every call (under
 // `bun test` a temp dir of the process, never the person's).
 export const daemonSocketPath = (stateDir: string = hostStateDir()): string => path.join(stateDir, DAEMON_SOCKET);
@@ -125,6 +134,9 @@ export interface ServeDeps {
 // frame does, and absence means this daemon's own.
 interface Peer {
   send(line: string): void;
+  // A snapshot push: the whole read side. Dropped for a peer whose queue is past
+  // `PEER_QUEUE_MAX_BYTES`, with one fresh frame sent when it catches up.
+  sendSnapshot(line: string): void;
   reply(line: string): void;
   close(): void;
   greeted: boolean;
@@ -273,13 +285,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // a plugin's launch or trigger is refused by name.
     let stopping = false;
     const stopped = (): { refused: string } => ({ refused: 'the daemon is stopping' });
-    // The peers this daemon writes to, and the one fanout every push goes out through: a
-    // frame goes to the peers that asked for its kind. Declared before the plugins' brain
-    // setup below, so a plugin's `setup` can fire an event or count its listeners.
+    // The peers this daemon writes to. Declared before the plugins' brain setup below, so
+    // a plugin's `setup` can fire an event or count its listeners.
     const peers = new Set<Peer>();
+    // The event fanout: a push goes to the peers that asked for events. The snapshot
+    // fanout is its own (`snapshotPush` below) — it builds its line once, per window, and
+    // gives it to the peers that asked for the read side (`sendSnapshotLine`).
     const broadcast = (frame: WirePush): void => {
       const line = JSON.stringify(frame);
-      for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
+      for (const peer of peers) if (peer.wants.events) peer.send(line);
+    };
+    const sendSnapshotLine = (line: string): void => {
+      for (const peer of peers) if (peer.wants.snapshot) peer.sendSnapshot(line);
     };
     // The plugin-event bus (docs/plugins.md, "One half telling the other: `pluginEvent`"):
     // a plugin's brain half fires one event and every attached app hears it — pushed as a
@@ -441,7 +458,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
     // Every channel the socket carries leaves this process: a secret is taken out before
     // it is written, `rows`, `turn-end` and `toast` alike (R17).
-    hub.subscribe(() => broadcast({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) }));
+    // The read side lands coalesced (`src/server/snapshot-push.ts`): a streaming turn
+    // moves many times a second, and one snapshot is the whole state of every
+    // conversation.
+    const snapshotPush = createSnapshotPush({
+      build: () => JSON.stringify({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) } satisfies WirePush),
+      send: sendSnapshotLine,
+    });
+    hub.subscribe(() => snapshotPush.push());
     hub.events((ev) => broadcast({ push: 'event', event: redactDeep(ev) }));
 
     // The client draws the plugins' screens; the brain validates and asks it, and the
@@ -530,6 +554,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
 
     const answer = (peer: Peer, n: number, body: Record<string, unknown> = {}): void => {
+      // A movement the request made waits at the end of the push window (`snapshotPush`):
+      // write it now, so it stands before this reply on the wire and a client reading its
+      // read side right after the answer sees what the verb did.
+      snapshotPush.flush();
       peer.reply(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
     };
     const refuse = (peer: Peer, n: number, error: string, extra: Record<string, unknown> = {}): void => {
@@ -1979,21 +2007,33 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       unix: socket,
       socket: {
         open(conn) {
-          // One peer's outbound lines. The queue is unbounded: a peer is this user's own
-          // socket, and a client that stops reading is that user's own process. A bound is
-          // a later decision (what to drop, and what to tell the peer) — the exposure is
-          // named here rather than left silent.
+          // One peer's outbound lines, and how many bytes of them wait. A snapshot push is
+          // dropped rather than queued once the queue is past `PEER_QUEUE_MAX_BYTES`: a peer
+          // that stopped reading is behind, and the next snapshot carries the whole state
+          // anyway — one fresh frame goes out when the queue drains. Every other line
+          // (events, replies) is queued whatever the queue holds.
           const queue: Uint8Array[] = [];
+          let queuedBytes = 0;
           let gone = false;
           // A refused handshake's line is the last thing this connection hears or says:
           // once it is written the socket ends, and no frame behind it is read.
           let refused = false;
+          // A snapshot push was dropped for this peer while it was behind: one fresh frame
+          // goes out when its queue is empty.
+          let resendSnapshot = false;
+          const enqueue = (line: string): void => { const bytes = Buffer.from(`${line}\n`); queue.push(bytes); queuedBytes += bytes.length; };
           const flush = (): void => {
             while (!gone && queue.length) {
               const head = queue[0]!;
               const written = conn.write(head);
-              if (written >= head.length) { queue.shift(); continue; }
-              if (written > 0) queue[0] = head.subarray(written);
+              if (written >= head.length) { queuedBytes -= head.length; queue.shift(); continue; }
+              if (written > 0) { queue[0] = head.subarray(written); queuedBytes -= written; }
+              return;
+            }
+            if (!gone && !refused && resendSnapshot && !stopping && hub) {
+              // Caught up: the read side as it stands now, on top of what was queued.
+              resendSnapshot = false;
+              peer.sendSnapshot(JSON.stringify({ push: 'snapshot', snapshot: redactDeep(hub.snapshot()) } satisfies WirePush));
               return;
             }
             if (refused && !gone) { gone = true; peers.delete(peer); conn.end(); }
@@ -2003,8 +2043,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             greeted: false,
             shown: null,
             // A push is dropped once the daemon is stopping; a reply to a request is not.
-            send: (line) => { if (gone || refused || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
-            reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            send: (line) => { if (gone || refused || stopping) return; enqueue(line); flush(); },
+            // A snapshot is the whole state rebuilt from nothing: a peer that is behind
+            // takes the next one instead of a queue of stale ones.
+            sendSnapshot: (line) => {
+              if (gone || refused || stopping) return;
+              if (queuedBytes >= PEER_QUEUE_MAX_BYTES) { resendSnapshot = true; return; }
+              enqueue(line); flush();
+            },
+            reply: (line) => { if (gone) return; enqueue(line); flush(); },
             close: () => { refused = true; flush(); },
           };
           peers.add(peer);
@@ -2024,6 +2071,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               if (gone) return;
               gone = true;
               queue.length = 0;
+              queuedBytes = 0;
+              resendSnapshot = false;
               peers.delete(peer);
               peerLeft(peer);
             },
@@ -2114,6 +2163,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         for (const sig of signals) process.off(sig, handlers[sig]);
         // The schedule interval goes with the daemon: no tick may launch into a closing brain.
         if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
+        // A snapshot frame waiting at the end of its window goes with it too.
+        snapshotPush.stop();
         // The name goes with the daemon: the next `serve` binds afresh, and no lock is
         // left behind to be taken over as stale.
         try { server.stop(true); } catch { /* the listener is already down */ }

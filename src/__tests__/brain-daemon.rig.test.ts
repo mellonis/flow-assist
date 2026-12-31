@@ -2992,7 +2992,9 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   // to the field (`restoreQueue`), and ↑ takes the last one back before it is delivered.
   model.holdNext();
   await client.send('desk', 'a turn to hold');
-  await settleUntil(() => model.requests.length === 2, 20_000);
+  // The held turn's request reached the model: the turn is in flight and waiting on the
+  // gate, so the lines queued below wait in the person's queue.
+  await settleUntil(() => model.requests.length === 3, 20_000);
   const queueNow = () => client.snapshot().conversations.find((c) => c.id === 'desk')!.queue;
   client.enqueue('desk', 'first queued');
   client.enqueue('desk', 'second queued');

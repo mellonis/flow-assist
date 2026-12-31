@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { installMemoryTelemetry, readTelemetry, SNAPSHOT_CEILING, SNAPSHOT_DIR, TELEMETRY_FILE, telemetryGauge, telemetryGauges, telemetrySnapshots, type MemoryUsageLike } from '../memory-telemetry.ts';
+import { installMemoryTelemetry, readTelemetry, SNAPSHOT_CEILING, SNAPSHOT_DIR, SNAPSHOT_ENV, TELEMETRY_FILE, telemetryGauge, telemetryGauges, telemetrySnapshots, type MemoryUsageLike } from '../memory-telemetry.ts';
 
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
@@ -20,6 +20,7 @@ const readLines = (file: string): Array<Record<string, unknown>> => fs.readFileS
 
 afterEach(() => {
   delete process.env.FLOW_ASSIST_MEMORY_TELEMETRY;
+  delete process.env[SNAPSHOT_ENV];
   for (const stop of stops.splice(0)) stop();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -75,6 +76,7 @@ describe('memory-telemetry', () => {
       role: 'tui', dir, intervalMs: 60_000,
       usage: () => usageOf(1.5 * 1024 ** 3),
       rungs: [1024 ** 3, 2 * 1024 ** 3],
+      snapshots: true,
       writeSnapshot: (file) => { written.push(file); fs.writeFileSync(file, '{"snapshot":{}}'); },
       say: (line) => says.push(line),
     });
@@ -91,6 +93,38 @@ describe('memory-telemetry', () => {
     expect(written).toHaveLength(1);
   });
 
+  test('a rung crossed writes no heap snapshot unless the snapshots are armed, and the sample still lands', () => {
+    const dir = tempDir();
+    const written: string[] = [];
+    const t = installMemoryTelemetry({
+      role: 'tui', dir, intervalMs: 60_000,
+      usage: () => usageOf(1.5 * 1024 ** 3),
+      rungs: [1024 ** 3],
+      writeSnapshot: (file) => { written.push(file); },
+    });
+    stops.push(t.stop);
+    expect(written).toHaveLength(0);
+    const line = readLines(path.join(dir, TELEMETRY_FILE))[0]!;
+    expect(line.rss).toBe(1.5 * 1024 ** 3);
+    expect(line.snapshot).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, SNAPSHOT_DIR))).toBe(false);
+  });
+
+  test('FLOW_ASSIST_HEAP_SNAPSHOT=1 arms the snapshots in a process that passed no option', () => {
+    process.env[SNAPSHOT_ENV] = '1';
+    const dir = tempDir();
+    const written: string[] = [];
+    const t = installMemoryTelemetry({
+      role: 'tui', dir, intervalMs: 60_000,
+      usage: () => usageOf(1.5 * 1024 ** 3),
+      rungs: [1024 ** 3],
+      writeSnapshot: (file) => { written.push(file); },
+    });
+    stops.push(t.stop);
+    expect(written).toHaveLength(1);
+    expect(readLines(path.join(dir, TELEMETRY_FILE))[0]!.snapshot).toBe(written[0]);
+  });
+
   test('a process past the ceiling takes no snapshot', () => {
     const dir = tempDir();
     const written: string[] = [];
@@ -98,6 +132,7 @@ describe('memory-telemetry', () => {
       role: 'tui', dir, intervalMs: 60_000,
       usage: () => usageOf(SNAPSHOT_CEILING + 1024 ** 3),
       rungs: [1024 ** 3],
+      snapshots: true,
       writeSnapshot: (file) => { written.push(file); },
     });
     stops.push(t.stop);
@@ -112,6 +147,7 @@ describe('memory-telemetry', () => {
       role: 'daemon', dir, intervalMs: 60_000,
       usage: () => usageOf(1.2 * 1024 ** 3),
       rungs: [1024 ** 3],
+      snapshots: true,
       writeSnapshot: () => { throw new Error('no room'); },
       say: (line) => says.push(line),
     });

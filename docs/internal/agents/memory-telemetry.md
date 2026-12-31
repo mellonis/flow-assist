@@ -15,7 +15,7 @@ Source: `src/assistant/memory-telemetry.ts`. Readback: `bun scripts/memory-repor
 | file | what it is |
 |---|---|
 | `<stateDir>/memory-telemetry.jsonl` | one JSON line per sample, both processes appending to it |
-| `<stateDir>/memory-snapshots/<role>-<pid>-<rung>M.heapsnapshot` | a real V8 heap snapshot (`node:v8`'s `writeHeapSnapshot`), written when the process crosses a rung |
+| `<stateDir>/memory-snapshots/<role>-<pid>-<rung>M.heapsnapshot` | a real V8 heap snapshot (`node:v8`'s `writeHeapSnapshot`), written when the process crosses a rung — only with `FLOW_ASSIST_HEAP_SNAPSHOT=1` |
 
 A sample line:
 
@@ -38,15 +38,22 @@ of samples) stay. The trim writes a temp file beside the record and renames it o
 the other process appending at the same moment never meets a truncated file; a torn line
 a reader could still meet is skipped.
 
-A **heap snapshot** is written when the process's resident size first reaches a rung of
-`SNAPSHOT_RUNGS` — 1 GiB, 2 GiB, 4 GiB — with a ceiling of `SNAPSHOT_CEILING` (6 GiB): a
-process already larger than that has no room left to walk its heap again, so no snapshot
-is taken there. Each rung is taken once per process; the rung written marks every lower
-rung as written too. The snapshot is written synchronously on the process's own thread (as
-`v8.writeHeapSnapshot` works in Bun), so a sample that writes one stalls that process for
-its duration. Crossing a rung also says one line through the process's own log:
-`[memory] tui 1234: resident 1024 MB — heap snapshot written to …` (the serve log for the
-daemon, the app's log `L` for the TUI); a failed write says why instead.
+A **heap snapshot** is written only when the process was started with
+`FLOW_ASSIST_HEAP_SNAPSHOT=1`: the sample line is what a process keeps by default. With
+the snapshots armed, one is written when the process's resident size first reaches a rung
+of `SNAPSHOT_RUNGS` — 1 GiB, 2 GiB, 4 GiB — with a ceiling of `SNAPSHOT_CEILING` (6 GiB):
+a process already larger than that has no room left to walk its heap again, so no
+snapshot is taken there. Each rung is taken once per process; the rung written marks every
+lower rung as written too. The snapshot is written synchronously on the process's own
+thread (as `v8.writeHeapSnapshot` works in Bun), so a sample that writes one stalls that
+process for its duration, and it leaves the process's resident size holding the whole
+heap it walked until the process ends — a write of a 163 MB heap left a process at
+1.1 GiB of resident memory that never came back. That is why it is opt-in: a long-lived
+client that crossed a rung paid it at every rung it crossed, and a client at several
+gigabytes of resident memory spends its time in collection. Crossing a rung also says one
+line through the process's own log: `[memory] tui 1234: resident 1024 MB — heap snapshot
+written to …` (the serve log for the daemon, the app's log `L` for the TUI); a failed
+write says why instead.
 
 ## What the gauges read
 
@@ -83,5 +90,6 @@ reader or the counted readings instead.
 ## Turning it off
 
 `FLOW_ASSIST_MEMORY_TELEMETRY=0` in a process's environment: read at install, so the
-process either keeps the record or never pays for it. Nothing else changes — the record is
-the host's own and touches no wire, no config key and no plugin contract.
+process either keeps the record or never pays for it. `FLOW_ASSIST_HEAP_SNAPSHOT=1` is
+what arms the heap snapshots (off by default). Nothing else changes — the record is the
+host's own and touches no wire, no config key and no plugin contract.

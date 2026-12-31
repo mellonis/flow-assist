@@ -37,16 +37,30 @@ What each version of flow-assist brought, newest first. The version is the one i
   append a sample a half minute to `<stateDir>/memory-telemetry.jsonl` — `rss`,
   `heapTotal`, `heapUsed`, `external`, `arrayBuffers`, and one count per registered gauge
   (`brainClient*.{conversations,rows,draws,screens}` on the client's mirrors,
-  `localBrain*.{conversations,live,children,draws,screens}` on the daemon's door) — and a
-  process whose resident size first reaches 1, 2 or 4 GiB writes a real V8 heap snapshot
-  to `<stateDir>/memory-snapshots/` (below a 6 GiB ceiling, once per rung per process),
-  naming the file in its sample and saying one line in its own log. Gauges hold their
-  owner weakly, so the record never keeps alive what it measures. The record is capped
-  at 2 MiB (newest 4000 lines, trimmed by rename), costs nothing when idle beyond a line
-  a sample, needs no flag and no inspector attached, and is read by
+  `localBrain*.{conversations,live,children,draws,screens}` on the daemon's door). Gauges
+  hold their owner weakly, so the record never keeps alive what it measures. The record
+  is capped at 2 MiB (newest 4000 lines, trimmed by rename), costs nothing when idle
+  beyond a line a sample, needs no flag and no inspector attached, and is read by
   `bun scripts/memory-report.ts`.
-  `FLOW_ASSIST_MEMORY_TELEMETRY=0` turns it off for a process. No wire, config key or
+  `FLOW_ASSIST_MEMORY_TELEMETRY=0` turns it off for a process.
+  The V8 heap snapshot at a rung of resident memory (1, 2 or 4 GiB, below a 6 GiB
+  ceiling, once per rung per process, into `<stateDir>/memory-snapshots/`) is opt-in with
+  `FLOW_ASSIST_HEAP_SNAPSHOT=1`: written in-process on Bun it takes whole seconds and
+  costs the process its heap's size in resident memory that never comes back, so a
+  long-lived client paid it at every rung it crossed. No wire, config key or
   plugin-contract change; `HOST_API` stays 4.
+
+- **The daemon's snapshot pushes are coalesced and bounded.** A snapshot is the whole read
+  side of every conversation, and every movement of any conversation asked for one: a
+  streaming turn wrote a megabyte frame several times a second. The fanout now writes one
+  frame per `SNAPSHOT_PUSH_EVERY_MS` (200 ms; the first movement after a quiet spell goes
+  out at once, the ones inside the window share the frame at its end, built then). A peer
+  whose undelivered queue is past `PEER_QUEUE_MAX_BYTES` (8 MiB — a client that stopped
+  reading) has its snapshot pushes dropped instead of queued, and one fresh frame goes out
+  when it catches up; events and replies are queued as before. A child's rows in the
+  snapshot are bounded by bytes as well as by count: the newest rows ride while their
+  text fits `WATCH_ROWS_BYTES` (64 KiB), one row always does. No wire, config key or
+  plugin-contract change.
 
 - **Scopes name the skills they preload (`skills-list:`).** A scope file gains `skills-list:` —
   comma-separated `<plugin>/<name>` skills (the slash required) that the scope preloads. The

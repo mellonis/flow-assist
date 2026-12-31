@@ -229,12 +229,16 @@ export interface ChildDraw {
   closeReason?: 'clear' | 'park' | 'exit' | 'parent';
 }
 
-// The watch's draw budget: how many live children one snapshot carries, and how many of
-// a child's rows — the read side stays bounded however deep the tree and however long a
-// child's transcript. The whole budget is what one push may carry, and a child's stream
-// lands it at most once per event-loop turn (`LocalBrainClient` coalesces the push).
+// The watch's draw budget: how many live children one snapshot carries, how many of a
+// child's rows, and how many bytes of them — the read side stays bounded however deep the
+// tree and however long a child's transcript. A row can carry a whole command's output (a
+// view's text), so the row count alone is not a bound on the push: the newest rows of a
+// child ride while their text fits `WATCH_ROWS_BYTES`, and one row always does. The whole
+// budget is what one push may carry, and a child's stream lands it at most once per
+// event-loop turn (`LocalBrainClient` coalesces the push).
 export const WATCH_CHILDREN_MAX = 20;
 export const WATCH_ROWS_MAX = 400;
+export const WATCH_ROWS_BYTES = 64 * 1024;
 // How many `[Image #N]` tokens a snapshot names — the numbers in `images` and the
 // briefs beside them share this window: the most recent ones. The field's own
 // edits touch tokens it just inserted, and an older token stays in the conversation with

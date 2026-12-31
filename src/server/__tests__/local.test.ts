@@ -19,7 +19,7 @@ import type { Make } from '../../loader/plugin.ts';
 import { acquireLock, journalPath, projectHome, releaseLock } from '../../assistant/sessions.ts';
 import { LocalBrainClient, servicesForBrain } from '../local.ts';
 import { activeSecrets, buildSecretSet, setActiveSecrets } from '../../assistant/secrets.ts';
-import { WATCH_ROWS_MAX, type BrainEvent, type RowData, type StartChildSpec, type WriteOutcome } from '../protocol.ts';
+import { WATCH_ROWS_BYTES, WATCH_ROWS_MAX, type BrainEvent, type RowData, type StartChildSpec, type WriteOutcome } from '../protocol.ts';
 
 const brains: Brain[] = [];
 const children: Conversation[] = [];
@@ -1306,6 +1306,32 @@ test("the watch's draw budget is named on the wire: a child's transcript draws i
   expect(held!.rows).toHaveLength(WATCH_ROWS_MAX);
   expect(held!.rows.at(-1)!.content).toBe(`row ${WATCH_ROWS_MAX + 4}`);
   expect(held!.rows[0]!.content).toBe(`row 5`);
+});
+
+test("a child's rows are bounded by bytes as well as by count: a big row pushes its older rows out", async () => {
+  const model = new ScriptedModel();
+  const { brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await null;
+  await new Promise((r) => setImmediate(r));
+  // Each row's own text is half the byte budget: the newest two fit, the rest do not.
+  const half = 'x'.repeat(Math.floor(WATCH_ROWS_BYTES / 2));
+  child.setRows(Array.from({ length: 4 }, (_, i) => ({ role: 'note', content: `${i}${half}` })));
+  let held: { rows: RowData[] } | undefined;
+  for (let i = 0; i < 50 && !held; i++) {
+    await new Promise((r) => setImmediate(r));
+    held = (client.draw(id).children ?? []).find((c) => c.node === child.key);
+  }
+  expect(held!.rows.length).toBeLessThan(4);
+  expect(held!.rows.at(-1)!.content).toStartWith('3');
+  // The newest row always rides, whatever it weighs.
+  child.setRows([{ role: 'note', content: `${'y'.repeat(WATCH_ROWS_BYTES * 2)}` }]);
+  held = undefined;
+  for (let i = 0; i < 50 && !held; i++) {
+    await new Promise((r) => setImmediate(r));
+    held = (client.draw(id).children ?? []).find((c) => c.node === child.key);
+  }
+  expect(held!.rows).toHaveLength(1);
 });
 
 test("a child's stream pushes once per event-loop turn, not once per row", async () => {

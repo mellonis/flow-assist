@@ -1,16 +1,21 @@
 // Always-on memory telemetry for the two long-lived processes: the TUI client and the
 // brain daemon. Every `SAMPLE_EVERY_MS` a process appends one JSON line to
 // `<stateDir>/memory-telemetry.jsonl` — its own heap sizes taken in bytes, plus one
-// number per registered gauge (the collections that can grow with a working day) — and
-// when its resident memory crosses a rung of `SNAPSHOT_RUNGS` it writes a real V8
-// `.heapsnapshot` (through `node:v8`, which works in Bun) beside it. A run that ends in
-// a frozen machine leaves its evidence on disk: the Jetsam report says which process
-// grew, this record says what it held and what it was doing when it did.
+// number per registered gauge (the collections that can grow with a working day). A run
+// that ends in a frozen machine leaves its evidence on disk: the Jetsam report says which
+// process grew, this record says how fast and what it held.
+//
+// The heap snapshot is the costly part and is opt-in: with `FLOW_ASSIST_HEAP_SNAPSHOT=1`
+// a process whose resident memory crosses a rung of `SNAPSHOT_RUNGS` writes a V8
+// `.heapsnapshot` (through `node:v8`, which works in Bun) beside the record. Left on,
+// that write runs on the process's own thread and costs it the heap's size in resident
+// memory that comes back only with the process — a long-lived client pays it at every
+// rung it crosses. So the sample line is what a process keeps by default.
 //
 // The record is the host's own, beside the settings: nothing is sent anywhere, and a
-// process that never crosses a rung still writes only the few hundred bytes a sample
-// line costs. `FLOW_ASSIST_MEMORY_TELEMETRY=0` turns it off for a process (read at
-// install, so the process either keeps the record or never pays for it).
+// process writes only the few hundred bytes a sample line costs.
+// `FLOW_ASSIST_MEMORY_TELEMETRY=0` turns the record off for a process (read at install,
+// so the process either keeps the record or never pays for it).
 //
 // `docs/internal/agents/memory-telemetry.md` describes the files and how to read them.
 
@@ -20,14 +25,17 @@ import v8 from 'node:v8';
 
 export const TELEMETRY_FILE = 'memory-telemetry.jsonl';
 export const SNAPSHOT_DIR = 'memory-snapshots';
+// The variable that arms the heap snapshots: `1` writes one at each rung crossed.
+export const SNAPSHOT_ENV = 'FLOW_ASSIST_HEAP_SNAPSHOT';
 // How often a process takes a sample. A day is 2880 lines (well inside the file's own
 // cap); a leak that grows from 200 MB to 2 GB across twenty minutes shows its slope in
 // forty samples.
 export const SAMPLE_EVERY_MS = 30_000;
-// The rungs a process's resident memory crosses: each one crossed writes one heap
-// snapshot, once per process. The first rung sits above a healthy start (the TUI rests
-// at a few hundred MB) and below the size a snapshot can still be written at: a
-// snapshot doubles the heap it walks, so it is taken while there is room to take it.
+// The rungs a process's resident memory crosses: with the snapshots armed
+// (`SNAPSHOT_ENV`), each one crossed writes one heap snapshot, once per process. The
+// first rung sits above a healthy start (the TUI rests at a few hundred MB) and below
+// the size a snapshot can still be written at: a snapshot doubles the heap it walks, so
+// it is taken while there is room to take it.
 export const SNAPSHOT_RUNGS: readonly number[] = [1024 ** 3, 2 * 1024 ** 3, 4 * 1024 ** 3];
 // A process above this resident size is past the point a snapshot can help: writing one
 // would cost memory the machine no longer has.
@@ -97,6 +105,9 @@ export interface MemoryTelemetryOptions {
   usage?: () => MemoryUsageLike;
   // The snapshot writer; `v8.writeHeapSnapshot` in a process, a stub in a test.
   writeSnapshot?: (file: string) => unknown;
+  // Whether a rung crossed writes a heap snapshot: `SNAPSHOT_ENV` in a process, a value
+  // of its own in a test. Absent — the record's default, samples only.
+  snapshots?: boolean;
   rungs?: readonly number[];
   ceiling?: number;
   // One line when a snapshot is written or fails; the process's own log, never the screen.
@@ -128,7 +139,8 @@ function trimRecord(file: string, maxBytes: number = TELEMETRY_MAX_BYTES, keepLi
 
 // Installs the record in this process: one sample now (the baseline), then one every
 // `intervalMs` on an interval that never holds the process alive. The process records
-// its memory, the gauges registered so far, and a heap snapshot on each rung crossed.
+// its memory and the gauges registered so far; with the snapshots armed
+// (`SNAPSHOT_ENV`) it also writes a heap snapshot on each rung crossed.
 export function installMemoryTelemetry(opts: MemoryTelemetryOptions): MemoryTelemetry {
   if (process.env.FLOW_ASSIST_MEMORY_TELEMETRY === '0') return { sample: () => null, stop: () => {} };
   const file = path.join(opts.dir, TELEMETRY_FILE);
@@ -139,6 +151,7 @@ export function installMemoryTelemetry(opts: MemoryTelemetryOptions): MemoryTele
   const writeSnapshot = opts.writeSnapshot ?? ((target: string) => v8.writeHeapSnapshot(target));
   const rungs = [...(opts.rungs ?? SNAPSHOT_RUNGS)].sort((a, b) => a - b);
   const ceiling = opts.ceiling ?? SNAPSHOT_CEILING;
+  const snapshots = opts.snapshots ?? process.env[SNAPSHOT_ENV] === '1';
   const taken = new Set<number>();
   let busy = false;
 
@@ -160,7 +173,7 @@ export function installMemoryTelemetry(opts: MemoryTelemetryOptions): MemoryTele
       };
       // One snapshot per rung crossed, and none past the ceiling: the process that is
       // already too large has no room to walk its heap again.
-      if (m.rss < ceiling) {
+      if (snapshots && m.rss < ceiling) {
         const rung = rungs.filter((r) => m.rss >= r && !taken.has(r)).pop();
         if (rung !== undefined) {
           for (const r of rungs) if (r <= rung) taken.add(r);
