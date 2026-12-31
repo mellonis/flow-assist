@@ -31,7 +31,7 @@ A chat session can run under a scope, the lens a subagent gets. `HOST_API` stays
   `plugins.assistant.pickerScope: true` (off by default) `^n` opens a chooser first:
   `no scope` on top (⏎ starts the ordinary session), then the built-ins and the scopes
   found, filterable by typing; Esc goes back to the list. Off, `^n` starts the session at
-  at once.
+  once.
 
 ## 0.4.1 — 2026-12-31
 
