@@ -6,9 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PRELOAD_MAX_CHARS, preloadNames, preloadNote, preloadSkills } from '../agent-skills.ts';
+import { parseAgentFile } from '../agent-file.ts';
 import { agentTrustPath, skillKeyOf } from '../agent-trust.ts';
+import { parseScopeFile } from '../scope-file.ts';
 import { loadSkillFresh } from '../skill-file.ts';
 import { findSkills, type FoundSkills } from '../skill-find.ts';
+import type { PluginSkill } from '../../loader/plugin.ts';
 
 const made: string[] = [];
 const tmp = (p: string) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p))); made.push(d); return d; };
@@ -29,7 +32,7 @@ function record(dir: string): void {
 }
 
 // A world of skills: the person's (recorded, or not), one plugin's, and a finder over both.
-function world(pluginName = 'tk') {
+function world(pluginName = 'tk', pluginSkills: PluginSkill[] = []) {
   const root = tmp('fa-preload-root-');
   const personDir = path.join(tmp('fa-preload-person-'), 'skills');
   const plug = tmp('fa-preload-plug-');
@@ -44,7 +47,7 @@ function world(pluginName = 'tk') {
     listed.push(`skills/${name}`);
     write(path.join(plug, 'manifest.json'), JSON.stringify({ name: pluginName, skills: listed }));
   };
-  const finder = (): FoundSkills => findSkills({ config: { shell: { roots: [root] } }, cwd: root, plugins: [{ name: pluginName, dir: plug }], personDir });
+  const finder = (): FoundSkills => findSkills({ config: { shell: { roots: [root] } }, cwd: root, plugins: [{ name: pluginName, dir: plug }], pluginSkills, personDir });
   return { person, pluginSkill, finder };
 }
 
@@ -95,6 +98,35 @@ test('an untrusted skill names its origin beside the id', () => {
     ok: false,
     message: '@job: the skill «secret» (scope journal) is not trusted (new or changed) — ask the person to run /skill secret once',
   });
+});
+
+// ── a skill served over MCP is never preloaded ─────────────────────────────────
+test('a skill served over MCP is refused at preload in its own words, before its body is read', () => {
+  let reads = 0;
+  const served: PluginSkill = {
+    id: 'mcp/webstorm/acme/billing', name: 'billing', description: 'billing rules', path: 'skill://acme/Billing/SKILL.md',
+    hash: 'a'.repeat(64), filePaths: ['SKILL.md'],
+    read: async () => { reads++; return { ok: true, text: 'BILLING-BODY' }; },
+  };
+  const w = world('tk', [served]);
+  expect(preloadSkills(['mcp/webstorm/acme/billing'], 'job', w.finder)).toEqual({
+    ok: false,
+    message: '@job names the skill «mcp/webstorm/acme/billing»: a skill served over MCP is loaded on demand, not preloaded',
+  });
+  expect(preloadSkills(preloadNames([], { name: 'journal', preload: ['mcp/webstorm/acme/billing'] }), 'job', w.finder)).toEqual({
+    ok: false,
+    message: '@job names the skill «mcp/webstorm/acme/billing» (scope journal): a skill served over MCP is loaded on demand, not preloaded',
+  });
+  expect(reads).toBe(0);
+});
+
+test('an agent file\'s skills: and a scope\'s skills-list: still refuse an mcp id by their own grammar', () => {
+  const agent = parseAgentFile('/a/job.md', '---\ndescription: d\nskills: mcp/webstorm/acme/billing\n---\nbody');
+  expect(agent.ok).toBe(false);
+  if (!agent.ok) expect(agent.errors[0]!.message).toBe('malformed skill name «mcp/webstorm/acme/billing» — a name, or plugin/name');
+  const scope = parseScopeFile('/a/base.md', '---\nskills-list: mcp/webstorm/acme/billing\n---\n');
+  expect(scope.ok).toBe(false);
+  if (!scope.ok) expect(scope.errors[0]!.message).toBe('malformed skill name «mcp/webstorm/acme/billing» — plugin/name (letters, digits, - _ .)');
 });
 
 // Two skills of the largest a SKILL.md may be frame past the preload cap.

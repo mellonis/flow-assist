@@ -7,8 +7,10 @@ import path from 'node:path';
 import { agentHash } from '../assistant/agent-file.ts';
 import { agentTrustPath, recordAgentStart, skillKeyOf } from '../assistant/agent-trust.ts';
 import { estimateTokens } from '../assistant/context-meter.ts';
-import { agentsNowOf, skillsNowOf } from '../assistant/conversation-turn.ts';
+import { agentsNowOf, skillsFinderOf, skillsNowOf } from '../assistant/conversation-turn.ts';
+import { skillListing } from '../assistant/skill-command.ts';
 import { loadSkillFresh } from '../assistant/skill-file.ts';
+import type { PluginSkill } from '../loader/plugin.ts';
 import { hostStateDir } from '../config/load.ts';
 import type { ConversationKind } from '../assistant/conversation-types.ts';
 import { ScriptedModel } from './helpers/scripted';
@@ -161,6 +163,45 @@ test('a plugin tool named skill is offered under its own qualified name, not ski
   const result = rig.messages(1).filter((m) => m.role === 'tool').map((m) => String(m.content));
   expect(result[0]).toContain('cut:');
   expect(rig.conv.recallItems().map((i) => i.stub)).toEqual([expect.stringContaining('guest__skill')]);
+});
+
+// A skill a guest plugin serves: its record is its own, `skill:mcp:<server>:<uri>`.
+const SERVED_ID = 'mcp/webstorm/git-workflow';
+const SERVED_KEY = 'skill:mcp:webstorm:skill://git-workflow/SKILL.md';
+
+test('a served skill is listed once its record stands, loaded through its read(), and the journal keeps the call', async () => {
+  const reads: Array<string | undefined> = [];
+  const served: PluginSkill = {
+    id: SERVED_ID, name: 'git-workflow', description: 'git rules',
+    path: 'skill://git-workflow/SKILL.md', hash: 'b'.repeat(64), filePaths: ['SKILL.md', 'references/notes.md'],
+    read: async (file?: string) => { reads.push(file); return { ok: true, text: file ? 'NOTES-BODY' : 'GIT-BODY' }; },
+  };
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, {
+    kind: 'session',
+    ai: { backgroundFollowUp: false, recall: { enabled: false } },
+    guests: (make) => {
+      const p = make('guest', { skills: () => [served] });
+      p.dir = '/plugins/guest';
+      return [p];
+    },
+  });
+  model.script([{ text: 'one' }], [{ tool: 'skill', args: { name: SERVED_ID } }, { text: 'two' }]);
+  // No record yet: the prompt does not list it, and the listing shows the id's own commands.
+  await rig.conv.send('go');
+  await rig.idle();
+  expect(systemOf(model.requests[0]!)).not.toContain(SERVED_ID);
+  const row = `- /skill ${SERVED_ID} — git rules · MCP server webstorm · not loaded yet — /skill ${SERVED_ID} or /skill trust ${SERVED_ID}`;
+  expect(skillListing(skillsFinderOf(rig.conv)(), () => 'new')).toContain(row);
+  // The person's record of this very content: the skill is listed, and the tool loads it.
+  write(agentTrustPath(), JSON.stringify({ files: { [SERVED_KEY]: served.hash } }));
+  await rig.conv.send('again');
+  await rig.idle();
+  expect(systemOf(model.requests[1]!)).toContain(`${SERVED_ID} — git rules`);
+  const call = rig.journal().find((e) => e.t === 'call' && e.name === 'skill');
+  expect(call?.args).toEqual({ name: SERVED_ID });
+  expect(String(call?.result)).toContain('GIT-BODY');
+  expect(reads).toEqual([undefined]);
 });
 
 test('a file beside a skill is cut at the configured tool-result limit when that is smaller', async () => {

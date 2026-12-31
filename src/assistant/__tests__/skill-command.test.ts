@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { agentTrustPath, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted } from '../agent-trust.ts';
-import { parseSkillLine, skillListing, skillTrustRequest, skillTyped } from '../skill-command.ts';
-import type { FoundSkill, FoundSkills } from '../skill-find.ts';
+import { parseSkillLine, skillListing, skillSourceWire, skillTrustRequest, skillTyped, type SkillForAsk } from '../skill-command.ts';
+import type { DiskFoundSkill, FoundSkills, ServedFoundSkill } from '../skill-find.ts';
 import { loadedSkillIds, SKILLS_LINE, withLoadedSkills } from '../skill-model.ts';
 
 const made: string[] = [];
@@ -33,8 +33,13 @@ test('the typed form leaves the host\'s default text out', () => {
   expect(skillTyped('deploy', 'to staging')).toBe('/skill deploy to staging');
 });
 
-const skill = (o: Partial<FoundSkill> & { id: string }): FoundSkill => ({
+const skill = (o: Partial<DiskFoundSkill> & { id: string }): DiskFoundSkill => ({
   name: o.id.split('/').pop()!, description: `${o.id} words`, body: 'b', path: `/p/${o.id}/SKILL.md`, dir: `/p/${o.id}`, source: { kind: 'project' }, notes: [], hash: 'h', files: 1, bytes: 10, plugin: null, shadowed: false, ...o,
+});
+// A skill a plugin serves: its id is the whole identity and its path a resource URI.
+const served = (o: Partial<ServedFoundSkill> = {}): ServedFoundSkill => ({
+  id: 'mcp/webstorm/acme/billing', name: 'billing', description: 'billing rules', path: 'skill://acme/Billing/SKILL.md', hash: 'h', filePaths: ['SKILL.md'],
+  files: 1, notes: [], shadowed: false, source: { kind: 'mcp', server: 'webstorm' }, read: async () => ({ ok: true, text: 'from the server' }), ...o,
 });
 const found = (o: Partial<FoundSkills>): FoundSkills => ({ skills: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '/me', ...o });
 
@@ -74,6 +79,31 @@ test('the trust question shows the source, the path, the file count and the size
   expect(skillTrustRequest(s, 'deploy', true, false).title).toBe('⚠ skill «deploy» changed since you last loaded it — load it? (y/n)');
   expect(skillTrustRequest(s, 'deploy', false, true).title).toContain('— trust it? (y/n)');
   expect(skillTrustRequest(s, 'deploy', false, true).hint).toContain('n records nothing');
+});
+
+test('the listing shows a served skill under its MCP server, the id\'s own /skill command', () => {
+  const text = skillListing(found({ skills: [served()] }), () => 'new');
+  expect(text).toBe('- /skill mcp/webstorm/acme/billing — billing rules · MCP server webstorm · not loaded yet — /skill mcp/webstorm/acme/billing or /skill trust mcp/webstorm/acme/billing');
+});
+
+test('the trust question for a served skill names its MCP server, its URI and its file count alone', () => {
+  const s: SkillForAsk = { source: { kind: 'mcp', server: 'webstorm' }, description: 'git rules', path: 'skill://git-workflow/SKILL.md', files: 3 };
+  const id = 'mcp/webstorm/git-workflow';
+  const load = skillTrustRequest(s, id, false, false);
+  expect(load.title).toBe(`⚠ the skill «${id}» comes from the MCP server webstorm — load it? (y/n)`);
+  expect(load.line.split('\n')).toEqual([`${id} — git rules`, 'source: MCP server webstorm', 'path: skill://git-workflow/SKILL.md', '3 files']);
+  expect(load.hint).toContain('Esc keeps the line');
+  expect(skillTrustRequest(s, id, true, false).title).toBe(`⚠ the skill «${id}» changed since you loaded it (MCP server webstorm) — load it? (y/n)`);
+  expect(skillTrustRequest(s, id, false, true).title).toBe(`⚠ the skill «${id}» comes from the MCP server webstorm — trust it? (y/n)`);
+  expect(skillTrustRequest(s, id, false, true).hint).toContain('n records nothing');
+  expect(skillTrustRequest({ ...s, files: 1 }, id, false, false).line.split('\n').at(-1)).toBe('1 file');
+});
+
+test('the wire\'s and the journal\'s source is the kind, or mcp:<server>', () => {
+  expect(skillSourceWire({ kind: 'mcp', server: 'webstorm' })).toBe('mcp:webstorm');
+  expect(skillSourceWire({ kind: 'project' })).toBe('project');
+  expect(skillSourceWire({ kind: 'person' })).toBe('person');
+  expect(skillSourceWire({ kind: 'plugin', plugin: 'tk' })).toBe('plugin');
 });
 
 function dirOf(hash: string, kind: 'project' | 'person' | 'plugin' = 'project') {

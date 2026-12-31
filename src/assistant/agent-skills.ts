@@ -2,12 +2,13 @@
 // `skills-list:` key, resolved when the run starts: the same rule as the model's own `skill`
 // tool (a project or person skill must be recorded at its current content, a plugin's
 // follows the plugin), each body read fresh and framed. A skill that is missing, broken or
-// not trusted fails the start and says which, naming the scope when a scope named it. One
+// not trusted fails the start and says which, naming the scope when a scope named it. A
+// skill a plugin serves over MCP is refused here: it is loaded on demand, never preloaded. One
 // skill is framed once however many names reach it — the file's names first, then the
 // scope's. The text goes after the agent's prompt, in the order the names are met.
 import { skillTrusted } from './agent-trust.js';
 import { loadSkillFresh } from './skill-file.js';
-import { resolveSkill, type FoundSkill, type FoundSkills } from './skill-find.js';
+import { isServedSkill, resolveSkill, type DiskFoundSkill, type FoundSkills } from './skill-find.js';
 import { frameSkill } from './skill-model.js';
 import type { ResolvedScope } from './scope-resolve.js';
 
@@ -50,13 +51,16 @@ export function preloadSkills(names: readonly (string | PreloadName)[], agentId:
     const hit = resolveSkill(name, found);
     if (!hit.ok) return { ok: false, message: `@${agentId} names the skill «${name}»${origin}: ${hit.message}` };
     const listed = hit.skill;
+    // A skill a plugin serves is loaded on demand, reading through the plugin's own hand:
+    // it is never preloaded, and its body is not asked for here at all.
+    if (isServedSkill(listed)) return { ok: false, message: `@${agentId} names the skill «${listed.id}»${origin}: a skill served over MCP is loaded on demand, not preloaded` };
     // A skill another name already framed is that one skill: the first name keeps it.
     if (skills.some((s) => s.id === listed.id)) continue;
     const fresh = loadSkillFresh(listed.dir, listed.source, listed.name);
     // Unreadable now and not recorded answer in the same words, and never echo the files.
     const refusal = `@${agentId}: the skill «${listed.id}»${origin} is not trusted (new or changed) — ask the person to run /skill ${listed.id} once`;
     if (!fresh.ok) return { ok: false, message: refusal };
-    const skill: FoundSkill = { ...listed, ...fresh.skill };
+    const skill: DiskFoundSkill = { ...listed, ...fresh.skill };
     if (!skillTrusted(skill)) return { ok: false, message: refusal };
     const frame = frameSkill(skill, skill.body);
     total += frame.length + 2;

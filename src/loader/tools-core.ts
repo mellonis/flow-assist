@@ -646,9 +646,9 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'skill',
-        description: 'Load a skill: instructions the person or a plugin wrote for a kind of task, kept in a directory. The system prompt lists the skills you may load, `name — description`; load one when its description fits the task, and follow what it says. `name`: the skill, as listed. `file` (optional): one file beside its body, a path relative to the skill\'s directory (a reference page, a script to read), when the body points at it; a path never leaves that directory. The skill comes back framed as instructions with its source and path; the host never stubs the body; a file is cut at the tool-result limit. If a skill you loaded has left the conversation (a stub, or after /compact), load it again with this tool. A skill the person has not run with `/skill <name>` once, or that changed since, or that cannot be read, is refused: ask them to run it.',
+        description: 'Load a skill: instructions the person or a plugin wrote for a kind of task, kept in a directory, or served by an MCP server. The system prompt lists the skills you may load, `name — description`; load one when its description fits the task, and follow what it says. `name`: the skill, as listed. `file` (optional): one file beside its body, a path relative to the skill\'s directory (a reference page, a script to read), when the body points at it; a path never leaves that directory. The skill comes back framed as instructions with its source and path; the host never stubs the body; a file is cut at the tool-result limit. A skill served over MCP has no directory here and its frontmatter never widens the tools or the shell — this host reads `name` and `description` only. If a skill you loaded has left the conversation (a stub, or after /compact), load it again with this tool. A skill the person has not run with `/skill <name>` once, or that changed since, or that cannot be read, is refused: ask them to run it.',
         parameters: { type: 'object', properties: {
-          name: { type: 'string', description: 'The skill, as the system prompt lists it (a plugin\'s is `<plugin>/<name>`).' },
+          name: { type: 'string', description: 'The skill, as the system prompt lists it (a plugin\'s is `<plugin>/<name>`, an MCP server\'s `mcp/<server>/<path>`).' },
           file: { type: 'string', description: 'Optional: a file beside the skill\'s body, relative to its directory, e.g. "references/api.md".' },
         }, required: ['name'] },
       },
@@ -671,7 +671,8 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       case 'skill': {
         if (!ctx.skills) return `${SKILL_TOOL}: skills are not available here.`;
         // `{ text, raw }`: the framed text for the model, the bare data beside it (`toolReturn`).
-        return skillToolResult(ctx.skills, args, Math.min(SKILL_FILE_MAX_CHARS, toolResultCapFromConfig((config as { ai?: unknown }).ai))) as unknown as string;
+        // A skill a plugin serves is read through the plugin, so the tool answers a promise.
+        return await skillToolResult(ctx.skills, args, Math.min(SKILL_FILE_MAX_CHARS, toolResultCapFromConfig((config as { ai?: unknown }).ai))) as unknown as string;
       }
       case 'recall': {
         // The items are the conversation's (`ctx.recall`, supplied by the chat — src/

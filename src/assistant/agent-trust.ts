@@ -181,10 +181,12 @@ export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 't
 }
 
 // A skill's record is kept in the same file under `skill:<real path of its directory>`, the
-// value the hash of the whole directory (`Skill.hash`). A plugin's skill follows the
-// plugin, so it has no record. Recording is the person's act: `recordSkillLoad`.
-type RecordedSkill = { dir: string; source: { kind: string }; hash: string };
-export const skillKeyOf = (s: Pick<RecordedSkill, 'dir'>): string => `skill:${realOr(s.dir)}`;
+// value the hash of the whole directory (`Skill.hash`). A skill a plugin serves has no
+// directory: its record is its own, `skill:mcp:<server>:<uri>` — the resource the person
+// approved — held against the listing's hash. A plugin's disk skill follows the plugin, so
+// it has no record. Recording is the person's act: `recordSkillLoad`.
+type RecordedSkill = { dir?: string; path?: string; source: { kind: string; server?: string }; hash: string };
+export const skillKeyOf = (s: RecordedSkill): string => (s.source.kind === 'mcp' ? `skill:mcp:${s.source.server ?? ''}:${s.path ?? ''}` : `skill:${realOr(s.dir ?? '')}`);
 
 export function skillTrusted(skill: RecordedSkill): boolean {
   return trustedSkillsNow()(skill);

@@ -33,6 +33,7 @@ import { fillPrompt } from './agent-file.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { agentsBlock, AGENT_FOLLOW_UP, standingOf, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
+import type { PluginSkill } from '../loader/plugin.js';
 import { findScopes } from './scope-find.js';
 import { allowToolsOf, resolveAgentScope, scopeChainOf } from './scope-resolve.js';
 import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
@@ -240,12 +241,14 @@ export function runningAgentKeys(c: Conversation): Set<string> {
 }
 
 // The skills as they are now: read at each call, nothing kept. One entry per conversation
-// for everything that lists or loads skills.
+// for everything that lists or loads skills. The plugins' disk skills come beside the ones
+// they serve (`pluginSkills`), under the same filter the agent files are read with.
 export function skillsFinderOf(c: Conversation): () => FoundSkills {
   return () => findSkills({
     config: c.deps.config() as Record<string, unknown>,
     cwd: c.shell.cwd(),
     plugins: (c.deps.services() as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
+    pluginSkills: (c.deps.services() as { pluginSkills?: () => PluginSkill[] }).pluginSkills?.() ?? [],
   });
 }
 

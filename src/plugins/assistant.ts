@@ -93,7 +93,7 @@ import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, par
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
-import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
+import { resolveSkill, type DiskFoundSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
@@ -227,6 +227,9 @@ export const BTW_UNFINISHED_NOTE = 'only a finished aside can be forked — this
 
 // The empty reading a menu draws for a conversation the daemon has not answered for yet:
 // no rows, and no claim about what is not read — the note of a real answer says that.
+// A row of the chat's `/skill` flow that stands on a directory: a served skill has none
+// here, and the chat routes it to the daemon's verbs.
+type DiskLoadedSkill = DiskFoundSkill & { standing: AgentStanding };
 const NO_SKILLS: LoadedSkills = { skills: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '' };
 const NO_AGENTS: LoadedAgents = { agents: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '' };
 
@@ -4487,7 +4490,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   }
                   const hit = resolveSkill(line.name, found);
                   if (!hit.ok) { setError(`/skill ${line.name}: ${hit.message}`); host.notify(); return; }
-                  const listed = hit.skill as LoadedSkill;
+                  const listed = hit.skill as DiskLoadedSkill;
                   const id = listed.id;
                   const trust = line.kind === 'trust';
                   if (snap.pendingConfirm || snap.pendingQuestion) { setError(skillOpenQuestion); host.notify(); return; }
@@ -4495,7 +4498,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const typed = `/${cmd.trim()}`;
                   const read = () => {
                     const r = rereadSkill(listed);
-                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as LoadedSkill } : { ok: false as const, message: r.message };
+                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as DiskLoadedSkill } : { ok: false as const, message: r.message };
                   };
                   const first = read();
                   if (!first.ok) { setError(`/skill ${id}: ${first.message}`); host.notify(); return; }

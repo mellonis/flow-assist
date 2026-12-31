@@ -13,6 +13,7 @@ import { pluginItem, type ConversationKind, type PendingConfirm, ViewPort } from
 import { readJournal, type JournalEvent } from '../../assistant/journal.ts';
 import { firstStart, firstStartPending } from '../../assistant/memory-trust.ts';
 import { ConversationRegistry } from '../../assistant/registry.ts';
+import { pluginSkillsOf } from '../../assistant/plugin-skills.ts';
 import { workspaceRoot } from '../../assistant/workspace.ts';
 import { acquireLock, journalPath, loadSession, sessionFingerprint, type Session } from '../../assistant/sessions.ts';
 import { setStartDirForTests } from '../../assistant/shell.ts';
@@ -104,6 +105,10 @@ export function conversationRig(model: ScriptedModel, opts: RigOptions = {}) {
   const plugins = opts.guests ? opts.guests(makeFactory(config as never)) : [];
   const tools = assembleToolRegistry({ plugins, config, repo });
   const services = createServices({ config, tools, repo, onExit: () => {} });
+  // The skills the plugins serve, bound as the daemon binds them: a guest is not loaded
+  // from a directory the collector would read, so a test that serves skills gives its
+  // guest one (`dir`).
+  services.pluginSkills = () => pluginSkillsOf(plugins, { builtins: [], disabled: new Set(), untrusted: [] });
   const toasts: string[] = [];
   const log: string[] = [];
   services.showMessage = (text) => { toasts.push(text); };

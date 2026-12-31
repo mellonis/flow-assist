@@ -9,6 +9,10 @@
 // - the person's: `skills/<name>/` in the directory the host keeps its settings in.
 // - a plugin's: the directories its `manifest.json` lists under `skills`, paths inside the
 //   plugin's directory. Named `<plugin>/<name>`.
+// - a plugin's served ones: a skill a loaded plugin hands over (`skills()`, already
+//   filtered by `pluginSkillsOf`). No directory stands here — the id is
+//   `mcp/<server>/<skill-path>`, the server is the id's second segment, and the text comes
+//   from the plugin's `read`.
 //
 // A project skill and a person's of one name: the project's is offered, the person's is
 // kept as shadowed. A skill with errors is never offered; its errors are returned. A
@@ -17,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hostStateDir } from '../config/load.js';
 import { readPluginManifest } from '../loader/compat.js';
+import type { PluginSkill } from '../loader/plugin.js';
 import { isLinkOut, type FindAgentsInput } from './agent-find.js';
 import { parseSkillFile, skillDirHashCached, trimSkillHashCache, SKILL_CAP, SKILL_FILE, type Skill, type SkillError, type SkillSource } from './skill-file.js';
 import { gitRootOf } from './sessions.js';
@@ -24,11 +29,22 @@ import { realOf, shellRoots, within } from './shell.js';
 
 export const PROJECT_SKILLS_DIR = path.join('.flow-assist', 'skills');
 
-export interface FoundSkill extends Skill {
+// A skill on disk: a directory the project, the person or a plugin holds.
+export interface DiskFoundSkill extends Skill {
   id: string; // what `/skill` takes: the name, or `<plugin>/<name>` for a plugin's
   plugin: string | null; // the plugin's name, for a plugin's skill
   shadowed: boolean; // a person's skill hidden by a project skill of its name
 }
+// A skill a plugin serves: it has no directory here, its text comes from the plugin's
+// `read`, and its id is the whole identity (`mcp/<server>/<skill-path>`).
+export interface ServedFoundSkill extends PluginSkill {
+  source: { kind: 'mcp'; server: string };
+  files: number; // the listing's file count, `filePaths.length`
+  notes: string[]; // []
+  shadowed: boolean; // false — a served skill is never hidden by a disk skill
+}
+export type FoundSkill = DiskFoundSkill | ServedFoundSkill;
+export const isServedSkill = (s: FoundSkill): s is ServedFoundSkill => s.source.kind === 'mcp';
 export interface FailedSkill {
   id: string;
   path: string;
@@ -36,7 +52,7 @@ export interface FailedSkill {
   errors: SkillError[];
 }
 export interface FoundSkills {
-  skills: FoundSkill[]; // offered: project first, then the person's, then plugins'
+  skills: FoundSkill[]; // offered: project first, then the person's, then plugins', then served ones
   shadowed: FoundSkill[];
   failed: FailedSkill[];
   errors: SkillError[]; // every failed skill's errors, flat
@@ -44,9 +60,12 @@ export interface FoundSkills {
   projectDir: string | null;
   personDir: string;
 }
-export type FindSkillsInput = Omit<FindAgentsInput, 'personDir'> & { personDir?: string };
+export type FindSkillsInput = Omit<FindAgentsInput, 'personDir'> & {
+  personDir?: string;
+  pluginSkills?: readonly PluginSkill[]; // the skills loaded plugins serve, already filtered
+};
 
-export function findSkills({ config, cwd, plugins = [], personDir = path.join(hostStateDir(), 'skills') }: FindSkillsInput): FoundSkills {
+export function findSkills({ config, cwd, plugins = [], personDir = path.join(hostStateDir(), 'skills'), pluginSkills = [] }: FindSkillsInput): FoundSkills {
   const out: FoundSkills = { skills: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir };
   const fail = (id: string, file: string, source: SkillSource, errors: SkillError[]) => {
     out.failed.push({ id, path: file, source, errors });
@@ -57,7 +76,7 @@ export function findSkills({ config, cwd, plugins = [], personDir = path.join(ho
 
   // One skill directory. `allow` says why its real path may not be read (null — it may).
   // A directory with no SKILL.md is not a skill and is passed over.
-  const load = (dir: string, source: SkillSource, idOf: (name: string) => string, allow: (real: string) => string | null): FoundSkill | null => {
+  const load = (dir: string, source: SkillSource, idOf: (name: string) => string, allow: (real: string) => string | null): DiskFoundSkill | null => {
     const file = path.join(dir, SKILL_FILE);
     const name = path.basename(dir);
     const id = idOf(name);
@@ -142,6 +161,18 @@ export function findSkills({ config, cwd, plugins = [], personDir = path.join(ho
       else out.skills.push(s);
     }
   }
+  // The served ones, after every disk skill: their server is the id's own second segment,
+  // and an id a disk skill already holds is left to it.
+  for (const served of pluginSkills) {
+    if (idTaken(served.id)) continue;
+    out.skills.push({
+      ...served,
+      source: { kind: 'mcp', server: served.id.split('/')[1]! },
+      files: served.filePaths.length,
+      notes: [],
+      shadowed: false,
+    });
+  }
   trimSkillHashCache(out.skills.length + out.shadowed.length);
   return out;
 }
@@ -150,8 +181,9 @@ export type ResolvedSkill =
   | { ok: true; skill: FoundSkill }
   | { ok: false; reason: 'unknown' | 'ambiguous' | 'broken'; message: string; candidates?: string[] };
 
-// The skill `/skill <name>` means: the exact name (a project's, a person's, or a plugin's
-// `<plugin>/<name>`), else a plugin skill's short name when exactly one carries it.
+// The skill `/skill <name>` means: the exact id (a project's or a person's name, a plugin's
+// `<plugin>/<name>`, a served one's `mcp/<server>/<skill-path>`), else a plugin's disk
+// skill's short name when exactly one carries it — a served skill is never reached that way.
 export function resolveSkill(raw: string, found: Pick<FoundSkills, 'skills' | 'failed'>): ResolvedSkill {
   const name = raw.trim();
   const exact = found.skills.find((s) => s.id === name);

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { agentTrustPath, skillChanged, skillKeyOf, skillTrusted, trustedSkillsNow } from '../agent-trust.ts';
 import { skillsFinderOf } from '../conversation-turn.ts';
 import { SKILL_CAP, SKILL_HASH_CACHE_MAX } from '../skill-file.ts';
-import { findSkills, resolveSkill } from '../skill-find.ts';
+import { findSkills, isServedSkill, resolveSkill, type DiskFoundSkill } from '../skill-find.ts';
+import type { PluginSkill } from '../../loader/plugin.ts';
 
 const made: string[] = [];
 const tmp = (p: string) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p))); made.push(d); return d; };
@@ -34,7 +35,7 @@ test('the project, the person and a plugin each offer their skills, with the fie
   write(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'tk', skills: ['skills/ticket'] }));
   write(path.join(plug, 'skills', 'ticket', 'SKILL.md'), doc('a ticket'));
   const found = findSkills({ config: w.config, cwd: path.join(w.proj, 'src', 'deep'), plugins: [{ name: 'tk', dir: plug }], personDir: w.personDir });
-  expect(found.skills.map((s) => [s.id, s.source, s.plugin])).toEqual([
+  expect(found.skills.map((s) => [s.id, s.source, isServedSkill(s) ? null : s.plugin])).toEqual([
     ['build', { kind: 'project' }, null],
     ['notes', { kind: 'person' }, null],
     ['tk/ticket', { kind: 'plugin', plugin: 'tk' }, 'tk'],
@@ -187,7 +188,12 @@ test('resolveSkill: exact, a unique plugin short name, ambiguity, broken, unknow
 test('trust: a project or person skill is trusted only at its recorded directory hash; a plugin\'s always', () => {
   const w = world();
   projectSkill(w, 'build', doc('builds'));
-  const read = () => findSkills({ config: w.config, cwd: w.proj, personDir: w.personDir }).skills[0]!;
+  // This test reads the one disk skill; a served row has no directory to record.
+  const read = (): DiskFoundSkill => {
+    const s = findSkills({ config: w.config, cwd: w.proj, personDir: w.personDir }).skills[0]!;
+    if (isServedSkill(s)) throw new Error('expected a disk skill');
+    return s;
+  };
   const s = read();
   expect(skillTrusted(s)).toBe(false);
   expect(skillChanged(s)).toBe(false);
@@ -264,6 +270,55 @@ test('more skill directories than the cache bound: a second find still reads onl
     expect(read.every((f) => f.endsWith('SKILL.md'))).toBe(true);
     expect(read).toHaveLength(n);
   } finally { spy.mockRestore(); }
+});
+
+// A skill a plugin serves: its id is the whole identity, its path a resource URI, and its
+// files the list the plugin walks under the skill's root.
+const served = (id = 'mcp/webstorm/acme/billing', over: Partial<PluginSkill> = {}): PluginSkill => ({
+  id,
+  name: id.split('/').at(-1) ?? id,
+  description: 'billing rules',
+  path: 'skill://acme/Billing/SKILL.md',
+  hash: 'a'.repeat(64),
+  filePaths: ['SKILL.md', 'references/notes.md'],
+  read: async () => ({ ok: true, text: 'from the server' }),
+  ...over,
+});
+
+test('a served skill is listed after the plugins\' disk skills, its server read from its id', () => {
+  const w = world();
+  projectSkill(w, 'build', doc('builds'));
+  const plug = tmp('fa-skills-plug-');
+  write(path.join(plug, 'manifest.json'), JSON.stringify({ skills: ['skills/ticket'] }));
+  write(path.join(plug, 'skills', 'ticket', 'SKILL.md'), doc('a ticket'));
+  const found = findSkills({ config: w.config, cwd: w.proj, plugins: [{ name: 'tk', dir: plug }], pluginSkills: [served()], personDir: w.personDir });
+  expect(found.skills.map((s) => s.id)).toEqual(['build', 'tk/ticket', 'mcp/webstorm/acme/billing']);
+  const row = found.skills[2]!;
+  expect(isServedSkill(row)).toBe(true);
+  expect(isServedSkill(found.skills[0]!)).toBe(false);
+  expect(row).toMatchObject({ files: 2, notes: [], shadowed: false, source: { kind: 'mcp', server: 'webstorm' } });
+  expect(found.shadowed).toEqual([]);
+  expect(found.errors).toEqual([]);
+});
+
+test('a served entry whose id a disk skill already holds is skipped, never shadowing it', () => {
+  const w = world();
+  const plug = tmp('fa-skills-plug-');
+  write(path.join(plug, 'manifest.json'), JSON.stringify({ skills: ['skills/ticket'] }));
+  write(path.join(plug, 'skills', 'ticket', 'SKILL.md'), doc('a ticket'));
+  const found = findSkills({ config: w.config, cwd: w.proj, plugins: [{ name: 'tk', dir: plug }], pluginSkills: [served('tk/ticket')], personDir: w.personDir });
+  expect(found.skills.map((s) => [s.id, s.source.kind])).toEqual([['tk/ticket', 'plugin']]);
+  expect(found.shadowed).toEqual([]);
+});
+
+test('a served skill resolves by its id only — a bare name stays a plugin\'s', () => {
+  const w = world();
+  const found = findSkills({ config: w.config, cwd: w.proj, pluginSkills: [served()], personDir: w.personDir });
+  const hit = resolveSkill('mcp/webstorm/acme/billing', found);
+  expect(hit.ok).toBe(true);
+  if (hit.ok) expect(isServedSkill(hit.skill)).toBe(true);
+  const bare = resolveSkill('billing', found);
+  expect(bare.ok ? 'ok' : `${bare.reason}: ${bare.message}`).toBe('unknown: no skill named billing — /skill lists them');
 });
 
 test('a second findSkills over unchanged skills reads only each SKILL.md', () => {
