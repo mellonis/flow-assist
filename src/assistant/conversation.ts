@@ -1725,6 +1725,9 @@ export class Conversation {
     if (!restored) {
       if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'start', ...(fileId ? { id: fileId } : {}), ...(spec.agent ? { agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash } : {}), ...(child.model ? { model: child.model } : {}) });
       if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
+      // What the start says of the skills it preloaded or ignored rides the journal beside
+      // the start line, in the host's `@id: … — …` style (`spec.note`).
+      if (spec.note) about({ t: 'row', role: 'note', text: spec.note });
     }
     // Every started child sleeps after its answer (see `staying`).
     for (const s of spec.skills ?? []) about({ t: 'skill-load', name: s.id, source: s.source, path: s.path, hash: s.hash, by: 'agent', ...(spec.agent ? { agent: spec.agent.id } : {}) });

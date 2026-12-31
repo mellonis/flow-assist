@@ -91,7 +91,7 @@ import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, max
 import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, parseModelRef, providerNameOf, providersOf, resolveModelRef, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
-import { preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
@@ -4405,10 +4405,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       ? resolveModelRef(host.config.ai, parseModelRef(scope.model), target().providerOf())
                       : roleStart(host.config.ai, agent.model, target().providerOf());
                     const typed = `/${cmd.trim()}`;
-                    // The file's skills preload only under the scope's `preload` mode (or with no
-                    // scope, as today): `listed` shows the index alone and `none` drops both.
+                    // The file's `skills:` first, then the scope's `skills-list:`; they preload
+                    // only under the scope's `preload` mode (or with no scope): `listed` shows
+                    // the index alone and `none` drops both.
+                    const names = preloadNames(agent.skills, scope ?? null);
                     const wantsPreload = !scope || scope.skills === 'preload';
-                    const readPreload = (): Preload => (wantsPreload ? preloadSkills(agent.skills, id, skillsFound) : { ok: true, skills: [], text: '' });
+                    const readPreload = (): Preload => (wantsPreload ? preloadSkills(names, id, skillsFound) : { ok: true, skills: [], text: '' });
                     // The person's start is what trusts a file: their own file is recorded at
                     // the start, a project's after a y/n on its first start (or its change).
                     const launch = async (values: Record<string, string>): Promise<void> => {
@@ -4432,7 +4434,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       const refusedByFailed = failedLabelRefusal(running(), id);
                       if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
-                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), ...(scope ? { scope } : {}), writes: scope?.writes ?? agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), ignoredSkillsNote(id, wantsPreload, names, scope), started.note ?? '', scope ? `scope: ${scope.name}` : ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent, chain); loadedDrop(); if (pending !== null) clearPendingScope(pending); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
                     // One free-text block per missing parameter, in the declared order: the

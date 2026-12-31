@@ -70,6 +70,21 @@ export function preloadSkills(names: readonly (string | PreloadName)[], agentId:
 // The prompt with the skills' text after it.
 export const withPreload = (prompt: string, text: string): string => (text ? `${prompt}\n\n${text}` : prompt);
 
+// The line a start gives when skills were named and the scope's mode preloads none: the
+// scope's own list speaks when it named skills, a file's `skills:` alone in the second
+// wording. '' when the run preloads them or nothing was named.
+export function ignoredSkillsNote(
+  agentId: string,
+  wantsPreload: boolean,
+  names: readonly PreloadName[],
+  scope: Pick<ResolvedScope, 'preload' | 'skills'> | null | undefined,
+): string {
+  if (wantsPreload || !names.length || !scope) return '';
+  return scope.preload.length
+    ? `@${agentId}: the scope's skills list was ignored — the scope's mode is ${scope.skills}`
+    : `@${agentId}: skills ignored — the scope's mode is ${scope.skills}`;
+}
+
 // What a start says of them: each skill by its id, and by the scope that named it.
 export const preloadNote = (agentId: string, skills: readonly PreloadedSkill[]): string =>
   skills.length ? `@${agentId}: skills preloaded — ${skills.map((s) => (s.scope ? `${s.id} (scope ${s.scope})` : s.id)).join(', ')}` : '';

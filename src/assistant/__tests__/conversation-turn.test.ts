@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
-import { FRAME_NOTE, foldIntoHandoff, retryWait, subagentPrompt, workerPrompt } from '../conversation-turn.ts';
+import { FRAME_NOTE, agentStarterOf, foldIntoHandoff, retryWait, subagentPrompt, workerPrompt } from '../conversation-turn.ts';
 import { retryClock, type RetryInfo } from '../llm-retry.ts';
 import { STOPPED_TURN, languageDirective } from '../system-prompt.ts';
 import { readJournal } from '../journal.ts';
@@ -756,4 +756,14 @@ test('a child that names no scope inherits its parent\'s — the same allow-list
   expect(got.toolLoading).toBe('all');
   started.child.close('exit');
   g.child.close('exit');
+});
+
+test('the conversation\'s starter preload resolves a scope-named skill and marks its origin', async () => {
+  const w = scopeWorld();
+  const got = agentStarterOf(w.parent).preload!([{ name: 'demo', scope: 'journal' }], 'job');
+  expect(got.ok).toBe(true);
+  if (!got.ok) return;
+  expect(got.skills).toHaveLength(1);
+  expect(got.skills[0]).toMatchObject({ id: 'demo', scope: 'journal' });
+  expect(got.text).toContain('DEMO-BODY');
 });

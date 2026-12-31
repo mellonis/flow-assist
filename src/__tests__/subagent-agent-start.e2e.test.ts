@@ -44,7 +44,7 @@ const LATE = { type: 'function' as const, function: { name: 'late_look', descrip
 
 // A booted chat in a git project under a shell root. The agent files are written by the
 // test; `mark` tells the child's requests from the session's by its first user message.
-async function chat(mark: string, opts: { agents?: Record<string, unknown>; guests?: boolean; nested?: ScriptedModel[]; ai?: Record<string, unknown> } = {}) {
+async function chat(mark: string, opts: { agents?: Record<string, unknown>; guests?: boolean; nested?: ScriptedModel[]; ai?: Record<string, unknown>; skillPlugin?: { name: string; dir: string } } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-ag-start-')));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-ag-sessions-'));
   made.push(root, dir);
@@ -61,7 +61,10 @@ async function chat(mark: string, opts: { agents?: Record<string, unknown>; gues
   ];
   let plugin: { tools?: unknown[] } | null = null;
   const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false, ...opts.ai }, ...(opts.agents ? { agents: opts.agents } : {}) };
-  const ui = await bootApp(model, 140, 40, (make) => [(plugin = make('guest', { tools: groups })) as never], extra, { toastMs: 10_000, startDir: root });
+  const ui = await bootApp(model, 140, 40, (make) => [
+    (plugin = make('guest', { tools: groups })) as never,
+    ...(opts.skillPlugin ? [Object.assign(make(opts.skillPlugin.name, { name: opts.skillPlugin.name }), { dir: opts.skillPlugin.dir }) as never] : []),
+  ], extra, { toastMs: 10_000, startDir: root });
   await ui.press('F');
   const agents = path.join(root, '.flow-assist', 'agents');
   return { root, dir, model, child, ui, agents, groups, plugin: () => plugin! };
@@ -392,6 +395,18 @@ test('the start lines of the parent\'s journal and the child\'s file carry the a
   ui.app.unmount();
 });
 
+
+// A plugin skill a scope's `skills-list:` names: a plugin directory with its manifest and
+// one skill, removed with the test's temporary directories.
+function skillPlugin(name: string, skill: string, body: string): string {
+  const plug = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-ag-start-plug-')));
+  made.push(plug);
+  fs.mkdirSync(path.join(plug, 'skills', skill), { recursive: true });
+  fs.writeFileSync(path.join(plug, 'manifest.json'), JSON.stringify({ name, skills: [`skills/${skill}`] }));
+  fs.writeFileSync(path.join(plug, 'skills', skill, 'SKILL.md'), `---\ndescription: ${skill} words\n---\n${body}\n`);
+  return plug;
+}
+
 // ── the agent file's `scope:`
 test('the person\'s start resolves the agent\'s scope, refuses an unknown one in the model path\'s words, and hands it to the child', async () => {
   const { agents, root, child, ui } = await chat('SCOPE-E2E');
@@ -420,5 +435,52 @@ test('the person\'s start resolves the agent\'s scope, refuses an unknown one in
   expect(sys).not.toContain('## Project instructions');
   expect(sys).not.toContain('SCOPE-E2E-AGENTS');
   expect(sys).not.toContain('Skills you can load');
+  ui.app.unmount();
+});
+
+test('the person\'s start preloads the scope\'s skills-list: and notes its origin', async () => {
+  const plug = skillPlugin('tk', 'ticket', 'TICKET-BODY');
+  const { agents, root, child, ui } = await chat('SCOPE-SK', { skillPlugin: { name: 'tk', dir: plug } });
+  const scopeText = '---\ninclude: global\nskills-list: tk/ticket\n---\n';
+  const scopeFile = path.join(root, '.flow-assist', 'scopes', 'journal.md');
+  fs.mkdirSync(path.dirname(scopeFile), { recursive: true });
+  fs.writeFileSync(scopeFile, scopeText);
+  const text = doc('scope: journal\n', 'SCOPE-SK go');
+  const file = path.join(agents, 'job.md');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [{ id: 'journal', hash: scopeHash(scopeText) }]);
+  child.script([{ text: 'ok' }]);
+  await ask(ui, '/subagent @job');
+  await settleUntil(() => child.requests.length === 1);
+  expect(firstUser(child.requests[0]!)).toContain('TICKET-BODY');
+  await settleUntil(() => frameOf(ui).includes('skills preloaded'));
+  expect(frameOf(ui)).toContain('@job: skills preloaded — tk/ticket (scope journal)');
+  ui.app.unmount();
+});
+
+test('the person\'s start under a scope whose mode is none preloads nothing and notes the ignored skills list', async () => {
+  const plug = skillPlugin('tk', 'ticket', 'TICKET-BODY');
+  const { agents, root, child, ui } = await chat('SCOPE-IGN', { skillPlugin: { name: 'tk', dir: plug } });
+  const offText = '---\ninclude: global\nskills: none\n---\n';
+  const scopeText = '---\ninclude: off\nskills-list: tk/ticket\n---\n';
+  const scopesDir = path.join(root, '.flow-assist', 'scopes');
+  fs.mkdirSync(scopesDir, { recursive: true });
+  fs.writeFileSync(path.join(scopesDir, 'off.md'), offText);
+  fs.writeFileSync(path.join(scopesDir, 'journal.md'), scopeText);
+  const text = doc('scope: journal\n', 'SCOPE-IGN go');
+  const file = path.join(agents, 'job.md');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(text) }, [
+    { id: 'journal', hash: scopeHash(scopeText) },
+    { id: 'off', hash: scopeHash(offText) },
+  ]);
+  child.script([{ text: 'ok' }]);
+  await ask(ui, '/subagent @job');
+  await settleUntil(() => child.requests.length === 1);
+  expect(firstUser(child.requests[0]!)).toBe('SCOPE-IGN go');
+  await settleUntil(() => frameOf(ui).includes('was ignored'));
+  expect(frameOf(ui)).toContain("@job: the scope's skills list was ignored — the scope's mode is none");
   ui.app.unmount();
 });

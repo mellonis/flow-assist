@@ -36,7 +36,7 @@ import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.j
 import { findScopes } from './scope-find.js';
 import { allowToolsOf, resolveAgentScope, scopeChainOf } from './scope-resolve.js';
 import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
-import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
+import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
@@ -327,11 +327,15 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   const scope = scopeHit?.ok ? scopeHit.scope : null;
   // The seat takes no arguments: a required parameter is one nobody fills here.
   if (!agentTrusted({ ...agent, scopes: scopeChainOf(agent, foundScopes) }) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  // The file's own `skills:` first, then the scope's `skills-list:`, preloaded only under
+  // the scope's `preload` mode; a mode that preloads nothing is noted on the seat's spec.
+  const names = preloadNames(agent.skills, scope);
   const wantsPreload = !scope || scope.skills === 'preload';
-  const loaded: Preload = agent.skills.length && wantsPreload
-    ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
+  const loaded: Preload = wantsPreload && names.length
+    ? (starter.preload ? starter.preload(names, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
     : { ok: true, skills: [], text: '' };
   if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const skillNote = [preloadNote(agent.id, loaded.skills), ignoredSkillsNote(agent.id, wantsPreload, names, scope)].filter(Boolean).join('\n');
   const filled = fillPrompt(agent, {});
   const groups = scope ? { groups: null, absent: [] as string[] } : agentToolGroups(agent, starter.loaded());
   const role = scope?.model
@@ -346,6 +350,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
     writes: scope?.writes ?? agent.writes ?? 'ask',
     ...(groups.groups ? { toolGroups: groups.groups } : {}),
     ...(loaded.skills.length ? { skills: loaded.skills } : {}),
+    ...(skillNote ? { note: skillNote } : {}),
     ...(role.model ? { model: role.model } : {}),
     ...(scope ? { scope } : {}),
   };
