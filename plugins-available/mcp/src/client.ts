@@ -181,6 +181,24 @@ function readResult(result: unknown): { serverName?: string; serverVersion?: str
   };
 }
 
+// Which parameter of a request a modern server routes it by — the `Mcp-Name` header
+// (SEP-2243). A method absent from this table carries no `Mcp-Name`, whatever its params
+// hold: a `name` on `tools/list` is a tool's own word, never a routing key.
+export const MCP_NAME_PARAM: Record<string, 'name' | 'uri' | 'taskId'> = {
+  'tools/call': 'name',
+  'events/poll': 'name',
+  'resources/read': 'uri',
+  'tasks/get': 'taskId',
+  'tasks/cancel': 'taskId',
+};
+
+// The value of `Mcp-Name` for one request, or undefined when the method carries none.
+export function mcpName(method: string, params: unknown): string | undefined {
+  const key = Object.hasOwn(MCP_NAME_PARAM, method) ? MCP_NAME_PARAM[method] : undefined;
+  if (!key || !isRecord(params)) return undefined;
+  return typeof params[key] === 'string' ? params[key] : undefined;
+}
+
 // The protocol over a transport. `onEra` hears what `connect()` settled on, for a
 // transport that has to carry it (HTTP's headers and the session it keeps).
 export function createProtocol(transport: McpTransport, opts: ProtocolOptions, onEra?: (info: ConnectInfo) => void) {
@@ -200,15 +218,10 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     [META.client]: clientInfo(),
   });
 
-  // `Mcp-Name` — the one parameter a modern server routes a call by, per method.
-  const nameOf = (params: unknown): string | undefined => {
-    if (!isRecord(params)) return undefined;
-    for (const key of ['name', 'uri', 'taskId']) if (typeof params[key] === 'string') return params[key] as string;
-    return undefined;
-  };
-
+  // `Mcp-Name` — the one parameter a modern server routes a request by, chosen by the
+  // method's own entry in `MCP_NAME_PARAM` — never by which keys the params happen to hold.
   const modernHeaders = (method: string, params: unknown): Record<string, string> => {
-    const name = nameOf(params);
+    const name = mcpName(method, params);
     return { 'MCP-Protocol-Version': version, 'Mcp-Method': method, ...(name !== undefined ? { 'Mcp-Name': name } : {}) };
   };
 
@@ -267,11 +280,13 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
   }
 
   // The version this client speaks out of what the server named, or the refusal naming
-  // what the server offers.
+  // what the server offers — a server that names no version at all is refused in its own
+  // words (`the server named no version it speaks — …`), never with an empty slot.
   const chosenVersion = (versions: unknown): string => {
     const list = Array.isArray(versions) ? versions : [];
     if (list.includes(PROTOCOL_MODERN)) return PROTOCOL_MODERN;
-    throw new McpError(`the server speaks ${list.length ? String(list[0]) : '(no version named)'} — this host speaks ${PROTOCOL_MODERN}`);
+    const first = list.find((v) => typeof v === 'string' && v);
+    throw new McpError(`${first ? `the server speaks ${first}` : 'the server named no version it speaks'} — this host speaks ${PROTOCOL_MODERN}`);
   };
 
   const settle = (next: Era, nextVersion: string, result: unknown): ConnectInfo => {

@@ -255,6 +255,36 @@ describe('an answer the server gives to a ping, and a session it forgot', () => 
     expect(t.count()).toBe(0);
   });
 
+  // The legacy 404 starts a new connection, and a new connection is probed again: what
+  // the entry records is the new answer's — a server that moved era or dropped an
+  // extension since is shown as it is now.
+  test('a legacy 404 re-connect refreshes the era, the version and the extensions the entry records', async () => {
+    let forgotten = false;
+    let upgraded = false;
+    const fetch: Fetcher = async (_u, init) => {
+      const body = JSON.parse(String(init.body));
+      const sid = (init.headers as Record<string, string>)['mcp-session-id'] ?? null;
+      if (body.method !== 'initialize' && body.method !== 'server/discover' && forgotten && sid === 'S1') return new Response('unknown session', { status: 404 });
+      if (body.id === undefined) return new Response(null, { status: 202 });
+      if (body.method === 'server/discover') {
+        if (!upgraded) return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } });
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [PROTOCOL_MODERN], capabilities: { extensions: { [EXT.skills]: {}, [EXT.tasks]: {} } } } });
+      }
+      if (body.method === 'initialize') return Response.json({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'Wiki' }, capabilities: {} } }, { headers: { 'mcp-session-id': 'S1' } });
+      if (body.method === 'tools/list') return Response.json({ jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'search' }] } });
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: 'ok' }] } });
+    };
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'wiki', spec: { url: 'http://x' } }], { fetch, schedule, timers: t.timers });
+    await m.start();
+    expect(m.list()[0]).toMatchObject({ era: 'legacy', protocolVersion: PROTOCOL_VERSION, extensions: [] });
+    upgraded = true;
+    forgotten = true;
+    await m.groups()[0]!.exec('wiki:search', {});
+    expect(m.list()[0]).toMatchObject({ state: 'connected', era: 'modern', protocolVersion: PROTOCOL_MODERN, extensions: ['skills', 'tasks'] });
+    expect(t.count()).toBe(0);
+  });
+
   // A turn's tool list is fixed at its start: a call to a server that dropped since
   // reaches its group's last dispatch and says where the server stands.
   test('a call to a server that dropped says it is not connected and when it is tried next', async () => {

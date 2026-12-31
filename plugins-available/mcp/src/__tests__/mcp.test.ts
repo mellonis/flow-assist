@@ -1,7 +1,7 @@
 // The MCP plugin against a fake Streamable HTTP server: what goes over the wire, what
 // the model gets, what is asked about. No network.
 import { describe, expect, test } from 'bun:test';
-import { McpError, PROTOCOL_VERSION, createMcpClient, resultText, type Fetcher } from '../client.ts';
+import { McpError, PROTOCOL_VERSION, createMcpClient, mcpName, resultText, type Fetcher } from '../client.ts';
 import { EVENTS_BANNER, EXT, PROTOCOL_MODERN } from '../extensions.ts';
 import { allServers, buildMcpPlugin, connectServers, extensionsSuffix, parseServers, specProblem, statusLine, toolGroup, toolName, unknownReadOnly } from '../index.ts';
 import type { ServerView } from '../servers.ts';
@@ -194,6 +194,24 @@ describe('the two eras', () => {
     expect(c.session).toBeUndefined();
   });
 
+  // `Mcp-Name` is chosen by the METHOD, not by which keys the params happen to hold: a
+  // `name` on a method that carries none (a `tools/list` search field, say) is never sent
+  // as a routing key, and a `resources/read` carrying both sends its uri.
+  test('Mcp-Name is chosen by the method: no entry, no header', () => {
+    expect(mcpName('tools/call', { name: 'search' })).toBe('search');
+    expect(mcpName('events/poll', { name: 'issue.updated' })).toBe('issue.updated');
+    expect(mcpName('resources/read', { uri: 'skill://acme/billing/SKILL.md' })).toBe('skill://acme/billing/SKILL.md');
+    expect(mcpName('tasks/get', { taskId: 't-1' })).toBe('t-1');
+    expect(mcpName('tasks/cancel', { taskId: 't-2' })).toBe('t-2');
+    // Not in the table, whatever the params hold — and a name beside the uri is ignored.
+    expect(mcpName('tools/list', { name: 'stray' })).toBeUndefined();
+    expect(mcpName('resources/read', { name: 'stray', uri: 'skill://acme/billing' })).toBe('skill://acme/billing');
+    expect(mcpName('server/discover', { uri: 'stray' })).toBeUndefined();
+    // A right method with the wrong sort of value names nothing.
+    expect(mcpName('tools/call', { name: 7 })).toBeUndefined();
+    expect(mcpName('tools/call', undefined)).toBeUndefined();
+  });
+
   test('-32022 is modern too: the version is chosen from data.supported', async () => {
     const s = fakeServer({ discover: 'mismatch' });
     const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
@@ -210,6 +228,25 @@ describe('the two eras', () => {
       const err = await c.connect().catch((e: Error) => e);
       expect(err).toBeInstanceOf(McpError);
       expect((err as Error).message).toBe('the server speaks 2026-09-01 — this host speaks 2026-07-28');
+    }
+  });
+
+  // A refusal that names nothing, or a version list with nothing in it: the wording says
+  // the server named no version, never an empty slot where a version would be.
+  test('a server that names no version it speaks is refused in its own words', async () => {
+    const wording = 'the server named no version it speaks — this host speaks 2026-07-28';
+    const bareRefusal: Fetcher = async (_u, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number };
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32022, message: 'Unsupported protocol version' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    };
+    const emptyList: Fetcher = async (_u, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number };
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [] } });
+    };
+    for (const fetch of [bareRefusal, emptyList]) {
+      const err = await createMcpClient({ url: 'http://x', fetch }).connect().catch((e: Error) => e);
+      expect(err).toBeInstanceOf(McpError);
+      expect((err as Error).message).toBe(wording);
     }
   });
 
@@ -272,6 +309,7 @@ describe('the two eras', () => {
     await m.ping();
     expect(modern.calls.map((x) => x.body.method)).toEqual(['server/discover']);
     expect(modern.calls[0]!.headers['Mcp-Method']).toBe('server/discover');
+    expect(modern.calls[0]!.headers['Mcp-Name']).toBeUndefined(); // not a method `Mcp-Name` names
     // A JSON-RPC error to the probe is still the server answering.
     fails = true;
     await m.ping();

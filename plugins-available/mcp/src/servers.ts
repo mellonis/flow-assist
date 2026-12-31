@@ -19,7 +19,7 @@
 // The timers never hold the program open (unref'd, so `config set plugins.…` still
 // exits), and `stop` clears them all — the plugin calls it when the program exits.
 
-import { McpError, createMcpClient as createHttp, type Fetcher, type McpClient, type McpTool } from './client.ts';
+import { McpError, createMcpClient as createHttp, type ConnectInfo, type Fetcher, type McpClient, type McpTool } from './client.ts';
 import { createStdioClient } from './stdio.ts';
 import { DEFAULT_EXTENSIONS, EXT, supportedExtensions, type Era, type ExtensionName, type McpExtensions } from './extensions.ts';
 import { inSeconds, specProblem, toolGroup, unknownReadOnly, type ServerSpec } from './index.ts';
@@ -227,6 +227,15 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
     fail(e, err, true);
   };
 
+  // What a connection turned out to speak and to support, recorded on the entry: the era,
+  // the version it settled on, and the extensions both sides declared.
+  const record = (e: Entry, info: ConnectInfo): ExtensionName[] => {
+    e.era = info.era;
+    e.protocolVersion = info.protocolVersion;
+    e.extensions = supportedExtensions(info.era, ext, info.extensions);
+    return e.extensions;
+  };
+
   // Is the server there? One question at a time per server. A 404 to a legacy ping is a
   // session the server forgot: a new one is started (the client drops its session id),
   // and the call is made again. A modern connection has no session, so a 404 there is
@@ -240,7 +249,10 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
         if (err instanceof McpError && err.status === 404 && client.era === 'legacy' && client.forgetSession) {
           try {
             client.forgetSession();
-            await client.connect();
+            // The new connection is probed again, so what the entry records is the new
+            // answer's: a server may have moved to another era or dropped an extension.
+            const info = await client.connect();
+            if (gen === e.gen) record(e, info);
             return gen === e.gen ? 'retry' : 'dropped';
           } catch (again) { lost(e, gen, again); return 'dropped'; }
         }
@@ -298,15 +310,13 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       e.readOnly = group.tools.filter((t) => !t.write).length;
       e.detail = `${info.serverName ?? 'server'}${info.serverVersion ? ` ${info.serverVersion}` : ''}`;
       // What this connection turned out to speak and to support.
-      e.era = info.era;
-      e.protocolVersion = info.protocolVersion;
-      e.extensions = supportedExtensions(info.era, ext, info.extensions);
+      const supported = record(e, info);
       const unknown = unknownReadOnly(e.spec, tools);
       e.unknownReadOnly = unknown.length ? unknown : undefined;
       changed({ kind: 'connected', name: e.name, tools: tools.length, ...(later ? {} : { first: true as const }) });
       // The person asked for events and this server cannot serve them: the connection
       // stays, its tools work, and the line is said once per connect.
-      if (ext.events && !e.extensions.includes('events'))
+      if (ext.events && !supported.includes('events'))
         note(`${e.name}: events unavailable — ${info.era === 'legacy' ? 'the server is legacy' : `the server does not advertise ${EXT.events}`}`);
     } catch (err) {
       if (gen !== e.gen) return;
