@@ -46,7 +46,7 @@ Subagent-driven: one fresh subagent per task, one fresh reviewer per task before
 
 **Interfaces:**
 - Produces (later tasks rely on these names):
-  - `export const SCOPE_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/` — a plugin-qualified skill name, slash required (the agent file's `SKILL_NAME` without its optional tail).
+  - `export const SCOPE_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/` — a plugin-qualified skill name, slash required (the agent file's `SKILL_NAME` without its optional tail). It is a new regex, not a re-export of `SCOPE_REF`: a skill name allows `.`, `_`, `-` in both segments; `SCOPE_REF` (the scope reference, `<plugin>/<name>` for a scope) is unchanged and stricter.
   - `Scope.preload: string[]` — the names the file's `skills-list:` states, in order; `[]` when omitted.
   - `SCOPE_KEYS` gains `'skills-list'` (after `'skills'`).
   - `ResolvedScope.preload: string[]` is now the chain union (includes first, then own, deduplicated by exact name); `ResolvedScope.skills` is derived as above.
@@ -70,8 +70,8 @@ Steps:
 **Interfaces:**
 - Produces:
   - `export interface PreloadName { name: string; scope?: string }` — `scope` is the scope's name when a scope named the skill; absent: the agent file did.
-  - `export function preloadNames(file: readonly string[], scope: Pick<ResolvedScope, 'name' | 'preload'> | null): PreloadName[]` — the file's names first (`scope` absent on each), then the scope's (`scope: scope.name`). No dedupe here (string dedupe cannot know two strings are one skill).
-  - `preloadSkills(names: readonly PreloadName[], agentId: string, finder: () => FoundSkills): Preload` — the existing return type `Preload`; skips a name whose resolved `skill.id` is already in `skills` (the first one wins); every name may be a plain string too (`readonly (string | PreloadName)[]`) so existing call sites compile unchanged until Task 3.
+  - `export function preloadNames(file: readonly string[], scope: Pick<ResolvedScope, 'name' | 'preload'> | null): PreloadName[]` — the file's names first (`scope` absent on each), then the scope's (`scope: scope.name`). No dedupe here (string dedupe cannot know two strings are one skill). When the file and a scope name the same skill (`plainlog` in the file, `plainlog/plainlog` in the scope), the file's name comes first and wins in `preloadSkills`' resolved-id dedupe — the preloaded note carries no `(scope <name>)` suffix, because the skill was framed by the file.
+  - `preloadSkills(names: readonly PreloadName[], agentId: string, finder: () => FoundSkills): Preload` — the existing return type `Preload`; skips a name whose resolved `skill.id` is already in `skills` (the first one wins); the signature takes `readonly (string | PreloadName)[]` so existing call sites compile unchanged until Task 3 — Task 3 updates the three call sites to pass `PreloadName[]`, and the union stays in the signature for any other caller (none today); it may be narrowed to `PreloadName[]` once Task 3 lands.
   - `PreloadedSkill` gains optional `scope?: string` (the scope name that named it) so `preloadNote` can say `@job: skills preloaded — plainlog/plainlog (scope journal)` (a file-named skill keeps the bare id, as today).
 - Wording (pin in tests): origin suffix after the skill name — `(scope <name>)`:
   - not found: `@<id> names the skill «x» (scope journal): no skill named x — /skill lists them` (file: unchanged, no suffix);
@@ -106,7 +106,7 @@ Steps:
   - ignored note: when `!wantsPreload && names.length` — `@<id>: the scope's skills list was ignored — the scope's mode is none|listed` when the scope named skills (and, when only the file's `skills:` was ignored, `@<id>: skills ignored — the scope's mode is none|listed`); joined into the tool/subagent note (`agent-model.ts:128`, `plugins/assistant.ts:4435` `preloadNote` tail) and into `ChildSpec.note` for the reviewer seat (`routeReviewer` sets it; `startChild` surfaces it in the journal).
 
 Steps:
-- [ ] Read `startChild` and the journal path a child's note takes before choosing how the reviewer seat shows `ChildSpec.note`; record the choice in the report.
+- [ ] Read `startChild` and the journal path a child's note takes before choosing how the reviewer seat shows `ChildSpec.note`; record the choice in the report. The reviewer seat carries the note on `ChildSpec.note`; the journal row shows it (the same `@id: … — …` line), or the tool result — the choice is recorded in the task report after reading `startChild`.
 - [ ] Write the failing tests: the subagent tool under `scope: journal` (mode preload) frames the file's skill then the scope's, deduped by resolved id, and the plan's note names both; under a scope with `skills: none` the start runs with no preload and the note says the skills were ignored; the reviewer seat under a scope with `skills-list:` preloads and carries the note; `/subagent @name` under the same scope preloads (the path that was missed by the two-site assumption); a scope's `include: bare` + `skills: preload` chain preloads.
 - [ ] Run them to verify they fail.
 - [ ] Implement the three sites and `ChildSpec.note`.
@@ -126,7 +126,7 @@ Steps:
 - Test: `src/assistant/__tests__/scope-command.test.ts` (golden lines), `src/__tests__/scope-command.e2e.test.ts` if it pins the listing, `src/assistant/__tests__/agent-trust.test.ts`, `src/__tests__/plugin-skills.e2e.test.ts` (citations still resolve — don't rename headings)
 
 Steps:
-- [ ] Write the failing tests: listing — a scope whose resolution preloads skills shows ` · preload: a/b, c/d`, a scope with mode `none`/`listed` and names shows ` · skills: none` / ` · skills: listed`, a scope with nothing named shows no new segment; trust y/n — a scoped agent shows `skills: plainlog/plainlog (scope journal), …` after the file's own and no line when nothing is named.
+- [ ] Write the failing tests: listing — a scope whose resolution preloads skills shows ` · preload: a/b, c/d`, a scope with mode `none`/`listed` and names shows ` · skills: none` / ` · skills: listed`, a scope with mode `preload` and no names shows no new segment (nothing to preload), a scope with nothing named shows no new segment; trust y/n — a scoped agent shows `skills: plainlog/plainlog (scope journal), …` after the file's own and no line when nothing is named; the scope's names are listed even when the mode is `none`/`listed` (the person sees what the scope names, and the ignored note at start says it was ignored).
 - [ ] Run them to verify they fail.
 - [ ] Implement the listing, the trust line and the call site; update the docs and CHANGELOG.
 - [ ] Run the touched files, then `bun run typecheck`.
@@ -143,7 +143,7 @@ Steps:
   skills-list: plainlog/plainlog
   ---
   ```
-- Modify: `plainlog/manifest.json` — `"scopes": ["scopes/journal.md"]`; bump the plugin version (patch/minor — it gains a scope; follow the repo's convention, e.g. `0.1.14`).
+- Modify: `plainlog/manifest.json` — `"scopes": ["scopes/journal.md"]`; bump the plugin version by one minor (a new scope is a feature) — the exact number follows the repo's current version (e.g. `0.1.14`).
 - Modify: `plainlog/README.md` — say the plugin ships the `journal` scope.
 - Test: a test in `flow-assist-plugins/plainlog` (or the repo's `publish.test.ts` pattern) pinning that the scope's `tools:` equals the 13 registered plainlog tool names + `datetime`, and that it parses as a scope file when the host checkout is beside the repo (skip cleanly without the host).
 - Candidate survey (no code): check the other plugins that ship a skill and tools — `repo`, `openspec`, `canvas`, `ops`, and the skills-only `superpowers`/`pocock`/`modern-web-guidance` — and record, as a comment on issue #194, one line each: the scope worth shipping, its `tools:` and `skills-list:`, or why none. Do not build them here.
@@ -151,7 +151,7 @@ Steps:
 Steps:
 - [ ] Create the scope file and manifest change in `flow-assist-plugins`; run its tests (`bun test publish.test.ts` and the new one) and publish dry check if cheap (`bun publish.ts --out` to a temp dir is in `publish.test.ts`).
 - [ ] Commit in `flow-assist-plugins` — `plainlog 0.1.14: the journal scope — the plainlog tools, the clock and the plugin's skill`.
-- [ ] Write the candidate survey as a comment on #194 (`gh issue comment 194`).
+- [ ] Write the candidate survey as a comment on #194 (`gh issue comment 194`) — check each plugin's `manifest.json` for `tools`/`skills`; for each, one line: either a scope worth shipping (`tools:` and `skills-list:`), or why none.
 - [ ] Report the survey lines in the task report.
 
 ### Task 6: the full gate
