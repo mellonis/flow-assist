@@ -168,7 +168,10 @@ export function askPerson(c: Conversation, journalId: string): ConfirmWrite {
       resolve(true);
       return;
     }
-    if (rule?.do === 'accept' && run.held !== true) {
+    // The hold silences the widening line only under `all`: there the hold, not the mode,
+    // is what answers — the line would say the mode does not, and it does. Under `reads`
+    // and `ask` the line is true as ever.
+    if (rule?.do === 'accept' && !(run.held === true && c.autoMode === 'all')) {
       c.reaction.noteWidening(rule, c.autoMode, (line) => c.deps.pushLog(redactSecrets(line)));
     }
     if (autoConfirms(c.autoMode, name, run)) {

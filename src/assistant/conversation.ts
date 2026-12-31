@@ -251,6 +251,9 @@ export class Conversation {
   // the session, reset by /clear. `recalled` is this turn's, for /context.
   recall: RecallState = createRecallState();
   itemsCache = new WeakMap<ChatMessage[], BulkyItem[]>();
+  // What `autoHeldNow` read off each `api` list it has seen: the hold asks the history on
+  // every snapshot rebuild, and the list is walked once.
+  private holdCache = new WeakMap<ChatMessage[], boolean>();
   // What the host kept of the bulky items of turns past (./recall-kept.ts), derived from
   // the journal and the image store: built once per change of what it is built from —
   // the key `keptRecallItems` composes — never per call.
@@ -1468,11 +1471,18 @@ export class Conversation {
   }
 
   // Whether a loaded MCP-served skill holds this conversation at ask: a skill its own
-  // history holds, or a hold its parent handed it. Read from the history every time,
-  // never from the live finder — a server dropped does not lift it while the skill's
-  // text is still in context.
+  // history holds, or a hold its parent handed it. Read from the history, never from the
+  // live finder — a server dropped does not lift it while the skill's text is still in
+  // context. Keyed by the `api` array's identity, as `itemsCache` is: a snapshot rebuild
+  // asks on every drawn change and walks the history once per list.
   autoHeldNow(): boolean {
-    return this.heldByParent || holdsMcpSkill(loadedSkillIds(this.api));
+    if (this.heldByParent) return true;
+    let held = this.holdCache.get(this.api);
+    if (held === undefined) {
+      held = holdsMcpSkill(loadedSkillIds(this.api));
+      this.holdCache.set(this.api, held);
+    }
+    return held;
   }
 
   // How this conversation's work ended: `set_outcome`'s declaration, recorded on the
@@ -1647,10 +1657,15 @@ export class Conversation {
     while (host.parent) host = host.parent;
     const writes = spec.writes ?? 'ask';
     const mayVouch = (!this.parent || this.policy.kind === 'ask' || this.policy.kind === 'allow-writes') && host.deps.canAsk !== false;
+    // The hold reaches every child, whatever its writes: a child is not the way around
+    // it, and a child's own loaded served skill holds it the same way. Read before the
+    // policy, since a held `allow` child's policy is `ask` — no write runs unasked while
+    // the hold stands.
+    const held = spec.hold === true || this.autoHeldNow();
     // `allow`'s writes are said in the log of the conversation at the ROOT, not the
     // starter's: a starter that is itself a child carries a silent `pushLog`, and the
     // line must land somewhere the person can read it.
-    const policy = childPolicy(writes, mayVouch, (line) => host.deps.pushLog(`[bg] ${line}`));
+    const policy = childPolicy(held && writes === 'allow' ? 'ask' : writes, mayVouch, (line) => host.deps.pushLog(`[bg] ${line}`));
     // The scope this child runs under: its own, else the one its parent carries.
     const scope = spec.scope ?? this.scope ?? null;
     const deps: ConversationDeps = {
@@ -1689,9 +1704,7 @@ export class Conversation {
     // A child that may write starts in the auto mode of the conversation that started
     // it (never saved — a child keeps no state file). A `deny` child starts at `ask`.
     if (writes !== 'deny') child.setAutoMode(this.autoMode, false);
-    // The hold reaches every child, whatever its writes: a child is not the way around
-    // it, and a child's own loaded served skill holds it the same way.
-    child.heldByParent = spec.hold === true || this.autoHeldNow();
+    child.heldByParent = held;
     // The allow-list is inherited: a child of a conversation that has one gets it, and the
     // intersection when it names its own.
     child.toolGroups = this.toolGroups && spec.toolGroups ? spec.toolGroups.filter((g) => this.toolGroups!.includes(g)) : (spec.toolGroups ?? this.toolGroups);

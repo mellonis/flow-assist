@@ -348,7 +348,8 @@ export type OutcomeInput = Omit<Outcome, 'at'>;
 // `note`: what the start says of the skills it preloaded or ignored, in the host's
 // `@id: … — …` style; `startChild` writes it as a journal note row.
 // `hold`: the child is held at ask by a loaded MCP-served skill (`startChild` also reads
-// the parent's own hold, so a child cannot be the way around it).
+// the parent's own hold, so a child cannot be the way around it; a held `allow` child's
+// policy is `ask`).
 export interface AgentRef { id: string; source: 'project' | 'person' | 'plugin'; path: string; hash: string }
 // What a child may change, as a capability: `'allow'` runs each write the auto mode with
 // `shell.autoRun` answers — not `config_set`, an unlisted `web_fetch` or a plugin's

@@ -221,7 +221,7 @@ test('a history holding only a two-segment mcp id or a disk skill does not hold 
   }
 });
 
-test('under the hold a rule\'s accept does not answer and is not said a widening; without it the rule answers', async () => {
+test('under the hold a rule\'s accept does not answer and is not said a widening under `all`; without the hold the rule answers', async () => {
   const askIn = async (history: unknown[]) => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-policy-')));
     const deps = fakeDeps({ sessionsDir: () => dir });
@@ -239,4 +239,29 @@ test('under the hold a rule\'s accept does not answer and is not said a widening
   };
   expect(await askIn(HELD_HISTORY)).toEqual({ parked: true, ok: true, by: 'person', widened: [] });
   expect(await askIn([])).toEqual({ parked: false, ok: true, by: 'rule', widened: [] });
+});
+
+test('under `reads` a rule\'s accept is still said as a widening while held: the hold answers nothing there, the mode does', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-policy-')));
+  const deps = fakeDeps({ sessionsDir: () => dir });
+  const c = new Conversation(deps);
+  c.api = HELD_HISTORY as never;
+  c.setAutoMode('reads', false);
+  c.reaction = new ReactionPolicy([{ match: { tool: 'notes_write' }, do: 'accept' }]);
+  const journalId = c.journal({ t: 'row', role: 'user', text: 'do the work' }, { person: true });
+  const answer = askPerson(c, journalId)('notes_write', '{}');
+  expect(c.confirm).not.toBeNull();
+  c.answerConfirm(true);
+  expect(await answer).toBe(true);
+  expect(deps.log.filter((l) => l.includes('ignored'))).toEqual(['on-ask: a rule accepts «notes_write» but auto mode «reads» does not — ignored']);
+  // Without the hold, `reads` says the same line.
+  const plain = fakeDeps({ sessionsDir: () => dir });
+  const d = new Conversation(plain);
+  d.setAutoMode('reads', false);
+  d.reaction = new ReactionPolicy([{ match: { tool: 'notes_write' }, do: 'accept' }]);
+  const jid = d.journal({ t: 'row', role: 'user', text: 'do the work' }, { person: true });
+  const second = askPerson(d, jid)('notes_write', '{}');
+  d.answerConfirm(true);
+  expect(await second).toBe(true);
+  expect(plain.log.filter((l) => l.includes('ignored'))).toEqual(deps.log.filter((l) => l.includes('ignored')));
 });

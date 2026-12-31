@@ -389,7 +389,9 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
     ...(skillNote ? { note: skillNote } : {}),
     ...(role.model ? { model: role.model } : {}),
     ...(scope ? { scope } : {}),
-    // The reviewer seat is held as the conversation that runs it is.
+    // The reviewer seat is held as the conversation that runs it is: a hold is taken at
+    // the start and kept for the child's whole life — conservative for a delayed child
+    // that begins running after the conversation has moved on, which asks more, never less.
     hold: c.autoHeldNow(),
   };
   const started = c.startChild(spec, journalId);

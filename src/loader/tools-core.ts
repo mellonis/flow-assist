@@ -991,7 +991,10 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const mapped = taskWritesOf(args);
         if (mapped.writes === 'error') throw new Error(`subagent: ${mapped.note}`);
         const writes: TaskWrites = named ? named.writes : mapped.writes;
-        // While a loaded MCP-served skill holds the conversation, the child is held too.
+        // While a loaded MCP-served skill holds the conversation, the child is held too —
+        // read at the start and kept for the child's life: a delayed child (`in`/`at`) that
+        // begins running after the conversation dropped the skill still asks, which is the
+        // conservative side.
         const held = c.autoHeld?.() === true;
         const scheduled = scheduleChild({ kind: 'task', label, prompt: task, by: 'model', writes, ...(started.model ? { model: started.model } : {}), ...(named ? { agent: named.agent, ...(named.toolGroups ? { toolGroups: named.toolGroups } : {}), ...(named.skills.length ? { skills: named.skills, head: named.head } : {}), ...(named.scope ? { scope: named.scope } : {}) } : {}), ...(held ? { hold: true } : {}) }, ms, {
           startChild: (spec) => startChild.call(c, spec), slots, showMessage: c.showMessage, pushLog: c.pushLog, notify: c.notify,
