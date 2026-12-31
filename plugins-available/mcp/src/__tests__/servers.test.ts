@@ -482,7 +482,6 @@ describe('the era of a connection', () => {
   });
 });
 
-
 // Skills a server serves (SEP-2640): listed on every connect into the entry, answered by
 // `skills()` in config order, and let go with the server — on a reconnect, a lost call,
 // disable or remove.
@@ -522,6 +521,27 @@ describe('the skills a server serves', () => {
     expect(m.skills()).toHaveLength(1);
     m.remove('webstorm');
     expect(m.skills()).toEqual([]);
+  });
+
+  test('a skills/list that fails leaves the server connected with its tools and lists no skills, one line saying so', async () => {
+    const s = flaky('ok', { era: 'legacy', legacyExtensions: { [EXT.skills]: {} } });
+    const base = s.fetch;
+    const fetch: Fetcher = async (url, init) => {
+      const body = JSON.parse(String(init.body));
+      if (body.method === 'skills/list') return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'the skills index is broken' } });
+      return base(url, init);
+    };
+    const t = fakeTimers();
+    const lines: string[] = [];
+    const m = createServerManager([{ name: 'webstorm', spec: { url: 'http://x' } }], {
+      fetch, schedule, timers: t.timers, onLog: (line) => lines.push(line),
+    });
+    await m.start();
+    expect(m.list()[0]).toMatchObject({ state: 'connected', extensions: ['skills'], skillCount: 0 });
+    expect(m.groups().map((g) => g.id)).toEqual(['mcp:webstorm']);
+    expect(m.skills()).toEqual([]);
+    expect(lines).toEqual(['webstorm: skills unavailable — the skills index is broken (-32603)']);
+    expect(t.count()).toBe(0);
   });
 
   test('a modern server that does not advertise skills sends no skills/list', async () => {

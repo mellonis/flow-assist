@@ -231,11 +231,18 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   };
 
   // The skills a connection that supports the skills extension lists, validated and bound
-  // to its client; a connection that does not support them lists none.
-  const listSkillsFor = async (e: Entry, client: McpClient, supported: readonly ExtensionName[]): Promise<PluginSkill[]> =>
-    supported.includes('skills')
-      ? listServerSkills(e.name, await client.listSkills(), note).map((r) => bindSkill(r, client))
-      : [];
+  // to its client; a connection that does not support them lists none. A listing that
+  // fails does not take the connection down: its tools work, it lists no skills, and the
+  // line says why.
+  const listSkillsFor = async (e: Entry, client: McpClient, supported: readonly ExtensionName[]): Promise<PluginSkill[]> => {
+    if (!supported.includes('skills')) return [];
+    try {
+      return listServerSkills(e.name, await client.listSkills(), note).map((r) => bindSkill(r, client));
+    } catch (err) {
+      note(`${e.name}: skills unavailable — ${(err as Error)?.message ?? String(err)}`);
+      return [];
+    }
+  };
 
   // Is the server there? One question at a time per server. A 404 to a legacy ping is a
   // session the server forgot: a new one is started (the client drops its session id),

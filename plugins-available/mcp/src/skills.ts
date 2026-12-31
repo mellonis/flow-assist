@@ -37,7 +37,9 @@ export const SKILL_FILE_MAX_CHARS = 40_000;
 const SKILL_FILE = 'SKILL.md';
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-// sha256 (lowercase hex) over every resource's uri and digest, in listing order.
+// sha256 (lowercase hex) over every resource's uri and digest, in listing order. Each
+// pair is `${uri}\0${digest}\0`: a NUL separates the two fields and ends the pair, so no
+// uri or digest can run into the next one's.
 export function listingHash(resources: ReadonlyArray<{ uri: string; digest: string; size: number }>): string {
   const h = createHash('sha256');
   for (const r of resources) h.update(`${r.uri}\0${r.digest}\0`);
@@ -181,6 +183,11 @@ const mismatch = (skill: SkillRecord, file: string, detail = ''): { ok: false; m
 
 function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true;
+  // A YAML plain scalar in a SKILL.md is text; the listing's JSON may carry the same
+  // number or boolean. They match when `String` of it is the text exactly.
+  const scalar = (v: unknown): v is number | boolean => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
+  if (typeof a === 'string' && scalar(b) && a === String(b)) return true;
+  if (typeof b === 'string' && scalar(a) && b === String(a)) return true;
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
@@ -216,7 +223,12 @@ export async function readSkill(
   const uri = fileUri(skill, file);
   const listed = skill.resources.find((r) => r.uri === uri);
   if (!listed) return { ok: false, message: `the file «${label}» is not in the server's listing of this skill — not read` };
-  const answer = await client.readResource(uri);
+  let answer: ResRead;
+  try {
+    answer = await client.readResource(uri);
+  } catch (e) {
+    return { ok: false, message: `the file «${label}» was not read — ${(e as Error)?.message ?? String(e)}` };
+  }
   const contents = Array.isArray(answer?.contents) ? answer.contents : [];
   if (!contents.length) return { ok: false, message: `the file «${label}» was not read — the server returned no content` };
   const item = contents.find((c) => c.uri === uri) ?? contents[0]!;

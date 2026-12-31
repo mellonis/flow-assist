@@ -305,6 +305,45 @@ describe('the verified read', () => {
     });
   });
 
+  test('a read that rejects answers { ok: false } in its own words', async () => {
+    const guideUri = 'skill://git-workflow/references/guide.md';
+    const rec = record({
+      resources: [
+        { uri, digest: digestOf(skillText), size: bytesOf(skillText) },
+        { uri: guideUri, digest: digestOf('guide\n'), size: bytesOf('guide\n') },
+      ],
+    });
+    const client = { async readResource(): Promise<never> { throw new Error('the connection is closed'); } };
+    expect(await readSkill(rec, undefined, client)).toEqual({
+      ok: false,
+      message: 'the file «SKILL.md» was not read — the connection is closed',
+    });
+    expect(await readSkill(rec, 'references/guide.md', client)).toEqual({
+      ok: false,
+      message: 'the file «references/guide.md» was not read — the connection is closed',
+    });
+  });
+
+  test('a numeric or boolean frontmatter value the server sends as JSON matches the file\'s plain scalar', async () => {
+    const withMeta = '---\nname: git-workflow\ndescription: Follow the team rules\nmetadata:\n  version: 2.1\ndraft: false\n---\n\nThe work.\n';
+    const rec = record({
+      frontmatter: { name: 'git-workflow', description: 'Follow the team rules', metadata: { version: 2.1 }, draft: false },
+      resources: [{ uri, digest: digestOf(withMeta), size: bytesOf(withMeta) }],
+    });
+    const client = reader([{ uri, text: withMeta }]);
+    expect(await readSkill(rec, undefined, client)).toEqual({ ok: true, text: withMeta });
+    // A number that reads differently is still a difference.
+    const differ = withMeta.replace('version: 2.1', 'version: 2.2');
+    const rec2 = record({
+      frontmatter: { name: 'git-workflow', description: 'Follow the team rules', metadata: { version: 2.1 }, draft: false },
+      resources: [{ uri, digest: digestOf(differ), size: bytesOf(differ) }],
+    });
+    expect(await readSkill(rec2, undefined, reader([{ uri, text: differ }]))).toEqual({
+      ok: false,
+      message: 'the file «SKILL.md» does not match its listing — the server\'s skill has changed; run /skill mcp/webstorm/git-workflow again (frontmatter: key «metadata» differs)',
+    });
+  });
+
   test('a supporting file over 40000 characters is cut the way the host cuts one, without splitting a surrogate pair', async () => {
     const long = 'a'.repeat(39_999) + '😀' + 'b'; // 40 002 UTF-16 code units
     const guideUri = 'skill://git-workflow/references/long.md';
