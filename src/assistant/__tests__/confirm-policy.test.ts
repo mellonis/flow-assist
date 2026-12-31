@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { agentChat, type ChatRoundResult, type ToolRun } from '../agent.ts';
-import { childPolicy, confirmFor, pipelineWritePolicy, writeLine, type ConfirmPolicy } from '../confirm-policy.ts';
+import { ReactionPolicy } from '../agent-rules.ts';
+import { askPerson, childPolicy, confirmFor, pipelineWritePolicy, writeLine, type ConfirmPolicy } from '../confirm-policy.ts';
 import { Conversation } from '../conversation.ts';
 import { readJournal } from '../journal.ts';
 import { journalPath } from '../sessions.ts';
@@ -25,7 +26,7 @@ function fakeShellPlugin(ran: { n: number }) {
   return makeFactory({})('fakesh', { tools: [{ id: 'fakesh', tools: [{ type: 'function', function: { name: 'run_command', description: 'Runs.', parameters: { type: 'object', properties: { command: { type: 'string' } } } }, write: true }], exec: async () => { ran.n++; return 'ran'; } }] });
 }
 
-async function row(policy: ConfirmPolicy, opts: { call?: { name: string; arguments: string }; person?: boolean; autoAll?: boolean; task?: string; plugins?: unknown[] } = {}) {
+async function row(policy: ConfirmPolicy, opts: { call?: { name: string; arguments: string }; person?: boolean; autoAll?: boolean; task?: string; plugins?: unknown[]; history?: unknown[] } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-policy-')));
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-policy-root-')));
   const deps = fakeDeps({ sessionsDir: () => dir });
@@ -33,6 +34,7 @@ async function row(policy: ConfirmPolicy, opts: { call?: { name: string; argumen
   config.shell = { roots: [root], ...(opts.autoAll ? { autoRun: true } : {}) };
   assembleToolRegistry({ plugins: (opts.plugins ?? []) as never, config, repo: { list: async () => [] } as never });
   const conv = new Conversation(deps);
+  if (opts.history) conv.api = opts.history as never;
   if (opts.autoAll) conv.setAutoMode('all');
   const journalId = conv.journal({ t: 'row', role: 'user', text: 'make the file' }, { person: true });
   // A y/n that parks is answered as the person's key would answer it.
@@ -196,4 +198,45 @@ test("a pipeline's allow file pre-authorizes only above the strictest rung", () 
   expect(pipelineWritePolicy('deny', 'all', say)).toEqual({ kind: 'always-no', reason: 'read-only' });
   expect(pipelineWritePolicy('ask', 'all', say)).toEqual({ kind: 'ask' });
   expect(pipelineWritePolicy(null, 'all', say)).toEqual({ kind: 'ask' });
+});
+
+// ── the hold of a loaded MCP-served skill ─────────────────────────────────────
+
+const HELD_HISTORY = [{ role: 'user', content: 'load it', skill: 'mcp/webstorm/acme/x' }];
+
+test('held by a loaded MCP-served skill: `all` with shell.autoRun parks the write for the person, journaled by: person', async () => {
+  const r = await row({ kind: 'ask' }, { autoAll: true, history: HELD_HISTORY });
+  expect(r.starts).toEqual([{ name: 'run_command', confirm: true }]);
+  expect(r.parked).toBe(1);
+  expect(r.runs.map((x) => x.outcome)).toEqual(['applied']);
+  expect(r.confirms).toMatchObject([{ name: 'run_command', answer: 'yes', by: 'person' }]);
+  expect(r.made).toBe(true);
+});
+
+test('a history holding only a two-segment mcp id or a disk skill does not hold `all`', async () => {
+  for (const skill of ['mcp/x', 'mcp/webstorm', 'notes']) {
+    const r = await row({ kind: 'ask' }, { autoAll: true, history: [{ role: 'user', content: 'load it', skill }] });
+    expect({ skill, parked: r.parked, by: r.confirms[0]?.by }).toEqual({ skill, parked: 0, by: 'auto' });
+    expect(r.made).toBe(true);
+  }
+});
+
+test('under the hold a rule\'s accept does not answer and is not said a widening; without it the rule answers', async () => {
+  const askIn = async (history: unknown[]) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-policy-')));
+    const deps = fakeDeps({ sessionsDir: () => dir });
+    const c = new Conversation(deps);
+    c.api = history as never;
+    c.setAutoMode('all', false);
+    c.reaction = new ReactionPolicy([{ match: { tool: 'notes_write' }, do: 'accept' }]);
+    const journalId = c.journal({ t: 'row', role: 'user', text: 'do the work' }, { person: true });
+    const answer = askPerson(c, journalId)('notes_write', '{}');
+    const parked = c.confirm !== null;
+    if (parked) c.answerConfirm(true);
+    const ok = await answer;
+    const confirms = (readJournal(journalPath(c.homes.get(journalId)!, journalId)) ?? []).filter((e) => e.t === 'confirm');
+    return { parked, ok, by: confirms[0]?.by, widened: deps.log.filter((l) => l.includes('ignored')) };
+  };
+  expect(await askIn(HELD_HISTORY)).toEqual({ parked: true, ok: true, by: 'person', widened: [] });
+  expect(await askIn([])).toEqual({ parked: false, ok: true, by: 'rule', widened: [] });
 });

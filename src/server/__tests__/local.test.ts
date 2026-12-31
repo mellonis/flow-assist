@@ -969,12 +969,13 @@ test('the engine verb reads what the conversation holds: plan, prompts, queue, a
     prompts: ['a question', '!pwd'],
     queue: ['next', 'and then'],
     autoMode: 'reads',
+    autoHeld: false,
     shellCwd: rig.root,
     recentCwd: [rig.root],
   });
   expect(conv.autoMode).toBe('reads');
   // The environment is never part of the read, under any spelling.
-  expect(Object.keys(await client.engine(id)).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
+  expect(Object.keys(await client.engine(id)).sort()).toEqual(['autoHeld', 'autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
 });
 
 test('setAutoMode takes the three rungs and refuses another, in the verb\'s own words', async () => {

@@ -75,3 +75,26 @@ test('always-no declines a write tool that was not hidden', async () => {
 test('the read-only decline names writes, not write: true', () => {
   expect(READ_ONLY_TASK_DECLINE).toBe('This write was declined: this task is read-only, so it may not write or run commands. If the job must change something, the conversation that started it can start it again with writes: ask (each write then waits for the person\'s yes) or an agent file. Report what you found and what you would have changed.');
 });
+
+// A loaded MCP-served skill in a conversation's history holds its writes at ask.
+const HELD_HISTORY = [{ role: 'user', content: 'load it', skill: 'mcp/webstorm/acme/x' }];
+
+test('a child of a held conversation is held, whatever its writes', () => {
+  const parent = new Conversation(fakeDeps());
+  parent.api = HELD_HISTORY as never;
+  expect(childOf(parent, { writes: 'ask' }).autoHeldNow()).toBe(true);
+  expect(childOf(parent, { writes: 'deny' }).autoHeldNow()).toBe(true);
+});
+
+test('`spec.hold` holds a child of a conversation that is not held', () => {
+  const parent = new Conversation(fakeDeps());
+  expect(childOf(parent).autoHeldNow()).toBe(false);
+  expect(childOf(parent, { hold: true }).autoHeldNow()).toBe(true);
+});
+
+test('a child that loads a served skill in its own history is held by it', () => {
+  const parent = new Conversation(fakeDeps());
+  const child = childOf(parent, { writes: 'ask' });
+  child.api = HELD_HISTORY as never;
+  expect(child.autoHeldNow()).toBe(true);
+});

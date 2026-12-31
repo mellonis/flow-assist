@@ -389,6 +389,8 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
     ...(skillNote ? { note: skillNote } : {}),
     ...(role.model ? { model: role.model } : {}),
     ...(scope ? { scope } : {}),
+    // The reviewer seat is held as the conversation that runs it is.
+    hold: c.autoHeldNow(),
   };
   const started = c.startChild(spec, journalId);
   // A refused start means no review ran — the bounce says the why of no seat, never of
@@ -1062,6 +1064,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // journaled here, under this turn's journal id — and the host's slots it waits
         // for (src/assistant/registry.ts).
         startChild: (spec: ChildSpec) => c.startChild(spec, journalId),
+        // Whether a loaded MCP-served skill holds this conversation: the `subagent` tool
+        // hands it to its child's spec (`startChild` reads it beside the parent's own).
+        autoHeld: () => c.autoHeldNow(),
         childSlots: c.deps.children,
         // The `subagent` control verbs (`list`/`stop`/`tell`/`close`) over the children of
         // this conversation, the ownership rule inside (./conversation-types.ts).

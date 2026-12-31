@@ -89,6 +89,10 @@ export interface CoreCtx {
   // Supplied to a conversation that may start children: what `subagent` needs to start an
   // agent file by name (src/assistant/agent-model.ts). Absent where there is none.
   agentStarter?: AgentStarter;
+  // Supplied to a conversation that may start children: whether a loaded MCP-served skill
+  // holds it at ask (`autoHeldNow`) — the child's spec carries the hold. Absent where
+  // there is none.
+  autoHeld?: () => boolean;
   // Supplied to every conversation: the skills as they are now, read at each call
   // (src/assistant/skill-model.ts). Absent where there is none.
   skills?: () => FoundSkills;
@@ -970,7 +974,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
           ms = parsed.ms;
         }
         const c = ctx as {
-          startChild?: (spec: ChildSpec) => ChildStart; childSlots?: ChildSlots;
+          startChild?: (spec: ChildSpec) => ChildStart; childSlots?: ChildSlots; autoHeld?: () => boolean;
           showMessage?: (m: string) => void; pushLog?: (e: string) => void; notify?: () => void;
         };
         const slots = c.childSlots;
@@ -987,7 +991,9 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         const mapped = taskWritesOf(args);
         if (mapped.writes === 'error') throw new Error(`subagent: ${mapped.note}`);
         const writes: TaskWrites = named ? named.writes : mapped.writes;
-        const scheduled = scheduleChild({ kind: 'task', label, prompt: task, by: 'model', writes, ...(started.model ? { model: started.model } : {}), ...(named ? { agent: named.agent, ...(named.toolGroups ? { toolGroups: named.toolGroups } : {}), ...(named.skills.length ? { skills: named.skills, head: named.head } : {}), ...(named.scope ? { scope: named.scope } : {}) } : {}) }, ms, {
+        // While a loaded MCP-served skill holds the conversation, the child is held too.
+        const held = c.autoHeld?.() === true;
+        const scheduled = scheduleChild({ kind: 'task', label, prompt: task, by: 'model', writes, ...(started.model ? { model: started.model } : {}), ...(named ? { agent: named.agent, ...(named.toolGroups ? { toolGroups: named.toolGroups } : {}), ...(named.skills.length ? { skills: named.skills, head: named.head } : {}), ...(named.scope ? { scope: named.scope } : {}) } : {}), ...(held ? { hold: true } : {}) }, ms, {
           startChild: (spec) => startChild.call(c, spec), slots, showMessage: c.showMessage, pushLog: c.pushLog, notify: c.notify,
         });
         if ('refused' in scheduled) return scheduled.refused;

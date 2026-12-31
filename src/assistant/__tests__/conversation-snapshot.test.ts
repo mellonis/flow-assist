@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Conversation } from '../conversation.ts';
+import { settleUntil } from '../../__tests__/helpers/settle-until.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
 test('the snapshot is one object until something drawn changes, and a change tells the subscriber at once', () => {
@@ -78,4 +79,23 @@ test('a telling at once disarms the deferred one waiting, so a later change is n
   expect(heard).toBe(1);
   await macrotasks(2);
   expect(heard).toBe(2);
+});
+
+test('the snapshot carries the hold: a loaded MCP-served skill in the history holds it, a fresh conversation and a compaction that drops it do not', async () => {
+  const compact = (async () => ({ summary: 'the handoff' })) as never;
+  const c = new Conversation(fakeDeps({ compact }));
+  c.api = [
+    { role: 'user', content: 'use it', skill: 'mcp/webstorm/acme/x' },
+    { role: 'assistant', content: 'ok' },
+  ];
+  c.setToolLabel('⚙ x…'); // a drawn change moves the snapshot
+  expect(c.autoHeldNow()).toBe(true);
+  expect(c.getSnapshot().autoHeld).toBe(true);
+  // /clear opens a fresh conversation: nothing in its history holds it.
+  expect(new Conversation(fakeDeps()).getSnapshot().autoHeld).toBe(false);
+  // A compaction replaces the model's history: the skill's text is gone, the hold with it.
+  c.compact();
+  await settleUntil(() => c.api.length === 0 && !c.busy);
+  expect(c.autoHeldNow()).toBe(false);
+  expect(c.getSnapshot().autoHeld).toBe(false);
 });

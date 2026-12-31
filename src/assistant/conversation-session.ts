@@ -674,7 +674,7 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   // the person may not remember granting. Not repeated when the session ends in the
   // same note (a restart that changed nothing).
   if (c.autoMode !== 'ask') {
-    const note = autoRestored(c.autoMode, shellAutoRun(c.deps.config() as { shell?: unknown }));
+    const note = autoRestored(c.autoMode, shellAutoRun(c.deps.config() as { shell?: unknown }), c.autoHeldNow());
     if (c.currentRows().at(-1)?.content !== note) c.pushNote(note);
   }
   c.project = emptyProject();

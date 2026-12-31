@@ -258,6 +258,10 @@ export interface SnapData {
   // from an older brain; a screen that wants the strip reads `?? []`.
   inboxDrawn?: InboxDrawn[];
   autoMode: import('../assistant/auto.js').AutoMode;
+  // Whether a loaded MCP-served skill holds the conversation at ask (`autoHeldNow`):
+  // the badge and the change sentence read it. Absent is a snapshot from an older
+  // brain, which carried no field — read as not held (`=== true`).
+  autoHeld?: boolean;
   continueOffer: boolean;
   emptyAnswer: boolean;
   // The engine state a screen draws, pushed with the read side: the plan snapshot, the
@@ -782,6 +786,9 @@ export interface EngineState {
   prompts: string[];
   queue: string[];
   autoMode: import('../assistant/auto.js').AutoMode;
+  // The hold a loaded MCP-served skill puts on `all` — the same value the snapshot's
+  // `autoHeld` carries, in a fresh read outside a push. Absent from an older brain.
+  autoHeld?: boolean;
   shellCwd: string;
   recentCwd: string[];
 }

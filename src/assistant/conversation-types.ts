@@ -228,6 +228,9 @@ export interface ConversationSnapshot {
   // kinds another surface already speaks for (a pipeline trigger, a shell end).
   readonly inboxDrawn: readonly InboxDrawn[];
   readonly autoMode: AutoMode;
+  // Whether the conversation's history holds a loaded MCP-served skill (its own or a
+  // parent's): `all` asks for every write while it does (`autoHeldNow`).
+  readonly autoHeld: boolean;
   readonly continueOffer: boolean;
   readonly emptyAnswer: boolean; // the last turn ended with reasoning and no final text
 }
@@ -344,13 +347,15 @@ export type OutcomeInput = Omit<Outcome, 'at'>;
 // the conversation's own shape, with no scope.
 // `note`: what the start says of the skills it preloaded or ignored, in the host's
 // `@id: … — …` style; `startChild` writes it as a journal note row.
+// `hold`: the child is held at ask by a loaded MCP-served skill (`startChild` also reads
+// the parent's own hold, so a child cannot be the way around it).
 export interface AgentRef { id: string; source: 'project' | 'person' | 'plugin'; path: string; hash: string }
 // What a child may change, as a capability: `'allow'` runs each write the auto mode with
 // `shell.autoRun` answers — not `config_set`, an unlisted `web_fetch` or a plugin's
 // `run_command` — and says it in the log, `'ask'` waits for the person's yes on each,
 // `'deny'` declines every write.
 export type TaskWrites = 'allow' | 'ask' | 'deny';
-export interface ChildSpec { kind: 'task' | 'subagent'; label: string; prompt: string; by: 'model' | 'person'; summary?: string; writes?: TaskWrites; agent?: AgentRef; toolGroups?: readonly string[]; skills?: readonly PreloadedSkill[]; head?: string; model?: string; scope?: ResolvedScope; note?: string }
+export interface ChildSpec { kind: 'task' | 'subagent'; label: string; prompt: string; by: 'model' | 'person'; summary?: string; writes?: TaskWrites; agent?: AgentRef; toolGroups?: readonly string[]; skills?: readonly PreloadedSkill[]; head?: string; model?: string; scope?: ResolvedScope; note?: string; hold?: boolean }
 // How a child's run ended, as the tool that started it reports it.
 export interface ChildResult {
   outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed';

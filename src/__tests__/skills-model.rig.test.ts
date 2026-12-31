@@ -430,3 +430,36 @@ test('a scope with skills: none has no list and gets no note', async () => {
   expect(rig.sent(1).filter((m) => String(m.content).includes('The skills list changed'))).toEqual([]);
   expect(rig.conv.rows().filter((m) => m.role === 'bg')).toEqual([]);
 });
+
+test('a loaded served skill holds the conversation at ask; /compact releases it, and loading it again holds it again', async () => {
+  const served: PluginSkill = {
+    id: SERVED_ID, name: 'git-workflow', description: 'git rules',
+    path: 'skill://git-workflow/SKILL.md', hash: 'b'.repeat(64), filePaths: ['SKILL.md'],
+    read: async () => ({ ok: true, text: 'GIT-BODY' }),
+  };
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, {
+    kind: 'session',
+    ai: { backgroundFollowUp: false, recall: { enabled: false } },
+    guests: (make) => { const p = make('guest', { skills: () => [served] }); p.dir = '/plugins/guest'; return [p]; },
+  });
+  write(agentTrustPath(), JSON.stringify({ files: { [SERVED_KEY]: served.hash } }));
+  model.script(
+    [{ tool: 'skill', args: { name: SERVED_ID } }],
+    [{ text: 'one' }],
+    [{ text: handoff('HANDED-OFF') }],
+    [{ tool: 'skill', args: { name: SERVED_ID } }],
+    [{ text: 'two' }],
+  );
+  await rig.conv.send('go');
+  await rig.idle();
+  expect(rig.conv.autoHeldNow()).toBe(true);
+  // /compact replaces the history: the skill's text is gone, the hold with it.
+  rig.conv.compact();
+  await rig.until(() => !rig.conv.busy && rig.conv.api.length === 0);
+  expect(rig.conv.autoHeldNow()).toBe(false);
+  // Loading it again holds the conversation again.
+  await rig.conv.send('again');
+  await rig.idle();
+  expect(rig.conv.autoHeldNow()).toBe(true);
+});

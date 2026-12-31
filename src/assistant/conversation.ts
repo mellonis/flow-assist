@@ -37,7 +37,7 @@ import { formatDuration } from './duration.js';
 export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { SKILL_TOOL } from './skill-file.js';
-import type { FrozenSkills } from './skill-model.js';
+import { holdsMcpSkill, loadedSkillIds, type FrozenSkills } from './skill-model.js';
 import { allowToolsOf, type ResolvedScope } from './scope-resolve.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
@@ -265,6 +265,10 @@ export class Conversation {
   summary = '';
   prompts: string[] = [];
   autoMode: AutoMode = 'ask';
+  // Whether a parent's hold reaches this conversation: set by `startChild` when the parent
+  // held a loaded MCP-served skill (or its spec said `hold`), never lifted — the hold can
+  // only fall when a conversation's own history drops the skill (`autoHeldNow`).
+  heldByParent = false;
   // The skills list the system prompt carries, frozen at the first request (./skill-model.ts,
   // `FrozenSkills`): a later change is one quiet note, never a rewritten prompt. A child
   // keeps it in memory only — a child keeps no state file.
@@ -537,6 +541,7 @@ export class Conversation {
         activity: { label: this.toolLabel, phase: this.phase, verb: this.verb, toolCount: this.toolCount, turnTokens: this.turnTokens },
         pendingConfirm: this.confirmDrawn, pendingQuestion: this.questionDrawn,
         queued: this.queuedDrawn, inboxDrawn: this.inboxDrawnReadonly(), autoMode: this.autoMode,
+        autoHeld: this.autoHeldNow(),
         continueOffer: this.continueOffer, emptyAnswer: this.emptyAnswer,
       };
     }
@@ -1462,6 +1467,14 @@ export class Conversation {
     if (save) this.persist();
   }
 
+  // Whether a loaded MCP-served skill holds this conversation at ask: a skill its own
+  // history holds, or a hold its parent handed it. Read from the history every time,
+  // never from the live finder — a server dropped does not lift it while the skill's
+  // text is still in context.
+  autoHeldNow(): boolean {
+    return this.heldByParent || holdsMcpSkill(loadedSkillIds(this.api));
+  }
+
   // How this conversation's work ended: `set_outcome`'s declaration, recorded on the
   // session itself. One note row tells the person and the journal; the field rides the
   // session file. The stamp is the conversation's own — a model cannot send a time —
@@ -1676,6 +1689,9 @@ export class Conversation {
     // A child that may write starts in the auto mode of the conversation that started
     // it (never saved — a child keeps no state file). A `deny` child starts at `ask`.
     if (writes !== 'deny') child.setAutoMode(this.autoMode, false);
+    // The hold reaches every child, whatever its writes: a child is not the way around
+    // it, and a child's own loaded served skill holds it the same way.
+    child.heldByParent = spec.hold === true || this.autoHeldNow();
     // The allow-list is inherited: a child of a conversation that has one gets it, and the
     // intersection when it names its own.
     child.toolGroups = this.toolGroups && spec.toolGroups ? spec.toolGroups.filter((g) => this.toolGroups!.includes(g)) : (spec.toolGroups ?? this.toolGroups);

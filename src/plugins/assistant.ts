@@ -733,7 +733,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 host.notify();
                 return;
               }
-              (host.services as Record<string, any>).showMessage?.(autoSaid(mode, shellAutoRun(host.config as { shell?: unknown })));
+              (host.services as Record<string, any>).showMessage?.(autoSaid(mode, shellAutoRun(host.config as { shell?: unknown }), snap.autoHeld === true));
             });
           };
           // The child the chat is watching, if any: its rows are drawn where the list is, and
@@ -788,6 +788,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const streaming = snap.busy !== null;
           const { label: toolLabel, phase, verb, toolCount, turnTokens } = snap.activity;
           const { continueOffer, queued, autoMode } = snap;
+          // A snapshot from an older brain carries no `autoHeld`: absent reads as not held.
+          const autoHeld = snap.autoHeld === true;
           const pendingAsk = snap.pendingConfirm;
           const pendingQuestion = snap.pendingQuestion;
           // The empty-answer line names the key that opens the reasoning, as bound when drawn.
@@ -6084,6 +6086,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // is called: commands run unasked too.
             autoMode,
             autoRun: shellAutoRun(host.config as { shell?: unknown }),
+            autoHeld,
             // The numbers the conversation's images carry — their tokens are drawn as
             // attachments — what each of them stands for (the panel under the field
             // names the files), and whether attaching is on (the hint names Ctrl+V then).

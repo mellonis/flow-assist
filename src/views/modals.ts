@@ -2865,6 +2865,7 @@ export function renderChatModal({
   shellCwd = '',
   autoMode = 'ask',
   autoRun = false,
+  autoHeld = false,
   pendingConfirm = null,
   askNotice = null,
   pendingQuestion = null,
@@ -2996,6 +2997,9 @@ export function renderChatModal({
   // The person's `shell.autoRun`: with `all`, commands run unasked too, and the badge
   // says so.
   autoRun?: boolean;
+  // A loaded MCP-served skill in the conversation's history: `all` asks for every write
+  // and command while it stands, and the badge says so. `held` is the queue's flag.
+  autoHeld?: boolean;
   // `command`: a run_command call — shown whole and wrapped, since the person is
   // deciding on exactly that line.
   pendingConfirm?: ConfirmAsk | null;
@@ -3220,7 +3224,7 @@ export function renderChatModal({
   // The badges that stand to the right of the hint row take their cells from the same
   // line: the tokens fit in what they leave, so a longer table never pushes a badge
   // off the row.
-  const autoText = autoBadge(autoMode, autoRun);
+  const autoText = autoBadge(autoMode, autoRun, autoHeld);
   const rowTail = (bgBadge ? cellWidth(` · ${bgBadge}`) : 0)
     + (waitingElsewhere > 0 ? cellWidth(`  ⏸ ${waitingElsewhere}`) : 0)
     + (unreadElsewhere > 0 ? cellWidth(`  ● ${unreadElsewhere}`) : 0)

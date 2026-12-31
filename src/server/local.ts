@@ -2025,6 +2025,7 @@ export class LocalBrainClient implements BrainClient {
       prompts: [...c.prompts],
       queue: c.queue.map((q) => q.text),
       autoMode: c.autoMode,
+      autoHeld: c.autoHeldNow(),
       shellCwd: c.shell.cwd(),
       recentCwd: c.shell.recents(),
     };
@@ -2617,6 +2618,7 @@ export class LocalBrainClient implements BrainClient {
       // list is readonly and the SnapData field is not.
       inboxDrawn: [...s.inboxDrawn],
       autoMode: s.autoMode,
+      autoHeld: s.autoHeld,
       continueOffer: s.continueOffer,
       emptyAnswer: s.emptyAnswer,
       // The engine state a screen draws, pushed with the read side: a render reads it
