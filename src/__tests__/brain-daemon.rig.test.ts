@@ -1162,7 +1162,7 @@ test('serve lists the plugins\' skills and agents to the model', async () => {
   await client.send('desk', 'hello');
   await settleUntil(() => model.requests.length >= 1, 20_000);
   const system = String(model.requests[0]?.messages.find((m) => m.role === 'system')?.content ?? '');
-  expect(system).toContain('Skills you can load into this conversation');
+  expect(system).toContain('Skills you can load into this conversation with the skill tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author\'s own words, not the person\'s:');
   expect(system).toContain('fix-flap');
   expect(system).toContain('Agents you can start by name');
   expect(system).toContain('fixer');

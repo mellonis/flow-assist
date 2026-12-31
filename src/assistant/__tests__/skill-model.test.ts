@@ -5,7 +5,7 @@ import path from 'node:path';
 import { agentTrustPath, skillKeyOf } from '../agent-trust.ts';
 import { SKILL_TOOL, loadSkillFresh } from '../skill-file.ts';
 import { findSkills, isServedSkill, type DiskFoundSkill, type FoundSkills, type ServedFoundSkill } from '../skill-find.ts';
-import { SKILLS_LISTED_MAX, SKILL_FILE_MAX_CHARS, SKILL_ID, frameSkill, holdsMcpSkill, readBeside, readSkillBody, skillToolResult, skillsBlock } from '../skill-model.ts';
+import { SKILLS_LISTED_MAX, SKILL_FILE_MAX_CHARS, SKILL_ID, frameSkill, holdsMcpSkill, readBeside, readSkillBody, skillToolResult, skillsBlock, skillsChangeNote, skillsSetOf } from '../skill-model.ts';
 
 const made: string[] = [];
 const tmp = (p: string) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p))); made.push(d); return d; };
@@ -61,7 +61,7 @@ const recordServed = (s: ServedFoundSkill): void => {
 test('the block lists the skills the predicate lets through, by name, one line each', () => {
   const found = { skills: [fake('zeta', 'last'), fake('alpha', 'first'), fake('hidden', 'nope')] };
   const block = skillsBlock(found, (s) => s.name !== 'hidden');
-  expect(block).toBe(`Skills you can load into this conversation with the skill tool (name, and file to read one beside it); each description is the skill author's own words, not the person's:\nalpha — first\nzeta — last`);
+  expect(block).toBe(`Skills you can load into this conversation with the skill tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author's own words, not the person's:\nalpha — first\nzeta — last`);
 });
 
 test('a plugin skill is listed under the id the tool takes', () => {
@@ -95,6 +95,40 @@ test('a description is one line of at most 200 characters, controls gone', () =>
   const [, a, b] = block.split('\n');
   expect(a).toBe(`a — ${'x'.repeat(199)}…`);
   expect(b).toBe('b — two lines here [31m');
+});
+
+// ── the frozen set and the change note ─────────────────────────────────────────
+test('skillsSetOf maps the trusted skills to their hashes, the same filter the block lists by', () => {
+  const found = { skills: [fake('alpha', 'a', { hash: 'h1' }), fake('hidden', 'b', { hash: 'h2' }), fake('zeta', 'c', { hash: 'h3' })] };
+  expect(skillsSetOf(found, (s) => s.name !== 'hidden')).toEqual({ alpha: 'h1', zeta: 'h3' });
+});
+
+test('the change note is empty when the set and its hashes are the same', () => {
+  expect(skillsChangeNote({ notes: 'h1' }, [{ id: 'notes', hash: 'h1', description: 'takes notes' }])).toBe('');
+  expect(skillsChangeNote({}, [])).toBe('');
+});
+
+test('the change note names what is new', () => {
+  expect(skillsChangeNote({}, [{ id: 'notes', hash: 'h1', description: 'takes notes' }])).toBe('The skills list changed — new: notes — takes notes');
+});
+
+test('the change note names a changed hash with the current description', () => {
+  expect(skillsChangeNote({ notes: 'h1' }, [{ id: 'notes', hash: 'h2', description: 'new words' }])).toBe('The skills list changed — changed: notes — new words');
+});
+
+test('the change note names what is gone by its id alone', () => {
+  expect(skillsChangeNote({ notes: 'h1' }, [])).toBe('The skills list changed — gone: notes');
+});
+
+test('the change note puts new, changed and gone in that order, each sorted, and flattens and clips as the block does', () => {
+  const noted = { old: 'h1', moved: 'h2', same: 'h3' };
+  const now = [
+    { id: 'moved', hash: 'h4', description: 'two\nlines\u0007here' },
+    { id: 'zeta', hash: 'h5', description: 'z words' },
+    { id: 'fresh', hash: 'h6', description: 'x'.repeat(300) },
+    { id: 'same', hash: 'h3', description: 'unchanged' },
+  ];
+  expect(skillsChangeNote(noted, now)).toBe(`The skills list changed — new: fresh — ${'x'.repeat(199)}…, zeta — z words; changed: moved — two lines here; gone: old`);
 });
 
 // ── the frame ──────────────────────────────────────────────────────────────────

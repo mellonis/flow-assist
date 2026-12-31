@@ -37,6 +37,7 @@ import { formatDuration } from './duration.js';
 export const LEFT_MAX_WAKES = 25;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { SKILL_TOOL } from './skill-file.js';
+import type { FrozenSkills } from './skill-model.js';
 import { allowToolsOf, type ResolvedScope } from './scope-resolve.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
@@ -56,7 +57,7 @@ import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalRowsWholeTo, journalStampTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
-import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
+import { agentsNowOf, askConfigChanges, compact, noteSkillsChange, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
 import type { UsageSplit } from './usage-ledger.js';
 import type { UsageRadius } from './usage-recorder.js';
 import { recordUsage } from './usage-recorder.js';
@@ -264,6 +265,10 @@ export class Conversation {
   summary = '';
   prompts: string[] = [];
   autoMode: AutoMode = 'ask';
+  // The skills list the system prompt carries, frozen at the first request (./skill-model.ts,
+  // `FrozenSkills`): a later change is one quiet note, never a rewritten prompt. A child
+  // keeps it in memory only — a child keeps no state file.
+  skillsList: FrozenSkills | null = null;
   // The model this conversation's requests carry: its own (a child's role, resolved at
   // the start) or `ai.model`; undefined is the provider's own default.
   model: string | undefined = undefined;
@@ -1924,6 +1929,9 @@ export class Conversation {
     // child's own turn-start (`startChild`'s `child.send(prompt)`) is the model at work,
     // not the person.
     if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin && this === this.homeSession()) this.leftWakes = 0;
+    // The turn boundary: a skills list that changed since the frozen one is one quiet
+    // note, landing before the turn's request is built so that request reads it.
+    noteSkillsChange(this);
     const turn = () => asConversationWork(this, () => runTurn(this, text, opts));
     return this.kind === 'session' ? asForegroundWork(turn) : turn();
   }

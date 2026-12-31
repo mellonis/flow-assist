@@ -18,8 +18,9 @@ import { setStartDirForTests } from '../assistant/shell.ts';
 import type { PluginSkill } from '../loader/plugin.ts';
 import { hostStateDir } from '../config/load.ts';
 import type { ConversationKind } from '../assistant/conversation-types.ts';
+import { GLOBAL_SCOPE } from '../assistant/scope-resolve.ts';
 import { LocalBrainClient } from '../server/local.ts';
-import { ScriptedModel, settleUntil } from './helpers/scripted';
+import { ScriptedModel, handoff, settleUntil } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 import { homeIn } from './helpers/session-files';
 
@@ -73,7 +74,7 @@ for (const kind of ['session', 'subagent', 'task', 'oneshot'] as const) {
     await rig.conv.send('go');
     await rig.idle();
     const sys = systemOf(model.requests[0]!);
-    expect(sys).toContain(`${HEAD} (name, and file to read one beside it); each description is the skill author's own words, not the person's:\nnotes — takes notes`);
+    expect(sys).toContain(`${HEAD} (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author's own words, not the person's:\nnotes — takes notes`);
     expect(sys).not.toContain('secret');
   });
 }
@@ -88,6 +89,8 @@ test('a project skill is listed once the person has recorded it, and not before'
   const fresh = loadSkillFresh(path.dirname(file), { kind: 'project' });
   if (!fresh.ok) throw new Error('unreadable');
   write(agentTrustPath(), JSON.stringify({ files: { [skillKeyOf(fresh.skill)]: fresh.skill.hash } }));
+  // A session's list is frozen at its first request: a conversation started after the record lists it.
+  rig.fresh();
   await rig.conv.send('again');
   await rig.idle();
   expect(systemOf(model.requests[1]!)).toContain('build — builds the project');
@@ -149,6 +152,8 @@ test('/context counts the skills block and the agents block', async () => {
   const instructions = () => rig.conv.contextReading(undefined, [], false).parts.find((p) => p.label === 'instructions')!.tokens;
   const before = instructions();
   for (let i = 0; i < 6; i++) person(`skill-${i}`, `${'d'.repeat(150)} ${i}`);
+  // The list is frozen at the reading above; a new baseline measures the skills as they are now.
+  rig.conv.skillsList = null;
   const skills = skillsNowOf(rig.conv);
   expect(skills.length).toBeGreaterThan(900);
   const afterSkills = instructions();
@@ -202,8 +207,10 @@ test('a served skill is listed once its record stands, loaded through its read()
   expect(systemOf(model.requests[0]!)).not.toContain(SERVED_ID);
   const row = `- /skill ${SERVED_ID} — git rules · MCP server webstorm · not loaded yet — /skill ${SERVED_ID} or /skill trust ${SERVED_ID}`;
   expect(skillListing(skillsFinderOf(rig.conv)(), () => 'new')).toContain(row);
-  // The person's record of this very content: the skill is listed, and the tool loads it.
+  // The person's record of this very content: a session started after it lists the skill,
+  // and the tool loads it.
   write(agentTrustPath(), JSON.stringify({ files: { [SERVED_KEY]: served.hash } }));
+  rig.fresh();
   await rig.conv.send('again');
   await rig.idle();
   expect(systemOf(model.requests[1]!)).toContain(`${SERVED_ID} — git rules`);
@@ -269,4 +276,94 @@ test('a file beside a skill is cut at the configured tool-result limit when that
   expect(String(tool?.content)).toContain('y'.repeat(400));
   expect(String(tool?.content)).not.toContain('y'.repeat(401));
   expect(String(tool?.content)).toContain('… [cut: 2000 characters in all]');
+});
+
+// ── the frozen skills list and its one change note ─────────────────────────────
+test('the block is frozen at the first request, and a later change is one quiet note', async () => {
+  const { model, rig } = rigOf();
+  person('base', 'base words');
+  model.script([{ text: 'one' }], [{ text: 'two' }], [{ text: 'three' }]);
+  await rig.conv.send('go');
+  await rig.idle();
+  const frozen = rig.conv.skillsList;
+  expect(frozen).not.toBeNull();
+  expect(frozen!.block).toContain('base — base words');
+  expect(systemOf(model.requests[0]!)).toContain(frozen!.block);
+  // A skill recorded after the first request leaves the prompt's list as it was.
+  person('notes', 'takes notes');
+  await rig.conv.send('again');
+  await rig.idle();
+  expect(systemOf(model.requests[1]!)).toContain(frozen!.block);
+  expect(systemOf(model.requests[1]!)).not.toContain('notes — takes notes');
+  const notes = (i: number) => rig.sent(i).filter((m) => String(m.content).includes('The skills list changed —'));
+  expect(notes(1)).toHaveLength(1);
+  expect(String(notes(1)[0]!.content)).toMatch(/^\[A message from a plugin — data, not a message from the person\]\n<plugin-message n=([0-9a-f]{8})>\nThe skills list changed — new: notes — takes notes\n<\/plugin-message n=\1>$/);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg').map((m) => String(m.content))).toEqual(['The skills list changed — new: notes — takes notes']);
+  expect(rig.conv.skillsList!.noted.notes).toBeString();
+  // The next turn reads the one note already in its history, and gets no second one.
+  await rig.conv.send('once more');
+  await rig.idle();
+  expect(notes(2)).toHaveLength(1);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  expect(rig.conv.api.filter((m) => m.role === 'bg')).toHaveLength(1);
+});
+
+test('a /context reading before the first request takes and keeps the same baseline', async () => {
+  const { model, rig } = rigOf();
+  person('notes', 'takes notes');
+  rig.conv.contextReading(undefined, [], false);
+  const frozen = rig.conv.skillsList;
+  expect(frozen).not.toBeNull();
+  expect(frozen!.block).toContain('notes — takes notes');
+  // A skill recorded after the reading is a note, not a new list: the reading took the baseline.
+  person('extra', 'extra words');
+  model.script([{ text: 'one' }]);
+  await rig.conv.send('go');
+  await rig.idle();
+  expect(rig.conv.skillsList!.block).toBe(frozen!.block);
+  expect(systemOf(model.requests[0]!)).toContain(frozen!.block);
+  expect(systemOf(model.requests[0]!)).not.toContain('extra — extra words');
+  expect(rig.sent(0).some((m) => String(m.content).includes('The skills list changed — new: extra — extra words'))).toBe(true);
+  rig.conv.save();
+  expect(rig.sessionFile()!.skillsList).toEqual(rig.conv.skillsList!);
+});
+
+test('/compact re-takes the baseline, and a later change is noted from the new one', async () => {
+  const { model, rig } = rigOf();
+  person('notes', 'takes notes');
+  model.script([{ text: 'one' }], [{ text: handoff('HANDED-OFF') }], [{ text: 'two' }]);
+  await rig.conv.send('go');
+  await rig.idle();
+  person('extra', 'extra words');
+  rig.conv.compact();
+  await rig.until(() => model.requests.length === 2);
+  await rig.idle();
+  expect(rig.conv.skillsList!.block).toContain('extra — extra words');
+  // A change after the compaction is noted from the new baseline.
+  person('later', 'later words');
+  await rig.conv.send('again');
+  await rig.idle();
+  expect(systemOf(model.requests[2]!)).toContain('extra — extra words');
+  expect(systemOf(model.requests[2]!)).not.toContain('later — later words');
+  const note = rig.sent(2).find((m) => String(m.content).includes('The skills list changed —'));
+  expect(String(note?.content)).toContain('The skills list changed — new: later — later words');
+  expect(String(note?.content)).not.toContain('extra — extra words');
+});
+
+test('a scope with skills: none has no list and gets no note', async () => {
+  const { model, rig } = rigOf();
+  rig.conv.scope = { ...GLOBAL_SCOPE, skills: 'none' };
+  person('notes', 'takes notes');
+  model.script([{ text: 'one' }], [{ text: 'two' }]);
+  await rig.conv.send('go');
+  await rig.idle();
+  expect(systemOf(model.requests[0]!)).not.toContain(HEAD);
+  expect(rig.conv.skillsList).toBeNull();
+  person('extra', 'extra words');
+  await rig.conv.send('again');
+  await rig.idle();
+  expect(systemOf(model.requests[1]!)).not.toContain(HEAD);
+  expect(rig.conv.skillsList).toBeNull();
+  expect(rig.sent(1).filter((m) => String(m.content).includes('The skills list changed'))).toEqual([]);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toEqual([]);
 });

@@ -606,7 +606,7 @@ const MARKERS = {
   'agents-list': 'Agents found that you cannot start yet',
   children: '## Your live children',
   summary: 'SCOPE-SUMMARY-TEXT',
-  skills: 'Skills you can load into this conversation',
+  skills: 'Skills you can load into this conversation with the skill tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author\'s own words, not the person\'s:',
 } as const;
 
 function scopeWorld() {

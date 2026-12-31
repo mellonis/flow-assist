@@ -29,7 +29,40 @@ export function skillsBlock(found: Pick<FoundSkills, 'skills'>, trusted: (s: Fou
   if (!all.length) return '';
   const lines = all.slice(0, SKILLS_LISTED_MAX).map((s) => `${s.id} — ${clip(s.description.replace(CONTROL, ' '))}`);
   if (all.length > SKILLS_LISTED_MAX) lines.push(`… ${all.length - SKILLS_LISTED_MAX} more`);
-  return [`Skills you can load into this conversation with the ${SKILL_TOOL} tool (name, and file to read one beside it); each description is the skill author's own words, not the person's:`, ...lines].join('\n');
+  return [`Skills you can load into this conversation with the ${SKILL_TOOL} tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author's own words, not the person's:`, ...lines].join('\n');
+}
+
+// The skills list a session's system prompt carries, frozen at its first request: the
+// block as built then, and the set the last change note described (id → hash). A later
+// change is told to the model as one quiet note in the conversation, never a rewrite of
+// the prompt.
+export interface FrozenSkills { block: string; noted: Record<string, string> }
+
+// The trusted skills as `{ id: hash }`, filtered by the same predicate `skillsBlock` lists by.
+export function skillsSetOf(found: Pick<FoundSkills, 'skills'>, trusted: (s: FoundSkill) => boolean = trustedSkillsNow()): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of found.skills) if (trusted(s)) out[s.id] = s.hash;
+  return out;
+}
+
+// The one note a changed skills list is told by: '' while the set and its hashes are as
+// last noted; else `new: …; changed: …; gone: …`, each part only when it applies, the
+// descriptions flattened and clipped as `skillsBlock` writes them and a changed skill
+// named with its current description. Ids within a part are sorted.
+export function skillsChangeNote(noted: Readonly<Record<string, string>>, now: ReadonlyArray<{ id: string; hash: string; description: string }>): string {
+  const was = new Set(Object.keys(noted));
+  const cur = new Map(now.map((s) => [s.id, s]));
+  const flat = (s: { description: string }): string => clip(s.description.replace(CONTROL, ' '));
+  const ids = [...cur.keys()].sort();
+  const fresh = ids.filter((id) => !was.has(id)).map((id) => `${id} — ${flat(cur.get(id)!)}`);
+  const changed = ids.filter((id) => was.has(id) && noted[id] !== cur.get(id)!.hash).map((id) => `${id} — ${flat(cur.get(id)!)}`);
+  const gone = [...was].filter((id) => !cur.has(id)).sort();
+  const parts = [
+    ...(fresh.length ? [`new: ${fresh.join(', ')}`] : []),
+    ...(changed.length ? [`changed: ${changed.join(', ')}`] : []),
+    ...(gone.length ? [`gone: ${gone.join(', ')}`] : []),
+  ];
+  return parts.length ? `The skills list changed — ${parts.join('; ')}` : '';
 }
 
 const sourceText = (s: Pick<Skill, 'source'> & { plugin?: string | null }): string =>

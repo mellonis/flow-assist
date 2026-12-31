@@ -36,16 +36,16 @@ import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.j
 import type { PluginSkill } from '../loader/plugin.js';
 import { findScopes } from './scope-find.js';
 import { allowToolsOf, resolveAgentScope, scopeChainOf } from './scope-resolve.js';
-import { agentKey, agentTrusted, standingNow } from './agent-trust.js';
+import { agentKey, agentTrusted, standingNow, trustedSkillsNow } from './agent-trust.js';
 import { ignoredSkillsNote, preloadNames, preloadNote, preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
-import { skillsBlock, withLoadedSkills } from './skill-model.js';
+import { skillsBlock, skillsChangeNote, skillsSetOf, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, leashOf, maxAutoOf } from './agent-start.js';
 import { listedChildren, restingLine } from './subagent-command.js';
 import { dismissConfigChange, RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameNonce, frameSteered, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameNonce, frameSteered, pluginItem, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -268,12 +268,42 @@ export function agentsNowOf(c: Conversation): string {
   } catch { return ''; }
 }
 
-// The skills the model may load, listed for every kind that has the core tools; read at
-// each build of the prompt. '' with none.
+// The skills the model may load, listed for every kind that has the core tools. The list
+// is frozen at the conversation's first request — `c.skillsList` — and returned byte for
+// byte after it; '' with none where the scope drops the list or the tool is withheld.
 export function skillsNowOf(c: Conversation): string {
   if (c.scope?.skills === 'none') return '';
   if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return '';
-  try { return skillsBlock(skillsFinderOf(c)()); } catch { return ''; }
+  if (c.skillsList) return c.skillsList.block;
+  try {
+    const found = skillsFinderOf(c)();
+    const trusted = trustedSkillsNow();
+    const block = skillsBlock(found, trusted);
+    c.skillsList = { block, noted: skillsSetOf(found, trusted) };
+    c.persist();
+    return block;
+  } catch { return ''; }
+}
+
+// One quiet note in the conversation when the skills the model may load changed since the
+// frozen list was taken. Called at a turn's boundary (`Conversation.send`), never inside
+// one: nothing is said before the first request (that request takes the baseline), or
+// where the scope drops the list. The note moves the described set to the live one, so a
+// change is told once and nothing is said while nothing changed.
+export function noteSkillsChange(c: Conversation): void {
+  if (c.closed || !c.skillsList) return;
+  if (c.scope?.skills === 'none') return;
+  if (turnShape(c.kind).withholdTools.includes(SKILL_TOOL)) return;
+  let found: FoundSkills;
+  try { found = skillsFinderOf(c)(); } catch { return; }
+  const trusted = trustedSkillsNow();
+  const noted = skillsSetOf(found, trusted);
+  const now = found.skills.filter(trusted).map((s) => ({ id: s.id, hash: s.hash, description: s.description }));
+  const text = skillsChangeNote(c.skillsList.noted, now);
+  if (!text) return;
+  c.skillsList.noted = noted;
+  c.deliver(pluginItem(text, true));
+  c.persist();
 }
 
 export function turnShape(kind: ConversationKind): TurnShape {
@@ -1658,6 +1688,9 @@ export function compact(c: Conversation): void {
     const { summary, incomplete } = await foldIntoHandoff(c, c.sentHistory(), signal);
     if (signal.aborted) return; // stopped: the history stays as it was
     c.summary = summary;
+    // The frozen skills list is re-taken from the current one: the notes before the
+    // compaction went with the history.
+    c.skillsList = null;
     c.usage = null; // the measured size was of the history just replaced
     c.api = [];
     // The old history's turn places are gone with it: the cut is the one its own list gives

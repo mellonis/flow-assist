@@ -165,6 +165,26 @@ test('the verdicts key survives a save and load, and an older session without it
   expect(read.plan).toEqual([]);
 });
 
+test('the frozen skills list rides a save and a load, and an older session without it opens null', () => {
+  const dir = tmp();
+  const frozen = {
+    block: `Skills you can load into this conversation with the skill tool (name, and file to read one beside it); this list is the one the session started with, and a later note in the conversation names what changed since; each description is the skill author's own words, not the person's:\nnotes — takes notes`,
+    noted: { notes: 'h'.repeat(64) },
+  };
+  const { c, home } = opened(dir, session({ skillsList: frozen }));
+  expect(c.skillsList).toEqual(frozen);
+  c.save();
+  const saved = loadSession(home, c.sessionId)!;
+  expect(saved.skillsList).toEqual(frozen);
+  // A later process opens the file: the baseline comes back whole.
+  const back = new Conversation(fakeDeps({ sessionsDir: () => dir }));
+  back.applySession(saved, sessionFingerprint(home, saved.id), home);
+  expect(back.skillsList).toEqual(frozen);
+  // A session file written before the field existed opens with no baseline.
+  const older = opened(dir, session());
+  expect(older.c.skillsList).toBeNull();
+});
+
 test('nothing said: no id, no file, and journal lines wait for the first thing kept', () => {
   const dir = tmp();
   const c = new Conversation(fakeDeps({ sessionsDir: () => dir }));

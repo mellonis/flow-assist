@@ -57,6 +57,7 @@ import { realOf, within } from './shell.js';
 import { addCalls, callRun, readChange, readParts, type CallRun, type TurnPart } from './step.js';
 import type { ChangeView } from './diff.js';
 import type { ChatMessage, TokenUsage } from './agent.js';
+import type { FrozenSkills } from './skill-model.js';
 import type { Outcome } from './conversation-types.js';
 import type { PipelineSource } from '../server/protocol.js';
 import { OUTCOME_AT, outcomeInput } from './outcome.js';
@@ -157,6 +158,10 @@ export interface Session {
   imageSeq?: number;                   // the last N given out — numbering goes on from it
   recall?: { stubbed: string[]; turns: number }; // the bulky items sent as stubs (by id) and the turns since the last batch (./recall.ts)
   autoMode?: 'reads' | 'all';          // the auto mode the session was left in (./auto.ts); absent — `ask`
+  // The skills list frozen at the session's first request: the block the prompt carries
+  // and the set the last change note described (./skill-model.ts, `FrozenSkills`).
+  // Additive like the fields above: absent in older sessions, `version` stays 1.
+  skillsList?: FrozenSkills;
   closed?: boolean;                    // left with /clear — its row stays listed
   project?: string | null;             // the project it started in (`projectOf`), decided once; absent — none
   // Where a pipeline run came from; absent — an ordinary chat. Additive like `outcome`:
