@@ -3,6 +3,35 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+A chat session can run under a scope, the lens a subagent gets.
+
+- **`/new @@<scope>` starts a session under a scope.** The scope is resolved at the start
+  (its include chain flattened, as for an agent file), frozen, and saved with the
+  session's file as `scope` (`Session.scope`, additive: `version` stays 1); `/resume`
+  brings the same lens back. Its own turns send the scope's exact tool allow-list in full
+  (`allowTools` + `toolLoading: 'all'`), honour its skills mode (`none` withholds the
+  `skill` tool), its `drop` parts, its `model` ref and its leash (`writes` becomes the
+  session's confirm policy, `auto` is set at the open and never past `agents.maxAuto`).
+  Everything the session starts — a subagent, a task, a tool's run — inherits the lens
+  (`startChild`'s `spec.scope ?? this.scope`). `/scope <name>` keeps its job: it
+  arms only the next `/subagent @<name>` start. An unknown, ambiguous or broken scope is
+  refused before the session left is touched; `/new` with anything else after it says so.
+  `/clear` in a scoped session keeps the same lens (the draw carries the scope), `/new`
+  opens an ordinary one, and the chat's hint row draws `scope <name>` while the lens is
+  in force. The wire's `newSession` carry takes the resolved scope and validates it by name
+  (`scopeSpec` in `src/server/daemon.ts`, shared with `startChildSpec`).
+  `/new @@` completes the scope names; a session's scope lists its `skills-list` names but
+  preloads no skills (the start says so), and `writes: deny` withholds the write tools as
+  it does for a subagent.
+
+- **`^n` in the sessions picker can choose the scope.** With
+  `plugins.assistant.pickerScope: true` (off by default) `^n` opens a chooser first:
+  `no scope` on top (⏎ starts the ordinary session), then the built-ins and the scopes
+  found, filterable by typing; Esc goes back to the list. Off, `^n` starts the session at
+  at once.
+
 ## 0.4.1 — 2026-12-31
 
 Four fixes around scopes and child starts, found while wiring the plainlog plugin's own

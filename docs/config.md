@@ -419,4 +419,9 @@ and it is what `/mode` saves: `/mode full` moves the chat now and writes the key
 why `config set` of it says it waits for the next start). A mistyped `/mode`, a bare
 `/mode` and `/mode window` save nothing.
 
+`plugins.assistant.pickerScope: true` makes `^n` in the sessions picker open the scope
+chooser first (the new session may then be started under a scope); off by default, `^n`
+starts the session at once. `/new @@<scope>` needs no flag and starts a scoped session
+any time (docs/usage.md, "Scopes").
+
 Writing one: [plugins.md](plugins.md).

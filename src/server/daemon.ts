@@ -39,6 +39,7 @@ import { collectContext, type ContextItem } from '../assistant/screen-context.js
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import type { ResolvedScope } from '../assistant/scope-resolve.js';
+import { DROP_PARTS } from '../assistant/scope-file.js';
 import type { PreloadedSkill } from '../assistant/agent-skills.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
@@ -2361,7 +2362,7 @@ export async function startDetachedDaemon(stateDir: string, opts: DetachOptions 
 
 // The carry a `newSession` may bring: the chat the client leaves, as plain data. A field
 // of the wrong kind is refused by name, never handed to the brain as half a carry.
-function sessionCarry(raw: unknown): NewSessionCarry | string | undefined {
+export function sessionCarry(raw: unknown): NewSessionCarry | string | undefined {
   if (raw === undefined) return undefined;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'newSession: carry must be an object';
   const c = raw as Record<string, unknown>;
@@ -2383,6 +2384,11 @@ function sessionCarry(raw: unknown): NewSessionCarry | string | undefined {
       return 'newSession: carry.drawnRows must be the rows the chat drew';
     }
     out.drawnRows = c.drawnRows as NewSessionCarry['drawnRows'];
+  }
+  if (c.scope !== undefined) {
+    const scope = scopeSpec(c.scope, 'newSession');
+    if (typeof scope === 'string') return scope;
+    out.scope = scope;
   }
   return out;
 }
@@ -2455,29 +2461,37 @@ export function startChildSpec(raw: unknown): StartChildSpec | string {
     spec.autoMode = c.autoMode as StartChildSpec['autoMode'];
   }
   if (c.scope !== undefined) {
-    const raw = c.scope;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: scope must be a resolved scope';
-    const s = raw as Record<string, unknown>;
-    if (typeof s.name !== 'string' || !s.name) return 'startChild: scope.name must be a word';
-    if (!Array.isArray(s.tools) || s.tools.some((t) => typeof t !== 'string')) return 'startChild: scope.tools must be words';
-    if (s.skills !== 'none' && s.skills !== 'listed' && s.skills !== 'preload') return 'startChild: scope.skills must be none, listed or preload';
-    if (!Array.isArray(s.preload) || s.preload.some((p) => typeof p !== 'string')) return 'startChild: scope.preload must be words';
-    if (!Array.isArray(s.drop) || s.drop.some((d) => typeof d !== 'string' || !['agents-md', 'memory', 'agents-list', 'children', 'summary', 'screens'].includes(d))) return 'startChild: scope.drop must name prompt parts';
-    if (s.model !== undefined && typeof s.model !== 'string') return 'startChild: scope.model must be a word';
-    if (s.auto !== null && !(AUTO_CYCLE as readonly string[]).includes(String(s.auto))) return 'startChild: scope.auto must be ask, reads or all';
-    if (s.writes !== null && s.writes !== 'ask' && s.writes !== 'allow' && s.writes !== 'deny') return 'startChild: scope.writes must be ask, allow or deny';
-    spec.scope = {
-      name: s.name,
-      tools: [...(s.tools as string[])],
-      skills: s.skills as ResolvedScope['skills'],
-      preload: [...(s.preload as string[])],
-      drop: [...(s.drop as ResolvedScope['drop'])],
-      ...(s.model !== undefined ? { model: s.model as string } : {}),
-      auto: s.auto as ResolvedScope['auto'],
-      writes: s.writes as ResolvedScope['writes'],
-    };
+    const scope = scopeSpec(c.scope, 'startChild');
+    if (typeof scope === 'string') return scope;
+    spec.scope = scope;
   }
   return spec;
+}
+
+// A resolved scope as the wire states it — what a child start and a fresh session both
+// carry. A field of the wrong kind is refused by name, the refusal prefixed with the verb
+// it came from.
+export function scopeSpec(raw: unknown, where: string): ResolvedScope | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return `${where}: scope must be a resolved scope`;
+  const s = raw as Record<string, unknown>;
+  if (typeof s.name !== 'string' || !s.name) return `${where}: scope.name must be a word`;
+  if (!Array.isArray(s.tools) || s.tools.some((t) => typeof t !== 'string')) return `${where}: scope.tools must be words`;
+  if (s.skills !== 'none' && s.skills !== 'listed' && s.skills !== 'preload') return `${where}: scope.skills must be none, listed or preload`;
+  if (!Array.isArray(s.preload) || s.preload.some((p) => typeof p !== 'string')) return `${where}: scope.preload must be words`;
+  if (!Array.isArray(s.drop) || s.drop.some((d) => typeof d !== 'string' || !(DROP_PARTS as readonly string[]).includes(d))) return `${where}: scope.drop must name prompt parts`;
+  if (s.model !== undefined && typeof s.model !== 'string') return `${where}: scope.model must be a word`;
+  if (s.auto !== null && !(AUTO_CYCLE as readonly string[]).includes(String(s.auto))) return `${where}: scope.auto must be ask, reads or all`;
+  if (s.writes !== null && s.writes !== 'ask' && s.writes !== 'allow' && s.writes !== 'deny') return `${where}: scope.writes must be ask, allow or deny`;
+  return {
+    name: s.name,
+    tools: [...(s.tools as string[])],
+    skills: s.skills as ResolvedScope['skills'],
+    preload: [...(s.preload as string[])],
+    drop: [...(s.drop as ResolvedScope['drop'])],
+    ...(s.model !== undefined ? { model: s.model as string } : {}),
+    auto: s.auto as ResolvedScope['auto'],
+    writes: s.writes as ResolvedScope['writes'],
+  };
 }
 
 // The fields a `/skill` body carries, as `SkillSend` declares them.

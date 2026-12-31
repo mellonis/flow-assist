@@ -33,7 +33,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { PICKER_ARMED_MS, formatBytes, nextScope, pickerGroups, rowStatus, sourceWords, type PickerScope, type PickerState } from '../assistant/session-picker.js';
+import { PICKER_ARMED_MS, choiceMatches, formatBytes, nextScope, pickerGroups, rowStatus, sourceWords, type PickerScope, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { limitKeyName, type RoundLimitKey } from '../assistant/rounds.js';
@@ -2866,6 +2866,7 @@ export function renderChatModal({
   autoMode = 'ask',
   autoRun = false,
   autoHeld = false,
+  scopeName,
   pendingConfirm = null,
   askNotice = null,
   pendingQuestion = null,
@@ -3000,6 +3001,9 @@ export function renderChatModal({
   // A loaded MCP-served skill in the conversation's history: `all` asks for every write
   // and command while it stands, and the badge says so. `held` is the queue's flag.
   autoHeld?: boolean;
+  // The scope the session was started under (`/new @@<scope>`): drawn beside the mode so
+  // the lens in force is always on screen; absent — the chat's own shape.
+  scopeName?: string;
   // `command`: a run_command call — shown whole and wrapped, since the person is
   // deciding on exactly that line.
   pendingConfirm?: ConfirmAsk | null;
@@ -3225,7 +3229,9 @@ export function renderChatModal({
   // line: the tokens fit in what they leave, so a longer table never pushes a badge
   // off the row.
   const autoText = autoBadge(autoMode, autoRun, autoHeld);
+  const scopeText = scopeName ? `scope ${scopeName}` : '';
   const rowTail = (bgBadge ? cellWidth(` · ${bgBadge}`) : 0)
+    + (scopeText ? cellWidth(`  ${scopeText}`) : 0)
     + (waitingElsewhere > 0 ? cellWidth(`  ⏸ ${waitingElsewhere}`) : 0)
     + (unreadElsewhere > 0 ? cellWidth(`  ● ${unreadElsewhere}`) : 0)
     + (btwPending > 0 ? cellWidth('  ‡ btw') : 0)
@@ -3603,6 +3609,7 @@ export function renderChatModal({
         btwPending > 0 ? h(ChatClock.Provider, { value: now }, h(PulseMark, { color: m.assistantAccent, glyph: '  ‡ btw' })) : null,
         // A sibling of the hint, not part of it: the left cell is the hint OR the status
         // of a running turn, and the mode has to stay on screen through both.
+        scopeText ? h(Text, { color: m.assistantAccent, bold: true }, `  ${scopeText}`) : null,
         autoText ? h(Text, { color: m.warn, bold: true }, `  ${autoText}`) : null,
         contextBadge ? h(Text, contextWarn ? { color: m.warn } : { dim: true }, `  ${contextBadge}`) : null)
       ),
@@ -3648,6 +3655,11 @@ export function pickerHintTable(picker: PickerState): Hint[] {
     { cap: CAP.enter, label: 'save' },
     { cap: CAP.esc, label: 'back' },
   ];
+  if (picker.mode === 'scope') return [
+    { cap: CAP.upDown, label: 'pick' },
+    { cap: CAP.enter, label: 'start the session' },
+    { cap: CAP.esc, label: 'back' },
+  ];
   const archived = picker.scope === 'archived';
   return [
     { cap: CAP.upDown, label: 'pick' },
@@ -3660,6 +3672,55 @@ export function pickerHintTable(picker: PickerState): Hint[] {
     { cap: CAP.pickArchive, label: archived ? 'unarchive' : 'archive' },
     { cap: CAP.pickDelete, label: 'delete' },
   ];
+}
+
+// The `^N` scope chooser: the session picker's frame, its rows the scope choices the
+// filter leaves (`session-picker.ts` `scopeChoices`); a click moves the cursor as ↑/↓ do.
+function renderScopeChooser({ width, height, theme, picker, error, docked, focused, hover, onPickRow, keyHelp }: {
+  width: number;
+  height: number;
+  theme: Theme | undefined;
+  picker: PickerState;
+  error: string | null;
+  docked: boolean;
+  focused: boolean;
+  hover: boolean;
+  onPickRow?: (index: number) => void;
+  keyHelp: boolean;
+}) {
+  const boxW = width;
+  const boxH = height;
+  const m = theme?.chat ?? {};
+  const inner = Math.max(1, boxW - 4);
+  const choices = choiceMatches(picker);
+  const line = error ? `⚠ ${error}` : picker.notice;
+  const listRows = Math.max(1, boxH - 4 - 4 - (line ? 1 + textRows(line, inner) : 0));
+  const rows = choices.map((c, i) => {
+    const active = i === picker.choiceCursor;
+    return h(ListRow, { key: c.name ?? '(none)', hover: hover && !!onPickRow, onClick: onPickRow ? () => onPickRow(i) : undefined,
+      draw: (lit: boolean) => [
+        h(Text, { key: 'mark', bold: true, color: m.accent, selectable: false }, active ? '› ' : '  '),
+        h(Box, { key: 'title', flexShrink: 0, overflow: 'hidden', minWidth: Math.min(cellWidth(c.label), Math.floor((inner - 2) / 2)) },
+          h(Text, { wrap: 'truncate', bold: active, underline: lit, color: active ? m.accent : undefined }, c.label)),
+        c.note ? h(Box, { key: 'note', flexShrink: 1000, overflow: 'hidden' }, h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `  ${c.note}`)) : null] });
+  });
+  const offset = windowAround(rows, picker.choiceCursor, listRows).start;
+  const heading = `${ASSISTANT_MARK} Flow Assist · New session · scope`;
+  const field = pickerField('filter ❯ ', picker.choiceFilter, picker.choiceCaret, m);
+  const hintTable = pickerHintTable(picker);
+  const hint = fitHints(hintTable, inner).row;
+  const box = h(Box, docked ? { width, height, flexDirection: 'column' } : overlay(width, height),
+    h(Box, {
+      border: 'round', backgroundColor: m.bg, color: m.text, borderBackgroundColor: m.bg,
+      borderColor: chatFrameBorder(m, focused), borderTitle: cutStep(heading, Math.max(0, boxW - 4)),
+      width: boxW, height: boxH, padding: 1, flexDirection: 'column', gap: 1, overflow: 'hidden', selectionScope: true,
+    },
+      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, isActive: false, offset },
+        rows.length ? rows : h(Text, { dim: true }, picker.choiceFilter ? `Nothing matches «${picker.choiceFilter}»` : 'No scopes to choose.')),
+      line ? h(Text, { color: error ? m.danger : m.warn, wrap: 'wrap' }, line) : null,
+      h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, backgroundColor: m.fieldBg }, field),
+      hint ? h(Text, { dim: true, wrap: 'truncate', selectable: false }, hint) : null));
+  return keyHelp ? h(Fragment, null, box, renderKeyHelp({ width, height, theme, hints: hintTable, docked })) : box;
 }
 
 export function renderSessionPicker({ width, height, theme, picker, now = Date.now(), error = null, docked = false, focused = true, hover = false, onPickRow, keyHelp = false }: {
@@ -3677,6 +3738,9 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
   // The mini key dialog is up over the picker (`?` on an empty filter).
   keyHelp?: boolean;
 }) {
+  // The `^N` chooser: which scope the new session runs under. The same frame as the list,
+  // its rows the choices the filter leaves.
+  if (picker.mode === 'scope') return renderScopeChooser({ width, height, theme, picker, error, docked, focused, hover, onPickRow, keyHelp });
   // The picker takes the conversation's place: the whole area it is given.
   const boxW = width;
   const boxH = height;

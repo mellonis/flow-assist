@@ -233,6 +233,9 @@ export interface ConversationSnapshot {
   readonly autoHeld: boolean;
   readonly continueOffer: boolean;
   readonly emptyAnswer: boolean; // the last turn ended with reasoning and no final text
+  // The lens the session was started under (`/new @@<scope>`): the resolved scope as it
+  // stood at the start; absent — the chat's own shape.
+  readonly scope?: import('./scope-resolve.js').ResolvedScope;
 }
 
 // Typed events: fired synchronously, in the order the work does things.

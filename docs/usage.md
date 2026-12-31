@@ -81,7 +81,9 @@ it comes back as you left it: its draft with the caret, its folds and notes mode
 in the list and the `/diff` panel's view, by the session's own id whether the chat still
 holds it here or reads it from its file; a session this chat has never seen, and one
 started fresh by `/clear` or `/new`, opens folded, on the config's notes mode, at its end,
-and one left at its end opens at its end and follows what arrives), `^n` starts a new one,
+and one left at its end opens at its end and follows what arrives), `^n` starts a new one
+(with `plugins.assistant.pickerScope` on, `^n` first opens a chooser of the scopes the new
+session may run under, `no scope` first; ⏎ starts it),
 `^r` renames, `^p` moves it into the current project (its file and journal with it), `^a`
 archives the row under the cursor in `all`/`project` and unarchives it in the archived
 scope, and `^x` twice deletes it — the first `^x` arms the row, the notice row says
@@ -107,8 +109,9 @@ is put away with it and needs no stop first).
 ### Naming, `/new`, `/fork`, `/clear` and `/resume`
 
 A session is named by the first line you wrote; `/title <text>` renames it. `/new`
-starts a fresh session and keeps the current one as it is — it stays open on the picker's
-list. If an answer is still coming, the session you leave goes on
+starts a fresh session and keeps the current one as it is; `/new @@<scope>` starts one that
+runs under that scope (see Scopes, below). Either way the session left stays open on the
+picker's list. If an answer is still coming, the session you leave goes on
 working: the picker shows it (`here · working`), and Esc does not reach it from another
 session. A session you leave with work of its own still running (a child's turn, a
 background shell) stays open in this
@@ -875,6 +878,20 @@ agent file names one with `scope:` (see Agent files, "The file"), and `/scope <n
 one for the next `/subagent @<name>` start (see `/scope`, below); an agent file with no
 `scope:` and no `/scope` behind it reads as the sections above describe.
 
+A chat session can wear a scope too: `/new @@<scope>` starts one that sees through that
+lens — the scope's exact `tools` allow-list, its skills mode, its dropped prompt parts,
+its `model` and its leash (`auto`, `writes`, never above `agents.maxAuto`; `writes: deny`
+offers no write tool at all, as for a subagent). The scope is resolved at the start, saved
+with the session's file and comes back with it on `/resume`. A session keeps the skills
+index and loads no skill body ahead of its first message: a scope's `skills-list:` names
+are listed, never preloaded, and the start says so. The lens cannot change while the
+session lives: a different lens is a new session — `/clear` in a scoped session keeps the
+same lens, `/new` opens an ordinary one. While the lens is in force the chat's hint row
+carries `scope <name>` beside the mode. The session's own turns and everything it starts
+(a subagent, a task, a tool's run) see through it. In the session picker, `^n` opens a
+chooser of the scopes instead of starting at once when `plugins.assistant.pickerScope` is
+`true` (off by default), its first row `no scope` for an ordinary session.
+
 The keys a scope states:
 
 - `tools` is the exact allow-list of the tools the run is offered, by the names the model
@@ -1025,6 +1042,9 @@ plugin's agents do, and has no record of its own.
   refused (`/scope: scope "x" is not found — /scope lists them`) and the pending choice
   stands.
 - `/scope none` clears it, and the next start uses the agent file's own `scope:`.
+
+`/scope` arms the next `/subagent @<name>` start only; a session's own lens is set when the
+session starts — `/new @@<name>` — and is not changed by `/scope`.
 
 The pending choice is the chat's own — not the config's, not the session's — and a new
 conversation starts with none.

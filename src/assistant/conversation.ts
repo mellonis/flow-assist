@@ -7,7 +7,7 @@ import { askShown, askStart, askTime, newAskIdentity, newAskStamp, type AskIdent
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
 import { sleepingCapRefusal } from './child-schedule.js';
-import { childPolicy, type ConfirmPolicy } from './confirm-policy.js';
+import { childPolicy, scopePolicyOf, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, modelTakesImages, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
 import { queueWait } from './queue-wait.js';
@@ -17,7 +17,8 @@ import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
 import { readFacts } from './memory-store.js';
 import { markFacts, memoryRecordNotes } from './memory-trust.js';
-import { baseModel, markedDefaultId, modelWindow, resolveRef } from './model-roles.js';
+import { baseModel, markedDefaultId, modelWindow, parseModelRef, resolveModelRef, resolveRef } from './model-roles.js';
+import { agentLeash } from './agent-start.js';
 import { LIVE_REDRAW_MS } from './coalesce.js';
 import { createPlan, type Plan } from './plan.js';
 import { emptyProject, findInstructions, instructionsNote, type ProjectInstructions } from './project-instructions.js';
@@ -475,10 +476,28 @@ export class Conversation {
   // the ↑/↓ history (the same array), the turn counter, the last verb, the list as the
   // chat last drew it (until the chat draws this one). `policy` — who answers a write's
   // y/n, `ask` unless said. `kind` — `session` unless said.
-  constructor(deps: ConversationDeps, carry: { prompts?: string[]; turn?: number; verb?: string; drawnRows?: ChatMsg[] | null; policy?: ConfirmPolicy; kind?: ConversationKind } = {}) {
+  constructor(deps: ConversationDeps, carry: { prompts?: string[]; turn?: number; verb?: string; drawnRows?: ChatMsg[] | null; policy?: ConfirmPolicy; kind?: ConversationKind; scope?: ResolvedScope } = {}) {
     this.deps = deps;
-    this.policy = carry.policy ?? { kind: 'ask' };
+    // A session started under a scope wears that scope's leash (`scopePolicyOf`): `deny`
+    // declines every write, `allow` runs the writes the auto mode with shell.autoRun
+    // answers (each said on the log), anything else asks the person. The scope's `auto`
+    // is set below, never past `agents.maxAuto`.
+    const scope = carry.scope ?? null;
+    this.policy = carry.policy ?? scopePolicyOf(scope, (line) => deps.pushLog(line));
     this.kind = carry.kind ?? 'session';
+    if (scope) {
+      this.scope = scope;
+      // The scope's `model:` is a model ref: a class resolves within the conversation's
+      // provider, a `<provider>/<id>` ref against the provider it names. A ref that
+      // resolves to nothing leaves the model the chat's own, as an unresolved ref does
+      // anywhere else.
+      if (scope.model) {
+        const resolved = resolveModelRef(deps.config().ai, parseModelRef(scope.model), this.providerOf());
+        if (resolved.model) this.model = resolved.model;
+      }
+      // The scope's own `auto:` as the session opens — never above `agents.maxAuto`.
+      if (scope.auto) this.autoMode = agentLeash(scope.auto, deps.config());
+    }
     // Cannot ask ⇒ declines, by construction: a run with nobody to answer is never handed
     // a y/n that nobody will ever settle.
     if (this.policy.kind === 'ask' && deps.canAsk === false) {
@@ -546,6 +565,7 @@ export class Conversation {
         queued: this.queuedDrawn, inboxDrawn: this.inboxDrawnReadonly(), autoMode: this.autoMode,
         autoHeld: this.autoHeldNow(),
         continueOffer: this.continueOffer, emptyAnswer: this.emptyAnswer,
+        ...(this.scope ? { scope: this.scope } : {}),
       };
     }
     return this.snap;
@@ -2993,7 +3013,7 @@ export class Conversation {
   // (src/runtime/screens.ts): read from the plugins as they are before each round,
   // so a plugin that joined late, or one disabled or enabled in `:plugins`, is
   // in the next round's list as it now stands. '' with nothing to list.
-  screensBlock(): string { return this.deps.screens()?.promptBlock() ?? ''; }
+  screensBlock(): string { return this.scope?.drop.includes('screens') ? '' : (this.deps.screens()?.promptBlock() ?? ''); }
   // The memory as the conversation sees it: its project's facts and the global
   // ones (src/assistant/memory-store.ts), read from the files each time, each
   // marked when the host did not write it (src/assistant/memory-trust.ts).

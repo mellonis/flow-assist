@@ -2,7 +2,7 @@
 // wire's `StartChildSpec` names — id, source, path and hash — never a body: the body rides
 // the prompt the chat already framed, and `/skill`'s own body keeps its `framed` check.
 import { expect, test } from 'bun:test';
-import { startChildSpec } from '../server/daemon';
+import { sessionCarry, startChildSpec } from '../server/daemon';
 
 const base = { kind: 'subagent', label: 'helper', prompt: 'do the work', journalLine: '/subagent do the work' };
 
@@ -30,6 +30,17 @@ test('a skill with a missing or wrong-typed field is refused, naming the four fi
     expect(startChildSpec({ ...base, skills: [bad] })).toBe(why);
   }
   expect(startChildSpec({ ...base, skills: 'plainlog/plainlog' })).toBe(why);
+});
+
+const resolvedScope = { name: 'journal', tools: ['read_file'], skills: 'listed' as const, preload: [], drop: ['memory' as const], auto: null, writes: 'deny' as const };
+
+test('a fresh session carries a resolved scope as it is, and a malformed one is refused by name', () => {
+  expect(sessionCarry({ scope: resolvedScope })).toEqual({ scope: resolvedScope });
+  expect(sessionCarry({ prompts: ['a'] })).toEqual({ prompts: ['a'] });
+  expect(sessionCarry({ scope: { ...resolvedScope, skills: 'every' } })).toBe('newSession: scope.skills must be none, listed or preload');
+  expect(sessionCarry({ scope: { ...resolvedScope, name: '' } })).toBe('newSession: scope.name must be a word');
+  expect(sessionCarry({ scope: 'journal' })).toBe('newSession: scope must be a resolved scope');
+  expect(startChildSpec({ ...base, scope: { ...resolvedScope, drop: ['body'] } })).toBe('startChild: scope.drop must name prompt parts');
 });
 
 test('a start with no skills carries none, and the rest of the spec still reaches the brain', () => {

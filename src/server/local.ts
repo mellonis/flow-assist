@@ -2644,6 +2644,7 @@ export class LocalBrainClient implements BrainClient {
       autoHeld: s.autoHeld,
       continueOffer: s.continueOffer,
       emptyAnswer: s.emptyAnswer,
+      ...(s.scope ? { scope: s.scope } : {}),
       // The engine state a screen draws, pushed with the read side: a render reads it
       // without a round trip, and a plan edit tells the clients through the conversation.
       plan: c.plan.snapshot(),

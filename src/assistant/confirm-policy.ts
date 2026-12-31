@@ -10,6 +10,7 @@ import { redactSecrets } from './secrets.js';
 import { configSetLine } from '../config/commands.js';
 import { parseValue } from '../config/load.js';
 import type { PendingConfirm, TaskWrites } from './conversation-types.js';
+import type { ResolvedScope } from './scope-resolve.js';
 import type { Conversation } from './conversation.js';
 
 // What a write declined by `always-no` tells the model, by the reason the policy carries:
@@ -43,6 +44,15 @@ export function childPolicy(writes: TaskWrites, mayVouch: boolean, say: (line: s
   if (writes === 'deny') return { kind: 'always-no', reason: 'read-only' };
   if (!mayVouch) return { kind: 'always-no', reason: 'cannot-ask' };
   return writes === 'allow' ? { kind: 'allow-writes', say } : { kind: 'ask' };
+}
+
+// The write policy a session started under a scope wears (`/new @@<scope>`): the scope's
+// own `writes` line — `deny` declines every write, `allow` pre-authorizes what the auto
+// mode with shell.autoRun answers, each said on the log — and `ask` when it states none.
+export function scopePolicyOf(scope: Pick<ResolvedScope, 'writes'> | null | undefined, say: (line: string) => void): ConfirmPolicy {
+  if (scope?.writes === 'deny') return { kind: 'always-no', reason: 'read-only' };
+  if (scope?.writes === 'allow') return { kind: 'allow-writes', say };
+  return { kind: 'ask' };
 }
 
 // The write policy of an unattended pipeline run: the file's own `writes` line, held to

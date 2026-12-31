@@ -570,6 +570,39 @@ async function deskScenario() {
 }
 Object.assign(scenarios, { desk: deskScenario });
 
+// A session started under a scope (`/new @@<scope>`): the picker's `^n` scope chooser
+// (with `plugins.assistant.pickerScope` on), the session's own turns under the lens, and
+// the hint row drawing `scope <name>`. The scope file lives in a scratch project.
+async function sessionScopeScenario() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-frames-scope-')));
+  const dir = path.join(root, '.flow-assist', 'scopes');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.writeFileSync(path.join(dir, 'web-only.md'), '---\ndescription: Web reads only\ntools: web_fetch, cd\n---\n');
+  try {
+    const model = new ScriptedModel();
+    const ui = await boot(model, undefined, { shell: { roots: [root] }, plugins: { assistant: { pickerScope: true } }, sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-frames-scope-sessions-')) } }, { w: W, h: H, startDir: root });
+    await ui.press('F');
+    await settle(20);
+    ui.backend.press({ name: 's', ctrl: true });
+    await settle(4);
+    ui.backend.press({ name: 'n', ctrl: true });
+    await settle(4);
+    ui.frame('^n with pickerScope on: the scope chooser, `no scope` on top', { has: ['New session · scope', '› no scope', 'web-only', 'Web reads only · project', 'filter ❯'] });
+    await ui.type('web-only');
+    await settle(4);
+    ui.frame('typed: the filter leaves the one scope', { has: ['› web-only', '↑↓ pick · ⏎ start the session · Esc back'] });
+    await ui.press('return');
+    await settle(20);
+    ui.frame('started: the lens drawn on the hint row', { has: ['scope web-only'] });
+    await ui.press('escape', 'escape');
+    await ui.app.unmount();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+Object.assign(scenarios, { 'session-scope': sessionScopeScenario });
+
 // Scenarios that boot at a size of their own say it in their frames; the rest draw at
 // the size `--size` names (100×28 by default).
 const ownSize = (name: string) => name.startsWith('panel') || name.startsWith('diff');

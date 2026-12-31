@@ -28,7 +28,7 @@ import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportDest, exportDoc, exportDone, exportNoCwd, exportNothing, exportRefusal, writeExport } from '../assistant/export-command.js';
 import { readJournal, type JournalEvent } from '../assistant/journal.js';
-import { liveRows as livePickerRows, pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
+import { liveRows as livePickerRows, pickerKey, pickerReload, pickerStart, scopeChoices, type PickerAction, type PickerState } from '../assistant/session-picker.js';
 import type { ChangeView } from '../assistant/diff.js';
 import { defaultBaseRef, diffScopeOf, gitTops, listBaseRefs, workingTreeDiff, type DiffMode, type DiffSection } from '../assistant/working-tree.js';
 import { lastTurnChanges } from '../assistant/turn-diff.js';
@@ -84,8 +84,8 @@ import { keepSpoke } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
 import { resolveAgent, type FoundAgent, type PluginAgentSource } from '../assistant/agent-find.js';
-import { findScopes, resolveScopeName } from '../assistant/scope-find.js';
-import { resolveAgentScope, scopeChainOf, type ResolvedScope } from '../assistant/scope-resolve.js';
+import { BUILTIN_SCOPES, findScopes, resolveScopeName } from '../assistant/scope-find.js';
+import { resolveAgentScope, resolveScope, scopeChainOf, type ResolvedScope } from '../assistant/scope-resolve.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, askBlockedBy, agentRef, agentToolGroups, leashOf, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
@@ -396,6 +396,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
       // `step` (`notesMode`) — the plugin's config is checked only when it is written.
       notes: z.enum(['step', 'open']).optional(),
       runOutputLines: z.number().int().positive().optional(),
+      // `^N` in the sessions picker: `true` opens the scope chooser (the new session may
+      // be started under a scope), `false` (the default) starts the session at once.
+      // `/new @@<scope>` is the other door and needs no flag.
+      pickerScope: z.boolean().optional(),
     }).optional(),
     // The footer's word for the chat while it is closed: the key that opens it and,
     // when background results landed meanwhile, how many are waiting. Open, the
@@ -663,6 +667,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             cwd: cwdNow() ?? null,
             plugins: (host.services as { agentPlugins?: () => PluginAgentSource[] }).agentPlugins?.() ?? [],
           });
+          // What `^N` in the sessions picker offers as scopes: nothing unless the person
+          // turned the chooser on (`plugins.assistant.pickerScope`), so the key starts the
+          // session at once by default.
+          const pickerChoicesNow = (): ReturnType<typeof scopeChoices> =>
+            (host.config.plugins as Record<string, { pickerScope?: unknown } | undefined> | undefined)?.assistant?.pickerScope === true
+              ? scopeChoices(scopesNow()) : [];
           // `/scope <name>` names the scope the next `/subagent @name` start in this
           // conversation uses. It is display state of the chat's own, never written to the
           // config or the session, keyed to the conversation it was set in so a switch
@@ -1638,6 +1648,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // The scopes found now: the built-ins, the files in the three places, and
                   // `none` to clear the pending choice.
                   ? { ...c, values: () => scopeCompletions(scopesNow(), pendingScopeNow()) }
+                : c.name === 'new'
+                  // `/new @@<scope>`: the scope names written `@@name`, so a `@@` prefix
+                  // narrows them; the list is read when the field is drawn.
+                  ? { ...c, values: () => [...BUILTIN_SCOPES.map((n) => ({ name: n, note: 'built-in' })), ...scopesNow().scopes.map((s) => ({ name: s.id, note: [String(s.description ?? '').replace(/\s+/g, ' ').trim(), s.source.kind === 'plugin' ? `plugin ${s.source.plugin}` : s.source.kind].filter(Boolean).join(' · ') }))]
+                    .map((s) => ({ value: `@@${s.name}`, label: `${s.name} — ${s.note}` })) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
                 ? { ...c, complete: (before: string[]): Array<{ value: string; label: string }> => {
@@ -2642,7 +2657,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     // The row's own title names the session — a brain refusal names its
                     // id. A held one is the picker's own sentence.
                     const notice = held ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : redactSecrets(fate.refused);
-                    setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, notice));
+                    setPicker(pickerReload(pickerStart(rows, snap.project ?? null, pickerChoicesNow()), rows, notice));
                   }, pickerReadFailed);
                 }
                 host.notify();
@@ -2691,7 +2706,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // back stays closed.
             const seq = pickerOpenSeq.current;
             void refreshPickerRows().then((rows) => {
-              if (pickerOpenSeq.current === seq) setPicker(pickerStart(rows, snap.project ?? null));
+              if (pickerOpenSeq.current === seq) setPicker(pickerStart(rows, snap.project ?? null, pickerChoicesNow()));
             }, pickerReadFailed);
           };
           // What a picker key asked for (session-picker.ts' `PickerAction`).
@@ -2720,7 +2735,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             };
             switch (a.kind) {
               case 'close': setPicker(null); return;
-              case 'new': if (startNew()) setPicker(null); return;
+              case 'new': {
+                // A scope chosen in the `^N` chooser: resolved now, as `/new @@<name>`
+                // does; a refusal keeps the picker up with the reason in its notice.
+                if (a.scope === undefined) { if (startNew()) setPicker(null); return; }
+                const got = scopeForNew(a.scope);
+                if (!got.ok) { setPicker(pickerReload(p, p.rows, got.message)); return; }
+                if (startNew(got.scope, got.note)) setPicker(null);
+                return;
+              }
               case 'open': {
                 if (openSession(a.id, titleOf(a.id), dirOf(a.id), true)) { setPicker(null); return; }
                 // Taken by another process since the list was read: the picker stays,
@@ -3018,13 +3041,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // nothing); `/new` leaves it (`leave`). The person's ↑/↓ history carries over — it is
           // the chat's field's and status line's. After `/new` the history is a copy: the
           // session left still pushes what it delivers mid-turn, which is not this one's.
-          const renew = (prev: ChatTarget, reason: 'clear' | 'new') => {
+          const renew = (prev: ChatTarget, reason: 'clear' | 'new', scope?: ResolvedScope, note?: string) => {
             // The ↑/↓ history the fresh conversation opens with is the brain's, read the
             // way the field reads it; `/new` copies it. The brain sets it on the session it
             // makes — the screen writes none of it into a live object.
             const history = promptsNow();
             const at = prev.id;
-            const carry = { prompts: reason === 'new' ? [...history] : history, carryFrom: at };
+            // `/clear` keeps the lens the session was started under, read from what the
+            // brain draws of it now; `/new` takes the scope it was named (`/new @@name`,
+            // the picker) or none at all.
+            const lens = scope ?? (reason === 'clear' ? drawHook.current?.get().scope : undefined);
+            const carry = { prompts: reason === 'new' ? [...history] : history, carryFrom: at, ...(lens ? { scope: lens } : {}) };
             // A fresh session of the brain's own; the chat adopts the id its answer names
             // while the screen still shows the session left above. A second switch that
             // happened meanwhile owns the screen, and the drop rule keeps this answer from
@@ -3036,6 +3063,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (made === null) return;
                 adopt(made.id);
                 resetView();
+                if (note) void convRef.current?.pluginNote(note);
                 if (closeFate && 'refused' in closeFate) { setError(redactSecrets(closeFate.refused)); host.notify(); }
               }, (e) => {
                 // The session stays on screen, and the failure is its outcome: the
@@ -3080,12 +3108,28 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `/new`: a fresh session, the one being left written and kept as it is — not
           // closed (what `/clear` does), on the picker's list for `/resume`. A turn or a
           // `!command` still running goes on in the session left.
-          const startNew = (): boolean => {
+          // The scope a `/new @@<name>` (or the picker's choice) names, resolved now: the
+          // name first (a built-in, the exact name, a plugin's short one), then its include
+          // chain into one flat lens. An unknown, ambiguous or broken scope is the chat's
+          // own refusal and no session starts.
+          const scopeForNew = (raw: string): { ok: true; scope: ResolvedScope; note?: string } | { ok: false; message: string } => {
+            const found = scopesNow();
+            const named = resolveScopeName(raw, found);
+            if (!named.ok) return { ok: false, message: named.reason === 'unknown' ? `scope "${raw}" is not found — /scope lists them` : named.message };
+            const resolved = resolveScope(named.scope.id, found);
+            if (!resolved.ok) return { ok: false, message: resolved.message };
+            // A session shows the skills index and loads no body ahead of its first
+            // message: a scope that names skills-list entries says so and lists them only.
+            const list = resolved.scope.preload;
+            const note = list.length ? `scope ${resolved.scope.name}: skills ${list.join(', ')} are not preloaded in a session — the index lists them` : '';
+            return { ok: true, scope: resolved.scope, ...(note ? { note } : {}) };
+          };
+          const startNew = (scope?: ResolvedScope, note?: string): boolean => {
             const prev = convRef.current;
             if (!prev) return false;
             persist(prev.id);
-            renew(prev, 'new');
-            (host.services as Record<string, any>).showMessage?.('New session — /sessions lists the others');
+            renew(prev, 'new', scope, note);
+            (host.services as Record<string, any>).showMessage?.(scope ? `New session · scope ${scope.name} — /sessions lists the others` : 'New session — /sessions lists the others');
             return true;
           };
           // A fork's switch, one flow for `/fork` and the aside's fork key: the chat
@@ -3999,9 +4043,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (prev) renew(prev, 'clear');
                 return;
               }
-              case 'new':
-                startNew();
+              case 'new': {
+                // `/new` alone starts the chat's own fresh session; `/new @@<name>` starts
+                // one that runs under that scope — the lens frozen at the start and saved
+                // with the session. Anything else after `/new` is refused before any
+                // session is left.
+                const wanted = arg.trim();
+                if (!wanted) { startNew(); return; }
+                if (!wanted.startsWith('@@')) { setError('/new takes nothing, or @@<scope> — e.g. /new @@plainlog-journal'); return; }
+                const name = wanted.slice(2).trim();
+                if (!name) { setError('/new @@ needs a scope name — /scope lists them'); return; }
+                const got = scopeForNew(name);
+                if (!got.ok) { setError(`/new: ${got.message}`); return; }
+                setField('');
+                startNew(got.scope, got.note);
                 return;
+              }
               case 'fork': {
                 // `/fork`: branch the conversation from here. What is said and sent so
                 // far is copied into a session of its own (`… (fork)`), the chat goes
@@ -5405,7 +5462,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const p = pickerRef.current;
                 // `?` opens the key dialog while the filter (or the rename field) is
                 // empty; with text in it the character is the field's.
-                const pickerFieldEmpty = p.mode === 'rename' ? p.name === '' : p.filter === '';
+                const pickerFieldEmpty = p.mode === 'rename' ? p.name === '' : p.mode === 'scope' ? p.choiceFilter === '' : p.filter === '';
                 if (isHelpKey(key) && pickerFieldEmpty && !helpModalUp()) { setKeyHelp(true); return true; }
                 setError(null); // a new key makes the last error stale; the action may set another
                 const step = pickerKey(p, key, chatWrapWidth(width));
@@ -6087,6 +6144,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             autoMode,
             autoRun: shellAutoRun(host.config as { shell?: unknown }),
             autoHeld,
+            ...(snap.scope ? { scopeName: snap.scope.name } : {}),
             // The numbers the conversation's images carry — their tokens are drawn as
             // attachments — what each of them stands for (the panel under the field
             // names the files), and whether attaching is on (the hint names Ctrl+V then).
@@ -6177,7 +6235,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const deskHere = deskRef.current;
               if (deskHere) { if (index !== deskHere.cursor) setDesk({ ...deskHere, cursor: index, armed: undefined }); return; }
               const p = pickerRef.current;
-              if (p) { if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '', armed: null }); return; }
+              if (p) {
+                if (p.mode === 'scope') { if (index !== p.choiceCursor) setPicker({ ...p, choiceCursor: index, notice: '' }); return; }
+                if (p.mode === 'list' && index !== p.cursor) setPicker({ ...p, cursor: index, notice: '', armed: null });
+                return;
+              }
               const q = panelRef.current;
               if (!q) return;
               const top = panelTop(q);

@@ -268,6 +268,8 @@ export interface SnapData {
   autoHeld?: boolean;
   continueOffer: boolean;
   emptyAnswer: boolean;
+  // The lens the session was started under (`/new @@<scope>`); absent — the chat's own.
+  scope?: import('../assistant/scope-resolve.js').ResolvedScope;
   // The engine state a screen draws, pushed with the read side: the plan snapshot, the
   // promise records open beside it, the ↑/↓ history and the shell's working directory.
   // Absent is "the brain has not answered yet" — a screen never invents one from its own
@@ -771,6 +773,10 @@ export interface NewSessionCarry {
   // The conversation this one replaces: its held plugin news (a turn's own, kept for its
   // end) lands in the fresh one, as the person's new screen.
   carryFrom?: string;
+  // The resolved scope the session runs under (`/new @@<scope>`): the lens its own turns
+  // see through, frozen at the start and saved with the session. Absent — the chat's own
+  // shape.
+  scope?: import('../assistant/scope-resolve.js').ResolvedScope;
 }
 
 // What a queue exit did: the line ↑ handed back (`null` — nothing was queued, the queue's

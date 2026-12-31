@@ -11,9 +11,15 @@ import { editorReducer } from '@flowtty/core';
 import { keyGlyph } from '../playback/keys.js';
 import { ARM_MS, armStep } from '../runtime/exit-keys.js';
 import type { RunSource, SessionRow, SessionStatus } from './sessions.js';
+import { BUILTIN_SCOPES, type FoundScopes } from './scope-find.js';
 
 export type PickerKey = { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; text?: string };
-export type PickerMode = 'list' | 'rename';
+// `scope` is the chooser `^N` opens: which scope the new session runs under, listed
+// before the session is made. The list opens on `no scope`, so `^N` then Enter starts an
+// ordinary session.
+export type PickerMode = 'list' | 'rename' | 'scope';
+// One row of the `^N` scope chooser. `name` null is "no scope" — the chat's own shape.
+export interface ScopeChoice { name: string | null; label: string; note?: string }
 // `all` — every session not archived, grouped by project (what the picker opens on);
 // `project` — the current project's unarchived sessions; `archived` — the archived ones,
 // grouped by project as `all` groups them. Tab cycles the three in that order.
@@ -35,11 +41,16 @@ export interface PickerState {
   // renderer says so; the state holds only which row and when.
   armed: { id: string; at: number } | null;
   notice: string;        // one line: why a key did nothing, or what was just done
+  // The `^N` scope chooser: what there is to choose, the cursor on it, and the filter.
+  choices: ScopeChoice[];
+  choiceCursor: number;
+  choiceFilter: string;
+  choiceCaret: number;
 }
 export type PickerAction =
   | { kind: 'close' }
   | { kind: 'open'; id: string }
-  | { kind: 'new' }
+  | { kind: 'new'; scope?: string }
   | { kind: 'rename'; id: string; title: string }
   | { kind: 'delete'; id: string }
   | { kind: 'move'; id: string }
@@ -47,8 +58,30 @@ export type PickerAction =
   | { kind: 'unarchive'; id: string };
 export interface PickerStep { state: PickerState; action?: PickerAction }
 
-export const pickerStart = (rows: SessionRow[], project: string | null = null): PickerState =>
-  ({ rows, project, scope: 'all', filter: '', caret: 0, cursor: 0, mode: 'list', name: '', nameCaret: 0, armed: null, notice: '' });
+export const pickerStart = (rows: SessionRow[], project: string | null = null, choices: ScopeChoice[] = []): PickerState =>
+  ({ rows, project, scope: 'all', filter: '', caret: 0, cursor: 0, mode: 'list', name: '', nameCaret: 0, armed: null, notice: '',
+    choices, choiceCursor: 0, choiceFilter: '', choiceCaret: 0 });
+
+// What the `^N` chooser offers: `no scope` first — the chat's own shape, what ⏎ on the
+// first row starts — then the two built-ins, then the scopes found (project, person,
+// plugin), each with its one-line description and where it comes from.
+export function scopeChoices(found: Pick<FoundScopes, 'scopes'>): ScopeChoice[] {
+  const builtin: Record<string, string> = { global: 'every tool, skills preloaded, nothing dropped', bare: 'no tools, skills none, every prompt part dropped' };
+  const description = (s: { description?: string }): string => String(s.description ?? '').replace(/\s+/g, ' ').trim();
+  return [
+    { name: null, label: 'no scope', note: 'the chat\'s own tools and prompt' },
+    ...BUILTIN_SCOPES.map((name) => ({ name, label: name, note: `built-in — ${builtin[name] ?? ''}` })),
+    ...found.scopes.map((s) => ({ name: s.id, label: s.id, note: [description(s), s.source.kind === 'plugin' ? `plugin ${s.source.plugin}` : s.source.kind].filter(Boolean).join(' · ') })),
+  ];
+}
+// The choices the filter leaves: every word of it, case-blind, in the name or the note.
+export function scopeChoiceMatches(c: ScopeChoice, filter: string): boolean {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = `${c.name ?? ''}\n${c.label}\n${c.note ?? ''}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+export const choiceMatches = (state: PickerState): ScopeChoice[] => state.choices.filter((c) => scopeChoiceMatches(c, state.choiceFilter));
 
 // How long `^x` waits for its second press — the exit keys' own window.
 export const PICKER_ARMED_MS = ARM_MS;
@@ -172,6 +205,24 @@ function pickerStep(state: PickerState, key: PickerKey, width: number, now: numb
   const name = key.name ?? '';
   const row = pickerSelected(state);
 
+  if (state.mode === 'scope') {
+    // The `^N` chooser: ↑/↓ moves over the choices the filter leaves, ⏎ starts a session
+    // under the chosen one (`no scope` makes the ordinary new session), Esc goes back to
+    // the list, and every other key is the filter field's.
+    const shownChoices = choiceMatches(state);
+    if (name === 'escape') return { state: { ...state, mode: 'list', choiceFilter: '', choiceCaret: 0, choiceCursor: 0, notice: '' } };
+    if (name === 'up') return { state: { ...state, choiceCursor: Math.max(0, state.choiceCursor - 1) } };
+    if (name === 'down') return { state: { ...state, choiceCursor: Math.min(Math.max(0, shownChoices.length - 1), state.choiceCursor + 1) } };
+    if (name === 'return') {
+      const pick = shownChoices[state.choiceCursor];
+      if (!pick) return { state };
+      return { state: { ...state, mode: 'list', notice: '' }, action: pick.name === null ? { kind: 'new' } : { kind: 'new', scope: pick.name } };
+    }
+    const act = editorReducer({ value: state.choiceFilter, cursor: state.choiceCaret }, oneLine(key) as EditorKey, { multiline: false, width });
+    if (act.kind === 'edit') return { state: { ...state, choiceFilter: act.state.value, choiceCaret: act.state.cursor, choiceCursor: 0 } };
+    return { state };
+  }
+
   if (state.mode === 'rename') {
     if (name === 'escape' || !row) return { state: { ...state, mode: 'list' } };
     const act = editorReducer({ value: state.name, cursor: state.nameCaret }, oneLine(key) as EditorKey, { multiline: false, width });
@@ -204,7 +255,12 @@ function pickerStep(state: PickerState, key: PickerKey, width: number, now: numb
   if (name === 'tab' && !key.ctrl && !key.meta && !key.shift) {
     return { state: { ...state, scope: nextScope(state.scope), cursor: 0, notice: '' } };
   }
-  if (key.ctrl && name === 'n') return { state, action: { kind: 'new' } };
+  if (key.ctrl && name === 'n') {
+    // `^N` asks which scope the new session runs under; with no choices to offer it starts
+    // one at once.
+    if (!state.choices.length) return { state, action: { kind: 'new' } };
+    return { state: { ...state, mode: 'scope', choiceCursor: 0, choiceFilter: '', choiceCaret: 0, notice: '' } };
+  }
   if (key.ctrl && name === 'r') {
     if (!row) return { state };
     if (row.lock === 'held') return { state: { ...state, notice: held(row, 'renamed here') } };

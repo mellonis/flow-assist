@@ -38,7 +38,7 @@ export const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'image', description: 'attach an image' },
   { name: 'resume', description: 'continue a saved session' },
   { name: 'sessions', description: 'pick a saved session' },
-  { name: 'new', description: 'start a new session' },
+  { name: 'new', description: 'start a new session, without a scope or @@<scope> for one under it' },
   { name: 'fork', description: 'branch the conversation from here' },
   { name: 'title', description: 'name this session' },
   { name: 'export', description: 'save the conversation to a file' },

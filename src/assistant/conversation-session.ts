@@ -3,7 +3,7 @@
 // Functions over a Conversation, which holds the state; its methods call them.
 import fs from 'node:fs';
 import type { ToolRun } from './agent.js';
-import { confirmFor, type ConfirmWrite } from './confirm-policy.js';
+import { confirmFor, scopePolicyOf, type ConfirmWrite } from './confirm-policy.js';
 import { appendJournal, callEndEvent, callStartEvent, readJournal, readJournalSince, rowOf, type JournalEvent } from './journal.js';
 import { createRecallState, saveRecallState } from './recall.js';
 import { capReasoning } from './reasoning-cap.js';
@@ -227,6 +227,10 @@ export function snapshotSession(c: Conversation): Session {
     ...(typeof c.effort === 'string' && c.effort.trim() ? { effort: c.effort.trim() } : {}),
     closed: false, // written means in use — a resumed cleared session is open again
     project: c.sessionProject,
+    // The lens the session was started under (`/new @@<scope>`); absent — the chat's own
+    // shape. A child's scope is not its session's (it is saved under its parent's name),
+    // and a pipeline run's lens is its agent file's, not the session's.
+    ...(c.kind === 'session' && !c.runSource && c.scope ? { scope: c.scope } : {}),
     ...(c.answeredAt ? { answeredAt: c.answeredAt } : {}),
     ...(c.seenAt ? { seenAt: c.seenAt } : {}),
   };
@@ -652,6 +656,10 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   c.skillsList = s.skillsList ?? null; // the skills list the session froze at its first request; absent — taken fresh
   c.model = s.model ?? undefined; // the model the session ran; absent — ai.model
   c.effort = s.effort ?? undefined; // the thinking level it named; absent — the model's own
+  c.scope = s.scope ?? null; // the lens the session was started under; absent — none
+  // The saved scope's own lease on writes comes back with it; a session with no scope
+  // keeps the policy its caller gave.
+  if (s.scope) c.policy = scopePolicyOf(s.scope, (line) => c.deps.pushLog(line));
   c.roundTools = false; // no round is being written
   c.usage = s.usage;
   c.prompts = s.prompts.slice();

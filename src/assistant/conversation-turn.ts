@@ -991,7 +991,13 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // withholds the skill tool through the same set a child's wrapper uses.
       toolSet: c.toolSet,
       ...(c.scope ? { allowTools: allowToolsOf(c.scope.tools, chatToolDefs().map((t) => t.function.name)), toolLoading: 'all' as const } : {}),
-      withholdTools: c.scope?.skills === 'none' ? [...new Set([...shape.withholdTools, SKILL_TOOL])] : shape.withholdTools,
+      // The scope's `writes: deny` offers no write tool at all, as a `deny` child is
+      // offered none, and `skills: none` withholds the skill tool.
+      withholdTools: [...new Set([
+        ...shape.withholdTools,
+        ...(c.scope?.writes === 'deny' ? WRITE_TOOLS_WITHHELD : []),
+        ...(c.scope?.skills === 'none' ? [SKILL_TOOL] : []),
+      ])],
       toolCtx: {
         plan: c.plan,
         // How the model's work ended, recorded on THIS session: the conversation stamps

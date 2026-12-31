@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { PICKER_ARMED_MS, formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, sourceWords, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
+import { PICKER_ARMED_MS, formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, scopeChoices, sourceWords, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
 import type { RunSource, SessionRow } from '../sessions.ts';
 
 const row = (over: Partial<SessionRow>): SessionRow => ({ id: 'x', title: 't', updatedAt: '2026-09-25T10:00:00.000Z', turns: 1, bytes: 10, lock: 'free', status: 'idle', text: '', dir: '/s', project: null, ...over });
@@ -58,6 +58,50 @@ test('⏎ opens the session under the cursor; the one in this chat just closes; 
 
 test('^n asks for a new session', () => {
   expect(press(pickerStart(ROWS), ctrl('n')).actions).toEqual([{ kind: 'new' }]);
+});
+
+test('^n with scopes to choose opens the chooser: no scope starts the ordinary session, a pick names its scope', () => {
+  const choices = [
+    { name: null, label: 'no scope', note: 'the chat\'s own tools and prompt' },
+    { name: 'global', label: 'global', note: 'built-in' },
+    { name: 'plainlog-journal', label: 'plainlog-journal', note: 'Journal · project' },
+  ];
+  const opened = press(pickerStart(ROWS, null, choices), ctrl('n'));
+  expect(opened.actions).toEqual([]);
+  expect(opened.state.mode).toBe('scope');
+  expect(opened.state.choiceCursor).toBe(0);
+  // ⏎ on `no scope` starts an ordinary new session.
+  expect(press(opened.state, 'return').actions).toEqual([{ kind: 'new' }]);
+  // ↓ then ⏎ starts one under the scope under the cursor.
+  expect(press(opened.state, 'down', 'return').actions).toEqual([{ kind: 'new', scope: 'global' }]);
+  expect(press(opened.state, 'down', 'down', 'return').actions).toEqual([{ kind: 'new', scope: 'plainlog-journal' }]);
+  // Typing filters the choices; the cursor goes back to the top of what is left.
+  const typed = press(opened.state, 'p', 'l', 'a', 'i');
+  expect(typed.state.choiceFilter).toBe('plai');
+  expect(typed.state.choiceCursor).toBe(0);
+  expect(press(typed.state, 'return').actions).toEqual([{ kind: 'new', scope: 'plainlog-journal' }]);
+  // Esc goes back to the list, with nothing chosen and the filter cleared.
+  const back = press(typed.state, 'escape').state;
+  expect(back.mode).toBe('list');
+  expect(back.choiceFilter).toBe('');
+  expect(back.notice).toBe('');
+  // The cursor never leaves the choices shown.
+  expect(press(opened.state, 'up').state.choiceCursor).toBe(0);
+  expect(press(opened.state, 'down', 'down', 'down', 'down').state.choiceCursor).toBe(2);
+});
+
+test('scopeChoices: no scope first, then the built-ins, then the scopes found with their source', () => {
+  const found = {
+    scopes: [{ id: 'journal', name: 'journal', description: 'My journal', path: '/p/j.md', source: { kind: 'project' as const } },
+             { id: 'plug/a', name: 'a', description: '', path: '/x', source: { kind: 'plugin' as const, plugin: 'plug' } }],
+  } as unknown as Parameters<typeof scopeChoices>[0];
+  expect(scopeChoices(found)).toEqual([
+    { name: null, label: 'no scope', note: 'the chat\'s own tools and prompt' },
+    { name: 'global', label: 'global', note: expect.stringContaining('built-in') },
+    { name: 'bare', label: 'bare', note: expect.stringContaining('built-in') },
+    { name: 'journal', label: 'journal', note: 'My journal · project' },
+    { name: 'plug/a', label: 'plug/a', note: 'plugin plug' },
+  ]);
 });
 
 test('^r renames through a field that starts with the title; Esc goes back; an empty name is not a name', () => {

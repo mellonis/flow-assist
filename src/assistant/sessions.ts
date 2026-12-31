@@ -59,6 +59,7 @@ import type { ChangeView } from './diff.js';
 import type { ChatMessage, TokenUsage } from './agent.js';
 import type { FrozenSkills } from './skill-model.js';
 import type { Outcome } from './conversation-types.js';
+import type { ResolvedScope } from './scope-resolve.js';
 import type { PipelineSource } from '../server/protocol.js';
 import { OUTCOME_AT, outcomeInput } from './outcome.js';
 import type { PromiseItem } from './plan.js';
@@ -173,6 +174,10 @@ export interface Session {
   // journals are compressed beside it; absent — not archived. Additive like `outcome`:
   // `version` stays 1, and a reader that knows no archive ignores the key.
   archivedAt?: string;
+  // The lens the session was started under (`/new @@<scope>`): the resolved scope as it
+  // stood at the start, kept so the same session opens the same way; absent — the chat's
+  // own shape. Additive like `outcome`: `version` stays 1.
+  scope?: ResolvedScope;
   rev?: number;                        // bumped by every saveSession; absent (an older host) reads as 0
 }
 
