@@ -3,7 +3,7 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.4.0 — 2026-12-31
 
 - **MCP extensions, the host's half (#195): two plugin seams, served skills, the frozen
   list, the hold and `eventId`.** A plugin's shape gains an optional `skills` hook
@@ -156,6 +156,12 @@ What each version of flow-assist brought, newest first. The version is the one i
   quiet chrome, one blank row under it keeps it off the conversation, and the `· on screen`
   group is drawn only when a plugin reports a screen — an empty heading promised a list
   that was not there.
+
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.4.0`
+  published first, `@flow-assist/remote@0.4.0` second — remote pins the vocabulary
+  package by its exact version (0.4.0), so the vocabulary is on npm before the
+  package that names it. The GitHub release carries the four cross-compiled binaries
+  and the bundled plugins' tarballs. `@flow-assist/wire` is not published.
 
 ## 0.3.0 — 2026-12-30
 
