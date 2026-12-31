@@ -8,13 +8,16 @@ import { listLine, serverRow } from '../command.ts';
 import { buildMcpPlugin } from '../index.ts';
 import type { ServerView, Timers } from '../servers.ts';
 
+// A legacy server: `initialize` and `tools/list` answered, any other method with `-32601`.
 function server(mode: { status: number | 'ok' }) {
   const fetch: Fetcher = async (_u, init) => {
     const body = JSON.parse(String(init.body));
     if (mode.status !== 'ok') return new Response('nope', { status: mode.status });
     if (body.id === undefined) return new Response(null, { status: 202 });
     const result = body.method === 'initialize' ? { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'IDE', version: '1' }, capabilities: { tools: {} } }
-      : { tools: [{ name: 'get_file_text', description: 'Read a file', annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }] };
+      : body.method === 'tools/list' ? { tools: [{ name: 'get_file_text', description: 'Read a file', annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }] }
+      : undefined;
+    if (!result) return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: `Method not found: ${body.method}` } });
     return Response.json({ jsonrpc: '2.0', id: body.id, result });
   };
   return fetch;
@@ -110,7 +113,7 @@ describe('/mcp', () => {
     b.cmd.run(b.chat, '');
     const rows = b.panel().rows();
     expect(rows).toEqual([
-      { id: 'ide', text: 'ide', detail: 'http · connected · 2 tools · 1 read-only', tone: 'ok' },
+      { id: 'ide', text: 'ide', detail: 'http · connected · 2 tools · 1 read-only · 2025-06-18', tone: 'ok' },
       { id: 'off', text: 'off', detail: 'http · disabled' },
     ]);
     expect(b.panel().keys.map((k: { key: string }) => k.key)).toEqual(['d', 'r', 't']);

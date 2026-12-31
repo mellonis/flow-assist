@@ -36,7 +36,7 @@
 import { createMcpClient, resultText, type Fetcher, type McpClient, type McpTool } from './client.ts';
 import { createStdioClient } from './stdio.ts';
 import { mcpCommand } from './command.ts';
-import { EVENTS_BANNER, cleanExtensions, extensionWarnings, type Era, type ExtensionName } from './extensions.ts';
+import { DEFAULT_EXTENSIONS, EVENTS_BANNER, cleanExtensions, extensionWarnings, supportedExtensions, type Era, type ExtensionName, type McpExtensions } from './extensions.ts';
 import { createServerManager, realTimers, type RetrySchedule, type ServerManager, type ServerView, type Timers } from './servers.ts';
 
 // One subscription the person wrote on a server's `events` block: the rule key is the
@@ -313,13 +313,17 @@ export function toolGroup(name: string, spec: ServerSpec, client: McpClient, too
 
 export async function connectServers(
   servers: Array<{ name: string; spec: ServerSpec }>,
-  deps: { fetch?: Fetcher; env?: Record<string, string | undefined> } = {},
+  deps: { fetch?: Fetcher; env?: Record<string, string | undefined>; extensions?: McpExtensions } = {},
 ): Promise<{ groups: ReturnType<typeof toolGroup>[]; status: ServerStatus[] }> {
   const env = deps.env ?? process.env;
+  // What the client declares: the clean defaults (skills and tasks on, events off) when
+  // the caller names none, so every connection probes its server and declares its era's
+  // extensions.
+  const ext = deps.extensions ?? DEFAULT_EXTENSIONS;
   const results = await Promise.all(servers.map(async ({ name, spec }) => {
     const problem = specProblem(spec);
     if (problem) return { group: null, status: { name, ok: false, tools: 0, detail: problem } };
-    const timeouts = { timeoutMs: spec.timeoutMs, connectTimeoutMs: spec.connectTimeoutMs };
+    const timeouts = { timeoutMs: spec.timeoutMs, connectTimeoutMs: spec.connectTimeoutMs, extensions: ext };
     const client: McpClient = spec.command !== undefined
       ? createStdioClient({
         name,
@@ -336,7 +340,7 @@ export async function connectServers(
       });
     try {
       // Both steps are bounded by `connectTimeoutMs` each.
-      const info = await client.initialize();
+      const info = await client.connect();
       const tools = await client.listTools();
       const unknown = unknownReadOnly(spec, tools);
       return {
@@ -344,6 +348,9 @@ export async function connectServers(
         status: {
           name, ok: true, tools: tools.length,
           detail: `${info.serverName ?? 'server'}${info.serverVersion ? ` ${info.serverVersion}` : ''}, ${tools.length} tools`,
+          era: info.era,
+          protocolVersion: info.protocolVersion,
+          extensions: supportedExtensions(info.era, ext, info.extensions),
           ...(unknown.length ? { unknownReadOnly: unknown } : {}),
         },
       };
@@ -498,6 +505,8 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
     schedule: retry,
     timers: clock,
     extensions: ext,
+    // The manager's own lines join the plugin's log, under its one prefix.
+    onLog: log,
     // A restart or an enable declares the server's tools again, so it reads the entry
     // as the config has it now — a cap set since start applies then, as the docs say.
     reread: (name) => {

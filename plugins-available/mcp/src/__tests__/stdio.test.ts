@@ -30,7 +30,7 @@ afterEach(() => stopAllServers());
 describe('a server started as a command', () => {
   test('connects and lists its tools; the log line has the same shape as for a URL', async () => {
     const { groups, status } = await connectServers(parseServers({ safari: { ...fake(), trusted: true } }));
-    expect(status).toEqual([{ name: 'safari', ok: true, tools: 3, detail: 'Safari 1.0.0, 3 tools' }]);
+    expect(status).toEqual([{ name: 'safari', ok: true, tools: 3, detail: 'Safari 1.0.0, 3 tools', era: 'legacy', protocolVersion: '2025-06-18', extensions: [] }]);
     expect(groups[0]!.id).toBe('mcp:safari');
     expect(groups[0]!.tools.map((t) => t.function.name)).toEqual(['safari:list_tabs', 'safari:navigate_to_url', 'safari:env']);
     expect(groups[0]!.tools.map((t) => t.write)).toEqual([false, true, true]); // trusted AND read-only, nothing less
@@ -78,7 +78,7 @@ describe('a server started as a command', () => {
 
   test('the server dies mid-call — the call fails naming the server and its last stderr; so does the next, at once', async () => {
     const c = createStdioClient({ name: 'safari', ...fake('--die-on-call') });
-    await c.initialize();
+    await c.connect();
     await expect(c.callTool('list_tabs', {})).rejects.toThrow(/safari: the server process exited \(code 3\)[\s\S]*lost the connection to Safari/);
     const t0 = Date.now();
     await expect(c.callTool('list_tabs', {})).rejects.toThrow(/safari: the server process exited/);
@@ -88,15 +88,38 @@ describe('a server started as a command', () => {
 
   test('a call that times out fails alone; the server stays', async () => {
     const c = createStdioClient({ name: 'safari', ...fake('--slow-call'), timeoutMs: 100 });
-    await c.initialize();
+    await c.connect();
     await expect(c.callTool('list_tabs', {})).rejects.toThrow('no answer in 100 ms');
     expect((await c.listTools()).length).toBe(3);
     expect(alive(c.pid!)).toBe(true);
   });
 
+  // A server that speaks the modern era: the probe alone settles it, and the `_meta`
+  // block rides in the JSON-RPC params — stdio has no headers to carry the version.
+  test('a modern server: connect reports the era, and the params carry the _meta block', async () => {
+    const c = createStdioClient({ name: 'safari', ...fake('--modern') });
+    const info = await c.connect();
+    expect(info.era).toBe('modern');
+    expect(info.protocolVersion).toBe('2026-07-28');
+    expect(info.serverName).toBe('Safari');
+    expect(info.serverVersion).toBe('1.0.0');
+    expect(info.extensions).toEqual({ 'io.modelcontextprotocol/skills': {} });
+    expect(c.era).toBe('modern');
+    // The fake echoes the `_meta` it was sent in `instructions`, so the test can read it.
+    const meta = JSON.parse(info.instructions ?? '{}');
+    expect(meta['io.modelcontextprotocol/protocolVersion']).toBe('2026-07-28');
+    expect(meta['io.modelcontextprotocol/clientCapabilities'].extensions).toEqual({
+      'io.modelcontextprotocol/skills': {},
+      'io.modelcontextprotocol/tasks': {},
+    });
+    expect(meta['io.modelcontextprotocol/clientInfo']).toEqual({ name: 'flow-assist', version: '0' });
+    expect((await c.listTools()).length).toBe(3);
+    c.close();
+  });
+
   test('closing a server that ignores SIGTERM ends in SIGKILL', async () => {
     const c = createStdioClient({ name: 'stubborn', ...fake('--ignore-term', '--ignore-eof'), killGraceMs: 150 });
-    await c.initialize();
+    await c.connect();
     const pid = c.pid!;
     c.close();
     expect(await gone(pid)).toBe(true);

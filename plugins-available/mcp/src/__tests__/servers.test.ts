@@ -4,23 +4,29 @@
 // remove act at once and leave no attempt behind them.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { PROTOCOL_VERSION, type Fetcher } from '../client.ts';
+import { EXT, PROTOCOL_MODERN } from '../extensions.ts';
 import { authReason, createServerManager, type ServerEvent, type Timers } from '../servers.ts';
 import { stopAllServers } from '../stdio.ts';
 
 afterEach(() => stopAllServers());
 
 // A server that answers with `status` (a number) or as MCP ('ok') — switchable while the
-// test runs.
-function flaky(initial: number | 'ok' = 'ok') {
+// test runs. `era` is the era it speaks: a legacy server answers `server/discover` with
+// `-32601`, a modern one with its version list and the extensions it advertises.
+function flaky(initial: number | 'ok' = 'ok', opts: { era?: 'legacy' | 'modern'; extensions?: Record<string, Record<string, never>> } = {}) {
   const box = { mode: initial as number | 'ok', calls: [] as string[] };
   const fetch: Fetcher = async (_url, init) => {
     const body = JSON.parse(String(init.body));
     box.calls.push(body.method);
     if (box.mode !== 'ok') return new Response('gateway', { status: box.mode });
     if (body.id === undefined) return new Response(null, { status: 202 });
+    if (body.method === 'server/discover' && opts.era === 'modern')
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [PROTOCOL_MODERN], capabilities: { tools: {}, ...(opts.extensions ? { extensions: opts.extensions } : {}) } } });
     const result = body.method === 'initialize' ? { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'Tracker', version: '1' }, capabilities: { tools: {} } }
       : body.method === 'tools/list' ? { tools: [{ name: 'find', annotations: { readOnlyHint: true } }, { name: 'edit' }] }
-      : { content: [{ type: 'text', text: 'ok' }] };
+      : body.method === 'tools/call' ? { content: [{ type: 'text', text: 'ok' }] }
+      : undefined;
+    if (!result) return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: `Method not found: ${body.method}` } });
     return Response.json({ jsonrpc: '2.0', id: body.id, result });
   };
   return { box, fetch };
@@ -87,7 +93,8 @@ describe('a server that is not there', () => {
       expect(m.list()[0]!.nextAt).toBeUndefined();
       expect(t.count()).toBe(0);
       await t.advance(1_000_000);
-      expect(s.box.calls).toEqual(['initialize']);
+      // The probe and the handshake: a legacy server's whole cost to the attempt.
+      expect(s.box.calls).toEqual(['server/discover', 'initialize']);
       // A restart is the person saying it is fixed.
       s.box.mode = 'ok';
       await m.restart('tracker');
@@ -365,5 +372,102 @@ describe('the person\'s levers', () => {
     await m.add('other', { url: 'http://x' });
     m.stop();
     expect(t.count()).toBe(0);
+  });
+});
+
+// What a connection's era comes to: `server/discover` answers it, the entry records the
+// era, the version it settled on and the extensions both sides declared, a modern
+// connection has no session to start over, and events the person asked for but the
+// server cannot serve are said once per connect — the connection stays.
+describe('the era of a connection', () => {
+  test('the entry records the era, its version and the extensions both sides declared', async () => {
+    const t = fakeTimers();
+    const modern = flaky('ok', { era: 'modern', extensions: { [EXT.skills]: {}, [EXT.tasks]: {} } });
+    const m = createServerManager([{ name: 'tracker', spec: { url: 'http://x' } }], { fetch: modern.fetch, schedule, timers: t.timers });
+    await m.start();
+    expect(m.list()[0]).toMatchObject({ state: 'connected', era: 'modern', protocolVersion: PROTOCOL_MODERN, extensions: ['skills', 'tasks'] });
+
+    const legacy = flaky('ok', { era: 'legacy' });
+    const m2 = createServerManager([{ name: 'tracker', spec: { url: 'http://x' } }], { fetch: legacy.fetch, schedule, timers: t.timers });
+    await m2.start();
+    expect(m2.list()[0]).toMatchObject({ state: 'connected', era: 'legacy', protocolVersion: PROTOCOL_VERSION, extensions: [] });
+  });
+
+  test('a modern server is pinged with server/discover, and that answer keeps it', async () => {
+    const s = flaky('ok', { era: 'modern' });
+    const fetch: Fetcher = async (u, init) => {
+      const body = JSON.parse(String(init.body));
+      if (body.method === 'tools/call') { s.box.calls.push('tools/call'); return new Response('boom', { status: 500 }); }
+      return s.fetch(u, init);
+    };
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'tracker', spec: { url: 'http://x', timeoutMs: 30, connectTimeoutMs: 30 } }], { fetch, schedule, timers: t.timers });
+    await m.start();
+    expect(s.box.calls).toEqual(['server/discover', 'tools/list']);
+    await m.groups()[0]!.exec('tracker:find', {});
+    expect(s.box.calls).toEqual(['server/discover', 'tools/list', 'tools/call', 'server/discover']);
+    expect(m.list()[0]!.state).toBe('connected');
+    expect(t.count()).toBe(0);
+  });
+
+  test('a 404 to a modern ping drops the server — a modern connection has no session to forget', async () => {
+    const s = flaky('ok', { era: 'modern' });
+    let gone = false;
+    const fetch: Fetcher = async (u, init) => {
+      if (gone) return new Response('unknown session', { status: 404 });
+      return s.fetch(u, init);
+    };
+    const t = fakeTimers();
+    const events: ServerEvent[] = [];
+    const m = createServerManager([{ name: 'wiki', spec: { url: 'http://x' } }], { fetch, schedule, timers: t.timers, onChange: (e) => { if (e) events.push(e); } });
+    await m.start();
+    gone = true;
+    await m.groups()[0]!.exec('wiki:find', {});
+    expect(m.groups()).toEqual([]);
+    expect(m.list()[0]!.state).toBe('failed');
+    expect(events.some((ev) => ev.kind === 'dropped' && ev.name === 'wiki')).toBe(true);
+    // A legacy 404 starts a session over as `initialize`; this one is simply gone.
+    expect(s.box.calls).not.toContain('initialize');
+    expect(t.delays()).toEqual([5_000]);
+  });
+
+  test('events asked for but not served: one line per connect, and the connection stays', async () => {
+    const ext = { skills: true, tasks: true, events: true };
+    const lines: string[] = [];
+    const legacy = flaky('ok', { era: 'legacy' });
+    const t = fakeTimers();
+    const m = createServerManager([{ name: 'webstorm', spec: { url: 'http://x' } }], {
+      fetch: legacy.fetch, schedule, timers: t.timers, extensions: ext, onLog: (line) => lines.push(line),
+    });
+    await m.start();
+    expect(m.list()[0]!.state).toBe('connected');
+    expect(lines).toEqual(['webstorm: events unavailable — the server is legacy']);
+    // Once per connect, not once per manager.
+    await m.restart('webstorm');
+    expect(lines).toEqual(['webstorm: events unavailable — the server is legacy', 'webstorm: events unavailable — the server is legacy']);
+
+    const modern = flaky('ok', { era: 'modern', extensions: { [EXT.skills]: {} } });
+    const modernLines: string[] = [];
+    const m2 = createServerManager([{ name: 'tracker', spec: { url: 'http://x' } }], {
+      fetch: modern.fetch, schedule, timers: t.timers, extensions: ext, onLog: (line) => modernLines.push(line),
+    });
+    await m2.start();
+    expect(modernLines).toEqual(['tracker: events unavailable — the server does not advertise io.modelcontextprotocol/events']);
+
+    // A modern server that advertises events, and a person who did not ask for them: silent.
+    const withEvents = flaky('ok', { era: 'modern', extensions: { [EXT.events]: {} } });
+    const quiet: string[] = [];
+    const m3 = createServerManager([{ name: 'tracker', spec: { url: 'http://x' } }], {
+      fetch: withEvents.fetch, schedule, timers: t.timers, extensions: ext, onLog: (line) => quiet.push(line),
+    });
+    await m3.start();
+    expect(quiet).toEqual([]);
+
+    const off: string[] = [];
+    const m4 = createServerManager([{ name: 'tracker', spec: { url: 'http://x' } }], {
+      fetch: legacy.fetch, schedule, timers: t.timers, onLog: (line) => off.push(line),
+    });
+    await m4.start();
+    expect(off).toEqual([]);
   });
 });

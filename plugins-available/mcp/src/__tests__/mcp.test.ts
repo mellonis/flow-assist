@@ -2,26 +2,51 @@
 // the model gets, what is asked about. No network.
 import { describe, expect, test } from 'bun:test';
 import { McpError, PROTOCOL_VERSION, createMcpClient, resultText, type Fetcher } from '../client.ts';
-import { EVENTS_BANNER } from '../extensions.ts';
+import { EVENTS_BANNER, EXT, PROTOCOL_MODERN } from '../extensions.ts';
 import { allServers, buildMcpPlugin, connectServers, extensionsSuffix, parseServers, specProblem, statusLine, toolGroup, toolName, unknownReadOnly } from '../index.ts';
 import type { ServerView } from '../servers.ts';
 
 type Call = { url: string; headers: Record<string, string>; body: any };
 
-// A fake server: answers initialize / tools/list / tools/call; `sse` answers as an event
-// stream with a notification first; `pages` splits the tool list.
-function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string } = {}) {
+// How a fake answers `server/discover`: `modern` — a modern result naming the version
+// list; `plain` — a result with no list; `wrongVersion` — a list naming a version this
+// host does not speak; `mismatch` and `mismatchOther` — the JSON-RPC `-32022` a modern
+// server answers the probe with, on HTTP 400, with its `data.supported`.
+type Discover = 'modern' | 'plain' | 'wrongVersion' | 'mismatch' | 'mismatchOther';
+
+// A fake server: answers server/discover / initialize / tools/list / tools/call, and any
+// other method with `-32601` as a server that does not know it does; `sse` answers as an
+// event stream with a notification first; `pages` splits the tool list.
+function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; session?: string; callResult?: any; fail?: 'http' | 'rpc'; instructions?: string; discover?: Discover } = {}) {
   const calls: Call[] = [];
   const tools = opts.tools ?? [{ name: 'get_file_text', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } } }, annotations: { readOnlyHint: true } }, { name: 'replace_text', description: 'Edit a file' }];
   const fetch: Fetcher = async (url, init) => {
     const body = JSON.parse(String(init.body));
     calls.push({ url, headers: init.headers as Record<string, string>, body });
     if (opts.fail === 'http') return new Response('nope', { status: 503 });
+    if (body.id === undefined) return new Response(null, { status: 202 });
     const headers = new Headers({ 'content-type': opts.sse ? 'text/event-stream' : 'application/json' });
     if (body.method === 'initialize' && opts.session) headers.set('mcp-session-id', opts.session);
-    if (body.id === undefined) return new Response(null, { status: 202 });
+    // A modern server has no session: an id it sends anyway must not be kept or sent back.
+    if (body.method === 'server/discover' && opts.discover === 'modern') headers.set('mcp-session-id', 'sess-modern');
+    const unknown = { jsonrpc: '2.0', id: body.id, error: { code: -32601, message: `Method not found: ${body.method}` } };
+    if (opts.fail === 'rpc') return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } }), { headers });
     let msg: any;
-    if (opts.fail === 'rpc') msg = { jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } };
+    if (body.method === 'server/discover') {
+      if (opts.discover === 'modern') msg = { jsonrpc: '2.0', id: body.id, result: {
+        supportedVersions: [PROTOCOL_MODERN],
+        capabilities: { tools: {}, extensions: { [EXT.skills]: {}, [EXT.tasks]: {} } },
+        // The modern shape carries the server's identity in `_meta` only.
+        _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'WebStorm', version: '2026.2' } },
+      } };
+      else if (opts.discover === 'plain') msg = { jsonrpc: '2.0', id: body.id, result: { capabilities: {} } };
+      else if (opts.discover === 'wrongVersion') msg = { jsonrpc: '2.0', id: body.id, result: { supportedVersions: ['2026-09-01'] } };
+      else if (opts.discover === 'mismatch' || opts.discover === 'mismatchOther') {
+        const supported = opts.discover === 'mismatch' ? [PROTOCOL_MODERN] : ['2026-09-01'];
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32022, message: 'Unsupported protocol version', data: { supported, requested: PROTOCOL_MODERN } } }), { status: 400, headers });
+      }
+      else msg = unknown;
+    }
     else if (body.method === 'initialize') msg = { jsonrpc: '2.0', id: body.id, result: { protocolVersion: PROTOCOL_VERSION, serverInfo: { name: 'WebStorm', version: '2026.2' }, capabilities: { tools: {} }, ...(opts.instructions !== undefined ? { instructions: opts.instructions } : {}) } };
     else if (body.method === 'tools/list') {
       const per = Math.ceil(tools.length / (opts.pages ?? 1));
@@ -29,6 +54,7 @@ function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; sessio
       const next = at + per < tools.length ? String(at + per) : undefined;
       msg = { jsonrpc: '2.0', id: body.id, result: { tools: tools.slice(at, at + per), ...(next ? { nextCursor: next } : {}) } };
     } else if (body.method === 'tools/call') msg = { jsonrpc: '2.0', id: body.id, result: opts.callResult ?? { content: [{ type: 'text', text: `called ${body.params.name} with ${JSON.stringify(body.params.arguments)}` }] } };
+    else msg = unknown;
     const text = opts.sse
       ? `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\nevent: message\ndata: ${JSON.stringify(msg)}\n\n`
       : JSON.stringify(msg);
@@ -38,25 +64,34 @@ function fakeServer(opts: { tools?: any[]; sse?: boolean; pages?: number; sessio
 }
 
 describe('the client', () => {
-  test('initialize, then initialized; the session id rides along afterwards', async () => {
+  test('a legacy server: the probe, then initialize and initialized; the session id rides along afterwards', async () => {
     const s = fakeServer({ session: 'sess-1' });
     const c = createMcpClient({ url: 'http://127.0.0.1:1/stream', fetch: s.fetch, clientVersion: '0.0.1' });
-    const info = await c.initialize();
+    const info = await c.connect();
+    expect(info.era).toBe('legacy');
+    expect(info.protocolVersion).toBe(PROTOCOL_VERSION);
     expect(info.serverName).toBe('WebStorm');
-    expect(s.calls[0]!.body).toMatchObject({ jsonrpc: '2.0', method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, clientInfo: { name: 'flow-assist', version: '0.0.1' } } });
-    expect(s.calls[0]!.headers['mcp-session-id']).toBeUndefined();
-    expect(s.calls[1]!.body).toEqual({ jsonrpc: '2.0', method: 'notifications/initialized' }); // a notification: no id
-    expect(s.calls[1]!.headers['mcp-session-id']).toBe('sess-1');
-    expect(s.calls[1]!.headers.accept).toBe('application/json, text/event-stream');
-    await c.listTools();
+    expect(info.extensions).toEqual({});
+    // The probe comes first, in the modern shape: one request before the handshake.
+    expect(s.calls[0]!.body).toMatchObject({ jsonrpc: '2.0', method: 'server/discover' });
+    expect(s.calls[0]!.headers['MCP-Protocol-Version']).toBe(PROTOCOL_MODERN);
+    expect(s.calls[0]!.headers['Mcp-Method']).toBe('server/discover');
+    expect(s.calls[1]!.body).toMatchObject({ jsonrpc: '2.0', method: 'initialize', params: { protocolVersion: PROTOCOL_VERSION, capabilities: { extensions: { [EXT.skills]: {} } }, clientInfo: { name: 'flow-assist', version: '0.0.1' } } });
+    // Skills are declared in both eras; tasks and events are modern-only.
+    expect(Object.keys(s.calls[1]!.body.params.capabilities.extensions)).toEqual([EXT.skills]);
+    expect(s.calls[1]!.headers['mcp-session-id']).toBeUndefined();
+    expect(s.calls[2]!.body).toEqual({ jsonrpc: '2.0', method: 'notifications/initialized' }); // a notification: no id
     expect(s.calls[2]!.headers['mcp-session-id']).toBe('sess-1');
+    expect(s.calls[2]!.headers.accept).toBe('application/json, text/event-stream');
+    await c.listTools();
+    expect(s.calls[3]!.headers['mcp-session-id']).toBe('sess-1');
   });
 
   test('the tool list is read page by page', async () => {
     const tools = Array.from({ length: 5 }, (_, i) => ({ name: `t${i}` }));
     const s = fakeServer({ tools, pages: 3 });
     const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch });
-    await c.initialize();
+    await c.connect();
     expect((await c.listTools()).map((t) => t.name)).toEqual(['t0', 't1', 't2', 't3', 't4']);
     expect(s.calls.filter((x) => x.body.method === 'tools/list').map((x) => x.body.params?.cursor)).toEqual([undefined, '2', '4']);
   });
@@ -64,16 +99,16 @@ describe('the client', () => {
   test('an answer as an event stream: the message with our id, past a notification', async () => {
     const s = fakeServer({ sse: true });
     const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch });
-    await c.initialize();
+    await c.connect();
     const r = await c.callTool('get_file_text', { path: 'a.ts' });
     expect(resultText(r)).toBe('called get_file_text with {"path":"a.ts"}');
   });
 
   test('HTTP and JSON-RPC errors become McpError; silence becomes a timeout', async () => {
-    await expect(createMcpClient({ url: 'http://x', fetch: fakeServer({ fail: 'http' }).fetch }).initialize()).rejects.toThrow(/HTTP 503/);
-    await expect(createMcpClient({ url: 'http://x', fetch: fakeServer({ fail: 'rpc' }).fetch }).initialize()).rejects.toThrow(McpError);
+    await expect(createMcpClient({ url: 'http://x', fetch: fakeServer({ fail: 'http' }).fetch }).connect()).rejects.toThrow(/HTTP 503/);
+    await expect(createMcpClient({ url: 'http://x', fetch: fakeServer({ fail: 'rpc' }).fetch }).connect()).rejects.toThrow(McpError);
     const hang: Fetcher = (_u, init) => new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
-    await expect(createMcpClient({ url: 'http://x', fetch: hang, connectTimeoutMs: 30 }).initialize()).rejects.toThrow(/no answer in 30 ms/);
+    await expect(createMcpClient({ url: 'http://x', fetch: hang, connectTimeoutMs: 30 }).connect()).rejects.toThrow(/no answer in 30 ms/);
   });
 
   test('results as text: text kept, images and resources named', () => {
@@ -84,22 +119,179 @@ describe('the client', () => {
   test('initialize\'s instructions are kept, trimmed and capped; a server with none leaves it unset', async () => {
     const s = fakeServer({ instructions: '  Statuses are numeric ids: 1 open, 2 done.  ' });
     const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
-    expect((await c.initialize()).instructions).toBe('Statuses are numeric ids: 1 open, 2 done.');
+    expect((await c.connect()).instructions).toBe('Statuses are numeric ids: 1 open, 2 done.');
 
     const long = fakeServer({ instructions: 'x'.repeat(2500) });
     const c2 = createMcpClient({ url: 'http://x', fetch: long.fetch });
-    const capped = (await c2.initialize()).instructions!;
+    const capped = (await c2.connect()).instructions!;
     expect(capped.length).toBeLessThan(2500);
     expect(capped.startsWith('x'.repeat(2000))).toBe(true);
     expect(capped).toContain('more characters not shown');
 
     const none = fakeServer();
     const c3 = createMcpClient({ url: 'http://x', fetch: none.fetch });
-    expect((await c3.initialize()).instructions).toBeUndefined();
+    expect((await c3.connect()).instructions).toBeUndefined();
 
     const blank = fakeServer({ instructions: '   ' });
     const c4 = createMcpClient({ url: 'http://x', fetch: blank.fetch });
-    expect((await c4.initialize()).instructions).toBeUndefined();
+    expect((await c4.connect()).instructions).toBeUndefined();
+  });
+});
+
+// One connection, two eras: `server/discover` picks it, `-32022` included; anything else
+// is a legacy server, which sees the probe and then its own handshake. A modern
+// connection carries the `_meta` block and the modern headers on every request, and
+// has no session.
+describe('the two eras', () => {
+  test('a modern server: the era, its identity from _meta and the extensions it advertises', async () => {
+    const s = fakeServer({ discover: 'modern' });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch, clientVersion: '0.0.1' });
+    const info = await c.connect();
+    expect(info).toEqual({
+      era: 'modern',
+      protocolVersion: PROTOCOL_MODERN,
+      serverName: 'WebStorm',
+      serverVersion: '2026.2',
+      extensions: { [EXT.skills]: {}, [EXT.tasks]: {} },
+    });
+    expect(c.era).toBe('modern');
+    // The modern era has no handshake: the probe is the whole of it.
+    expect(s.calls.map((x) => x.body.method)).toEqual(['server/discover']);
+    expect(c.session).toBeUndefined();
+  });
+
+  test('a discover result that names the server at the top level is read too', async () => {
+    const fetch: Fetcher = async (_u, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number };
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [PROTOCOL_MODERN], serverInfo: { name: 'Tracker', version: '2' }, capabilities: { extensions: { [EXT.events]: {} } } } });
+    };
+    const info = await createMcpClient({ url: 'http://x', fetch }).connect();
+    expect(info).toMatchObject({ era: 'modern', serverName: 'Tracker', serverVersion: '2', extensions: { [EXT.events]: {} } });
+  });
+
+  test('every modern request carries the _meta block and the modern headers, and never a session id', async () => {
+    const s = fakeServer({ discover: 'modern' });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch, clientVersion: '0.0.1' });
+    await c.connect();
+    await c.listTools();
+    await c.callTool('get_file_text', { path: 'a.ts' });
+    const list = s.calls.find((x) => x.body.method === 'tools/list')!;
+    expect(list.body.params._meta).toEqual({
+      'io.modelcontextprotocol/protocolVersion': PROTOCOL_MODERN,
+      'io.modelcontextprotocol/clientCapabilities': { extensions: { [EXT.skills]: {}, [EXT.tasks]: {} } },
+      'io.modelcontextprotocol/clientInfo': { name: 'flow-assist', version: '0.0.1' },
+    });
+    expect(list.headers['MCP-Protocol-Version']).toBe(PROTOCOL_MODERN);
+    expect(list.headers['Mcp-Method']).toBe('tools/list');
+    expect(list.headers['Mcp-Name']).toBeUndefined();
+    const call = s.calls.find((x) => x.body.method === 'tools/call')!;
+    expect(call.headers['MCP-Protocol-Version']).toBe(PROTOCOL_MODERN);
+    expect(call.headers['Mcp-Method']).toBe('tools/call');
+    expect(call.headers['Mcp-Name']).toBe('get_file_text');
+    expect(call.body.params.arguments).toEqual({ path: 'a.ts' }); // the block rides beside the call, over nothing
+    // The id the server sends anyway is not one this connection has.
+    expect(s.calls.some((x) => 'mcp-session-id' in x.headers)).toBe(false);
+    expect(c.session).toBeUndefined();
+  });
+
+  test('-32022 is modern too: the version is chosen from data.supported', async () => {
+    const s = fakeServer({ discover: 'mismatch' });
+    const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+    const info = await c.connect();
+    expect(info.era).toBe('modern');
+    expect(info.protocolVersion).toBe(PROTOCOL_MODERN);
+    expect(c.era).toBe('modern');
+  });
+
+  test('a version this host does not speak is refused, naming what the server speaks', async () => {
+    for (const discover of ['wrongVersion', 'mismatchOther'] as const) {
+      const s = fakeServer({ discover });
+      const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
+      const err = await c.connect().catch((e: Error) => e);
+      expect(err).toBeInstanceOf(McpError);
+      expect((err as Error).message).toBe('the server speaks 2026-09-01 — this host speaks 2026-07-28');
+    }
+  });
+
+  test('anything but a modern answer is legacy: a result without the list, a 404, a 503, an -32601 and a timeout', async () => {
+    const eraOf = async (fetch: Fetcher, connectTimeoutMs?: number) =>
+      (await createMcpClient({ url: 'http://x', fetch, connectTimeoutMs }).connect()).era;
+    // A result with no `supportedVersions` array.
+    expect(await eraOf(fakeServer({ discover: 'plain' }).fetch)).toBe('legacy');
+    // An unknown method, as a legacy server answers the probe.
+    expect(await eraOf(fakeServer().fetch)).toBe('legacy');
+    for (const status of [404, 503]) {
+      const fetch: Fetcher = async (_u, init) => {
+        const body = JSON.parse(String(init.body)) as { method: string };
+        if (body.method === 'server/discover') return new Response('no server/discover here', { status });
+        return fakeServer().fetch('http://x', init);
+      };
+      expect(await eraOf(fetch)).toBe('legacy');
+    }
+    // A probe that never answers is not a modern server either.
+    const hang: Fetcher = (_u, init) => (JSON.parse(String(init.body)).method === 'server/discover'
+      ? new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+      : fakeServer().fetch('http://x', init));
+    expect(await eraOf(hang, 30)).toBe('legacy');
+  });
+
+  test('a failing initialize is the error reported, never the probe\'s', async () => {
+    const fetch: Fetcher = async (_u, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string };
+      if (body.method === 'server/discover') return new Response('no server/discover here', { status: 404 });
+      if (body.id === undefined) return new Response(null, { status: 202 });
+      return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'bad params' } });
+    };
+    const err = await createMcpClient({ url: 'http://x', fetch }).connect().catch((e: McpError) => e);
+    expect(err).toBeInstanceOf(McpError);
+    expect((err as McpError).message).toBe('bad params (-32602)');
+    expect((err as McpError).code).toBe(-32602);
+  });
+
+  test('a legacy connection declares skills alone; with skills turned off it declares nothing', async () => {
+    const s = fakeServer();
+    await createMcpClient({ url: 'http://x', fetch: s.fetch, extensions: { skills: true, tasks: true, events: true } }).connect();
+    expect(Object.keys(s.calls[1]!.body.params.capabilities.extensions)).toEqual([EXT.skills]);
+
+    const none = fakeServer();
+    await createMcpClient({ url: 'http://x', fetch: none.fetch, extensions: { skills: false, tasks: false, events: false } }).connect();
+    expect(none.calls[1]!.body.params.capabilities).toEqual({});
+  });
+
+  test('ping: legacy sends ping, modern sends server/discover and answers on a JSON-RPC error', async () => {
+    const modern = fakeServer({ discover: 'modern' });
+    let fails = false;
+    const fetch: Fetcher = async (u, init) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method: string };
+      if (body.method === 'server/discover' && fails) return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } });
+      return modern.fetch(u, init);
+    };
+    const m = createMcpClient({ url: 'http://x', fetch });
+    await m.connect();
+    modern.calls.length = 0;
+    await m.ping();
+    expect(modern.calls.map((x) => x.body.method)).toEqual(['server/discover']);
+    expect(modern.calls[0]!.headers['Mcp-Method']).toBe('server/discover');
+    // A JSON-RPC error to the probe is still the server answering.
+    fails = true;
+    await m.ping();
+    // A status is not an answer: the line's own word.
+    const s = fakeServer({ discover: 'modern' });
+    let down = false;
+    const m2 = createMcpClient({ url: 'http://x', fetch: async (u, init) => {
+      if (down) return new Response('gone', { status: 404 });
+      return s.fetch(u, init);
+    } });
+    await m2.connect();
+    down = true;
+    await expect(m2.ping()).rejects.toThrow(/HTTP 404/);
+
+    const legacy = fakeServer();
+    const l = createMcpClient({ url: 'http://x', fetch: legacy.fetch });
+    await l.connect();
+    legacy.calls.length = 0;
+    await l.ping();
+    expect(legacy.calls.map((x) => x.body.method)).toEqual(['ping']);
   });
 });
 
@@ -132,7 +324,7 @@ describe('the tool group', () => {
     // A tool off the list still asks, even one the server itself calls read-only.
     expect(g.tools[0]!.function.name).toBe('safari:get_file_text');
     // And a call still goes out under the server's own name.
-    await c.initialize();
+    await c.connect();
     expect((await g.exec('safari:replace_text', {})).text).toContain('Result of safari:replace_text');
   });
 
@@ -160,7 +352,7 @@ describe('the tool group', () => {
   test('a call goes out under the server\'s own name, and comes back framed as data', async () => {
     const s = fakeServer();
     const c = createMcpClient({ url: 'http://x', fetch: s.fetch });
-    await c.initialize();
+    await c.connect();
     const g = toolGroup('webstorm', { url: 'http://x' }, c, tools);
     const out = (await g.exec('webstorm:get_file_text', { path: 'a.ts' })).text;
     expect(s.calls.at(-1)!.body.params).toEqual({ name: 'get_file_text', arguments: { path: 'a.ts' } });
@@ -371,7 +563,7 @@ describe('connecting', () => {
     expect(good.calls[0]!.headers.Authorization).toBe('Bearer s3cret');
     expect(groups.map((g) => g.id)).toEqual(['mcp:webstorm']);
     expect(status).toEqual([
-      { name: 'webstorm', ok: true, tools: 2, detail: 'WebStorm 2026.2, 2 tools' },
+      { name: 'webstorm', ok: true, tools: 2, detail: 'WebStorm 2026.2, 2 tools', era: 'legacy', protocolVersion: '2025-06-18', extensions: [] },
       { name: 'rustrover', ok: false, tools: 0, detail: 'connect ECONNREFUSED' },
     ]);
   });
@@ -401,7 +593,7 @@ describe('connecting', () => {
       const lines: string[] = [];
       shape.setup({ ui: {}, host: { services: { pushLog: (m: string) => lines.push(m) } } });
       expect(lines).toEqual([
-        '[mcp] webstorm: WebStorm 2026.2, 2 tools',
+        '[mcp] webstorm: WebStorm 2026.2, 2 tools, 2025-06-18',
         '[mcp] webstorm: readOnly names a tool this server does not offer — no_such_tool',
       ]);
     } finally {
@@ -426,7 +618,7 @@ describe('connecting', () => {
       expect(lines).toEqual([
         '[mcp] wiki: "maxResultChars" is not a positive integer — the host\'s ai.toolResultMaxChars applies',
         '[mcp] wiki: "tools.get.maxResultChars" is not a positive integer — the host\'s ai.toolResultMaxChars applies',
-        '[mcp] wiki: WebStorm 2026.2, 2 tools',
+        '[mcp] wiki: WebStorm 2026.2, 2 tools, 2025-06-18',
       ]);
     } finally {
       globalThis.fetch = realFetch;
@@ -472,7 +664,7 @@ test('connecting gives up quickly; a call may take long', async () => {
     return s.fetch(url, init);
   };
   const c = createMcpClient({ url: 'http://x', fetch: slowCall, connectTimeoutMs: 50 });
-  await c.initialize();
+  await c.connect();
   expect(resultText(await c.callTool('get_file_text', {}))).toContain('called get_file_text'); // 120 ms > 50: the call has its own timeout
 
   const hang: Fetcher = (_u, init) => new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
@@ -489,7 +681,7 @@ describe('the protocol answer', () => {
     // failure says what arrived instead.
     const garbage: Fetcher = async () => new Response(JSON.stringify({ choices: [{ message: { content: 'hi' } }] }), { headers: { 'content-type': 'application/json' } });
     const c = createMcpClient({ url: 'http://x/mcp', fetch: garbage });
-    await expect(c.initialize()).rejects.toThrow(/not a JSON-RPC answer/);
+    await expect(c.connect()).rejects.toThrow(/not a JSON-RPC answer/);
   });
 
   test('a reply with neither `result` nor `error` is not an answer — an id alone does not make it one', async () => {
@@ -509,7 +701,7 @@ describe('the protocol answer', () => {
         return new Response(JSON.stringify(body(sent.id)), { headers: { 'content-type': 'application/json' } });
       };
       const c = createMcpClient({ url: 'http://x/mcp', fetch: fetcher });
-      await expect(c.initialize(), what).rejects.toThrow(/not a JSON-RPC answer/);
+      await expect(c.connect(), what).rejects.toThrow(/not a JSON-RPC answer/);
     }
   });
 
@@ -521,12 +713,12 @@ describe('the protocol answer', () => {
         : new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: null }), { headers: { 'content-type': 'application/json' } });
     };
     const c = createMcpClient({ url: 'http://x/mcp', fetch: nullResult });
-    expect((await c.initialize()).protocolVersion).toBe(PROTOCOL_VERSION);
+    expect((await c.connect()).protocolVersion).toBe(PROTOCOL_VERSION);
 
     // The empty body is the reply that does not exist: it rejects exactly as it did
     // before this validation, a `lost` read of "nothing arrived".
     const empty: Fetcher = async () => new Response(null, { status: 204 });
-    const err = await createMcpClient({ url: 'http://x/mcp', fetch: empty }).initialize().catch((e: McpError) => e);
+    const err = await createMcpClient({ url: 'http://x/mcp', fetch: empty }).connect().catch((e: McpError) => e);
     expect(err).toBeInstanceOf(McpError);
     expect((err as McpError).lost).toBe(true);
   });

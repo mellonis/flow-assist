@@ -21,7 +21,7 @@
 
 import { McpError, createMcpClient as createHttp, type Fetcher, type McpClient, type McpTool } from './client.ts';
 import { createStdioClient } from './stdio.ts';
-import type { Era, ExtensionName, McpExtensions } from './extensions.ts';
+import { DEFAULT_EXTENSIONS, EXT, supportedExtensions, type Era, type ExtensionName, type McpExtensions } from './extensions.ts';
 import { inSeconds, specProblem, toolGroup, unknownReadOnly, type ServerSpec } from './index.ts';
 
 export type ServerState = 'connecting' | 'connected' | 'failed' | 'disabled';
@@ -140,8 +140,13 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   const env = deps.env ?? process.env;
   const schedule = deps.schedule ?? RETRY;
   const timers = deps.timers ?? realTimers;
+  const ext = deps.extensions ?? DEFAULT_EXTENSIONS;
   const entries = new Map<string, Entry>();
   let stopped = false;
+
+  // The manager's own lines go through the plugin's `log`, so every one of them carries
+  // the same prefix and reaches the same place.
+  const note = (line: string) => deps.onLog?.(line);
 
   const make = (name: string, spec: ServerSpec): Entry => ({
     name, spec, transport: spec.command !== undefined ? 'stdio' : 'http',
@@ -164,13 +169,15 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   const clientFor = (e: Entry, gen: number): McpClient => {
     const { spec, name } = e;
     const timeouts = { timeoutMs: spec.timeoutMs, connectTimeoutMs: spec.connectTimeoutMs };
+    // What the client declares to this server, and where a line about what it met goes.
+    const protocol = { ...timeouts, extensions: ext, onNote: (line: string) => note(`${name}: ${line}`) };
     if (spec.command !== undefined) {
       return createStdioClient({
         name,
         command: spec.command,
         args: spec.args,
         env: Object.fromEntries(Object.entries(spec.env ?? {}).map(([k, v]) => [k, expand(String(v), env)])),
-        ...timeouts,
+        ...protocol,
         onDead: (err) => lost(e, gen, err),
       });
     }
@@ -178,7 +185,7 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       url: expand(spec.url!, env),
       headers: Object.fromEntries(Object.entries(spec.headers ?? {}).map(([k, v]) => [k, expand(String(v), env)])),
       fetch: deps.fetch,
-      ...timeouts,
+      ...protocol,
     });
   };
 
@@ -220,20 +227,20 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
     fail(e, err, true);
   };
 
-  // Is the server there? One question at a time per server. A 404 to the ping is a
+  // Is the server there? One question at a time per server. A 404 to a legacy ping is a
   // session the server forgot: a new one is started (the client drops its session id),
-  // and the call is made again. A server that does not answer is dropped with the
-  // ping's own reason.
+  // and the call is made again. A modern connection has no session, so a 404 there is
+  // the server gone. A server that does not answer is dropped with the ping's own reason.
   const check = (e: Entry, gen: number, client: McpClient & { forgetSession?: () => void }): Promise<Verdict> => {
     e.checking ??= (async (): Promise<Verdict> => {
       try {
         await client.ping();
         return 'kept';
       } catch (err) {
-        if (err instanceof McpError && err.status === 404 && client.forgetSession) {
+        if (err instanceof McpError && err.status === 404 && client.era === 'legacy' && client.forgetSession) {
           try {
             client.forgetSession();
-            await client.initialize();
+            await client.connect();
             return gen === e.gen ? 'retry' : 'dropped';
           } catch (again) { lost(e, gen, again); return 'dropped'; }
         }
@@ -270,7 +277,7 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
     e.client = client;
     try {
       // Both steps are bounded by `connectTimeoutMs` each.
-      const info = await client.initialize();
+      const info = await client.connect();
       const tools = await client.listTools();
       if (gen !== e.gen) { try { client.close(); } catch { /* gone */ } return; }
       const group = toolGroup(e.name, e.spec, client, tools, info.instructions, {
@@ -290,9 +297,17 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       e.tools = tools;
       e.readOnly = group.tools.filter((t) => !t.write).length;
       e.detail = `${info.serverName ?? 'server'}${info.serverVersion ? ` ${info.serverVersion}` : ''}`;
+      // What this connection turned out to speak and to support.
+      e.era = info.era;
+      e.protocolVersion = info.protocolVersion;
+      e.extensions = supportedExtensions(info.era, ext, info.extensions);
       const unknown = unknownReadOnly(e.spec, tools);
       e.unknownReadOnly = unknown.length ? unknown : undefined;
       changed({ kind: 'connected', name: e.name, tools: tools.length, ...(later ? {} : { first: true as const }) });
+      // The person asked for events and this server cannot serve them: the connection
+      // stays, its tools work, and the line is said once per connect.
+      if (ext.events && !e.extensions.includes('events'))
+        note(`${e.name}: events unavailable — ${info.era === 'legacy' ? 'the server is legacy' : `the server does not advertise ${EXT.events}`}`);
     } catch (err) {
       if (gen !== e.gen) return;
       // A server started as a command that did not make it through the handshake is
