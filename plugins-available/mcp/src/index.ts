@@ -36,7 +36,13 @@
 import { createMcpClient, resultText, type Fetcher, type McpClient, type McpTool } from './client.ts';
 import { createStdioClient } from './stdio.ts';
 import { mcpCommand } from './command.ts';
+import { EVENTS_BANNER, cleanExtensions, extensionWarnings, type Era, type ExtensionName } from './extensions.ts';
 import { createServerManager, realTimers, type RetrySchedule, type ServerManager, type ServerView, type Timers } from './servers.ts';
+
+// One subscription the person wrote on a server's `events` block: the rule key is the
+// trigger rule the event raises, `name` the server's event type and `arguments` what the
+// server's inputSchema takes.
+export type EventSpec = { name: string; arguments?: Record<string, unknown> };
 
 export type ServerSpec = {
   url?: string;
@@ -53,11 +59,25 @@ export type ServerSpec = {
   enabled?: boolean;
   timeoutMs?: number;
   connectTimeoutMs?: number;
+  events?: Record<string, EventSpec>;
 };
 // `unknownReadOnly` — names on the person's `readOnly` list this server does not offer.
 // Present only when there are some, and only for a server that answered: a server that
 // never connected has no tool list to check them against.
-export type ServerStatus = { name: string; ok: boolean; tools: number; detail: string; unknownReadOnly?: string[] };
+// `era`, `protocolVersion`, `extensions` and `skillCount` describe a connection that
+// answered; each is set only when it has a value, so a server that never connected
+// carries none of them.
+export type ServerStatus = {
+  name: string;
+  ok: boolean;
+  tools: number;
+  detail: string;
+  unknownReadOnly?: string[];
+  era?: Era;
+  protocolVersion?: string;
+  extensions?: ExtensionName[];
+  skillCount?: number;
+};
 
 // Said by the settings schema (`config set`) and, for a config.json written by hand, in
 // the log at start.
@@ -139,6 +159,46 @@ export function cleanCaps(spec: ServerSpec): ServerSpec {
   return clean;
 }
 
+// A rule name is a plain word — a config path segment, so `triggers.<rule>` reaches it.
+// The same rule the host applies (`src/assistant/triggers.ts`), restated here because a
+// plugin imports no host module.
+const RULE_NAME = /^[^./]+$/;
+
+// What is wrong with a server's `events` block, or [] when nothing is: a rule key that is
+// not a rule name, an entry that does not name the server's event type, arguments that
+// are not a record. One line each, in the voice of `capWarnings`.
+export function eventsWarnings(name: string, spec: ServerSpec): string[] {
+  if (spec.events === undefined) return [];
+  if (!isRecord(spec.events)) return [`${name}: "events" must be a record of rule names — nothing is subscribed`];
+  const lines: string[] = [];
+  for (const [rule, entry] of Object.entries(spec.events)) {
+    if (!RULE_NAME.test(rule)) {
+      lines.push(`${name}: "events.${rule}" is not a rule name — a plain word, no "." or "/" in it`);
+      continue;
+    }
+    if (!isRecord(entry) || typeof entry.name !== 'string' || !entry.name) {
+      lines.push(`${name}: "events.${rule}" must name the server's event type — the subscription is dropped`);
+      continue;
+    }
+    if (entry.arguments !== undefined && !isRecord(entry.arguments))
+      lines.push(`${name}: "events.${rule}.arguments" must be a record — the subscription is dropped`);
+  }
+  return lines;
+}
+
+// The spec with every subscription that names no event taken out — what is left is what
+// the plugin subscribes to. An `events` that is not a record of entries is dropped whole.
+export function cleanEvents(spec: ServerSpec): ServerSpec {
+  const clean: ServerSpec = { ...spec };
+  if (clean.events === undefined) return clean;
+  if (!isRecord(clean.events)) { delete clean.events; return clean; }
+  const kept = Object.entries(clean.events).filter(([rule, entry]) =>
+    RULE_NAME.test(rule) && isRecord(entry) && typeof entry.name === 'string' && entry.name !== ''
+    && (entry.arguments === undefined || isRecord(entry.arguments)));
+  clean.events = Object.fromEntries(kept) as Record<string, EventSpec>;
+  return clean;
+}
+
 const expand = (s: string, env: Record<string, string | undefined>) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => env[v] ?? '');
 const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_');
 
@@ -151,15 +211,20 @@ export function toolName(server: string, tool: string): string {
 
 export type ParsedServer = { name: string; spec: ServerSpec; warnings: string[] };
 
-// A spec as the plugin uses it: its caps are the positive integers it names, and
-// `warnings` says every cap that was dropped and what stands instead.
+// A spec as the plugin uses it: its caps are the positive integers it names, its events
+// the subscriptions that name an event, and `warnings` says every value that was dropped
+// and what stands instead.
 export function parseServers(raw: unknown): ParsedServer[] {
   if (!raw || typeof raw !== 'object') return [];
   return Object.entries(raw as Record<string, unknown>)
     // An entry that names no way to reach it is kept: `connectServers` says in the log
     // what is wrong with it, rather than the server silently never appearing.
     .filter(([, v]) => v && typeof v === 'object' && (v as ServerSpec).enabled !== false)
-    .map(([name, v]) => ({ name, spec: cleanCaps(v as ServerSpec), warnings: capWarnings(name, v as ServerSpec) }));
+    .map(([name, v]) => ({
+      name,
+      spec: cleanEvents(cleanCaps(v as ServerSpec)),
+      warnings: [...capWarnings(name, v as ServerSpec), ...eventsWarnings(name, v as ServerSpec)],
+    }));
 }
 
 // What the model reads: a result framed as data from the server, whole. The cut is the
@@ -318,8 +383,22 @@ export function configSchema(z: any) {
     enabled: z.boolean().optional(),
     timeoutMs: z.number().int().positive().optional(),
     connectTimeoutMs: z.number().int().positive().optional(),
+    // What the person subscribes to on this server: the rule the event raises, the
+    // server's event type and its arguments. A rule name is one path segment, so
+    // `triggers.<rule>` reaches it; the key schema refuses a dot or a slash.
+    events: z.record(z.string().regex(RULE_NAME), z.object({
+      name: z.string().min(1),
+      arguments: z.record(z.string(), z.unknown()).optional(),
+    })).optional(),
   }).refine(hasOneTransport, { message: ONE_TRANSPORT });
-  return z.object({ servers: z.record(z.string(), server).optional() }).optional();
+  // The person's own choice of the extensions the client offers; an absent key is its
+  // default (skills and tasks on, events off).
+  const extensions = z.object({
+    skills: z.object({ enabled: z.boolean().optional() }).optional(),
+    tasks: z.object({ enabled: z.boolean().optional() }).optional(),
+    events: z.object({ enabled: z.boolean().optional() }).optional(),
+  }).optional();
+  return z.object({ servers: z.record(z.string(), server).optional(), extensions }).optional();
 }
 
 // Every configured server, a disabled one too — `/mcp` lists it, and `enable` needs it.
@@ -327,15 +406,32 @@ export function allServers(raw: unknown): ParsedServer[] {
   if (!raw || typeof raw !== 'object') return [];
   return Object.entries(raw as Record<string, unknown>)
     .filter(([, v]) => v && typeof v === 'object')
-    .map(([name, v]) => ({ name, spec: cleanCaps(v as ServerSpec), warnings: capWarnings(name, v as ServerSpec) }));
+    .map(([name, v]) => ({
+      name,
+      spec: cleanEvents(cleanCaps(v as ServerSpec)),
+      warnings: [...capWarnings(name, v as ServerSpec), ...eventsWarnings(name, v as ServerSpec)],
+    }));
 }
 
 // How long until a time, said in whole seconds (`12 s`).
 export const inSeconds = (at: number, now: number) => `${Math.max(0, Math.ceil((at - now) / 1000))} s`;
 
+// The extensions a connection supports, named after the version: `skills` with the count
+// of what the server lists, `events` marked Beta because it is. `lead` is the caller's
+// own separator, so each line keeps one family — the log's `, `, the row's ` · ` — and
+// the list's own ` · ` stands inside. Empty when no extension is supported.
+export function extensionsSuffix(v: Pick<ServerView, 'extensions' | 'skillCount'>, lead = ', '): string {
+  const on = v.extensions ?? [];
+  const parts = (['skills', 'tasks', 'events'] as const)
+    .filter((name) => on.includes(name))
+    .map((name) => (name === 'skills' ? `skills ${v.skillCount ?? 0}` : name === 'events' ? 'events (beta)' : 'tasks'));
+  return parts.length ? `${lead}${parts.join(' · ')}` : '';
+}
+
 // A server's line in the log: what it answered, or why not and what happens next.
 export function statusLine(v: ServerView, now: number): string {
-  if (v.state === 'connected') return `${v.name}: ${v.detail ?? 'server'}, ${v.tools.length} tools`;
+  if (v.state === 'connected')
+    return `${v.name}: ${v.detail ?? 'server'}, ${v.tools.length} tools${v.protocolVersion ? `, ${v.protocolVersion}` : ''}${extensionsSuffix(v)}`;
   if (v.state === 'disabled') return `${v.name}: disabled`;
   if (v.state === 'connecting') return `${v.name}: connecting…`;
   return `${v.name}: not connected — ${v.reason ?? 'no answer'}${v.nextAt !== undefined ? ` · retrying in ${inSeconds(v.nextAt, now)}` : ''}`;
@@ -368,6 +464,10 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
   // an enable reads them again, so a setting changed since start applies to that attempt.
   const configured = () => allServers((config?.plugins as Record<string, { servers?: unknown }> | undefined)?.mcp?.servers);
   const servers = configured();
+  // The person's choice of the extensions the client offers, read once at build as the
+  // servers are.
+  const rawExtensions = (config?.plugins as { mcp?: { extensions?: unknown } } | undefined)?.mcp?.extensions;
+  const ext = cleanExtensions(rawExtensions);
   // The fetch of the moment the plugin was built — a later replacement of the global
   // (a test's scripted model is one) must not take the servers' traffic.
   const fetchAtBuild = globalThis.fetch.bind(globalThis);
@@ -397,6 +497,7 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
     fetch: (u, i) => fetchAtBuild(u, i),
     schedule: retry,
     timers: clock,
+    extensions: ext,
     // A restart or an enable declares the server's tools again, so it reads the entry
     // as the config has it now — a cap set since start applies then, as the docs say.
     reread: (name) => {
@@ -435,6 +536,9 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
   if (!exitHooked) { exitHooked = true; process.once('exit', stopManagers); }
   // A cap that names no cap is said once, at start, where the person can see it.
   for (const { warnings } of servers) for (const line of warnings) log(line);
+  // The person's extension settings, and the Beta notice when they asked for events.
+  for (const line of extensionWarnings(rawExtensions)) log(line);
+  if (ext.events) for (const line of EVENTS_BANNER.split('\n')) log(line);
   // A server turned off in the config is never tried; the log says so once.
   for (const v of manager.list()) if (v.state === 'disabled') log(statusLine(v, clock.now()));
   const built = make('mcp', {

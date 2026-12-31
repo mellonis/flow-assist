@@ -21,6 +21,7 @@
 
 import { McpError, createMcpClient as createHttp, type Fetcher, type McpClient, type McpTool } from './client.ts';
 import { createStdioClient } from './stdio.ts';
+import type { Era, ExtensionName, McpExtensions } from './extensions.ts';
 import { inSeconds, specProblem, toolGroup, unknownReadOnly, type ServerSpec } from './index.ts';
 
 export type ServerState = 'connecting' | 'connected' | 'failed' | 'disabled';
@@ -65,6 +66,13 @@ export type ServerView = {
   // The server's own name and version, once it answered.
   detail?: string;
   unknownReadOnly?: string[];
+  // What the connection speaks and what it supports, once it answered: the era, the
+  // protocol version it settled on, the extensions both sides declared, and how many
+  // skills its last listing held. Each is set only when it has a value.
+  era?: Era;
+  protocolVersion?: string;
+  extensions?: ExtensionName[];
+  skillCount?: number;
 };
 
 type Entry = ServerView & {
@@ -94,6 +102,12 @@ export type ManagerDeps = {
   env?: Record<string, string | undefined>;
   schedule?: RetrySchedule;
   timers?: Timers;
+  // Which extensions the client offers its servers; the clean defaults
+  // (`DEFAULT_EXTENSIONS`) when absent.
+  extensions?: McpExtensions;
+  // The manager's own lines: the plugin hands in its `log`, so every line goes through
+  // one prefix and one place.
+  onLog?: (line: string) => void;
   // Something changed that the tool index or the list shows.
   onChange?: (event?: ServerEvent) => void;
   // The server's entry as the plugin's config has it NOW. `restart` and `enable` read

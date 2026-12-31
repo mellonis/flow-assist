@@ -166,6 +166,30 @@ describe('the settings', () => {
     expect(s.unwrap().shape.servers.unwrap().valueType.shape.command).toBeDefined();
   });
 
+  // The extensions the client offers are the person's choice, and so is what the
+  // client subscribes to on a server: a rule name is one path segment (`triggers.<rule>`),
+  // the event type is the server's own, the arguments the server's inputSchema.
+  test('the extensions and a server\'s events block are checked by the schema', async () => {
+    const s = await schema();
+    expect(s.safeParse({ extensions: { events: { enabled: true } } }).success).toBe(true);
+    expect(s.safeParse({ extensions: { skills: { enabled: false }, tasks: {} } }).success).toBe(true);
+    expect(s.safeParse({ extensions: { skills: { enabled: 'yes' } } }).success).toBe(false);
+    expect(s.safeParse({ extensions: { events: { enabled: 1 } } }).success).toBe(false);
+    expect(s.safeParse({ servers: { tracker: { url: 'http://x', events: { issue_updated: { name: 'issue.updated', arguments: { repo: 'flow-assist' } } } } } }).success).toBe(true);
+    expect(s.safeParse({ servers: { tracker: { url: 'http://x', events: { issue_updated: { name: 'issue.updated' } } } } }).success).toBe(true);
+    for (const bad of [
+      { servers: { tracker: { url: 'http://x', events: { 'a.b': { name: 'x' } } } } },
+      { servers: { tracker: { url: 'http://x', events: { 'a/b': { name: 'x' } } } } },
+      { servers: { tracker: { url: 'http://x', events: { bare: {} } } } },
+      { servers: { tracker: { url: 'http://x', events: { ok: { name: 'n', arguments: [] } } } } },
+      { servers: { tracker: { url: 'http://x', events: { ok: { name: '' } } } } },
+    ]) expect(s.safeParse(bad).success).toBe(false);
+    // `config set` walks into a server's events through the schema: the record's entry
+    // shape stays reachable.
+    expect(s.unwrap().shape.servers.unwrap().valueType.shape.events.unwrap().valueType.shape.name).toBeDefined();
+    expect(s.unwrap().shape.servers.unwrap().valueType.shape.events.unwrap().valueType.shape.arguments).toBeDefined();
+  });
+
   test('a config.json written by hand is checked too: the log says what is wrong', async () => {
     const { groups, status } = await connectServers(parseServers({ both: { url: 'http://x', command: 'x' }, neither: { trusted: true } }));
     expect(groups).toEqual([]);

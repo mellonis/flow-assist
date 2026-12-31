@@ -2,7 +2,9 @@
 // the model gets, what is asked about. No network.
 import { describe, expect, test } from 'bun:test';
 import { McpError, PROTOCOL_VERSION, createMcpClient, resultText, type Fetcher } from '../client.ts';
-import { buildMcpPlugin, connectServers, parseServers, specProblem, toolGroup, toolName, unknownReadOnly } from '../index.ts';
+import { EVENTS_BANNER } from '../extensions.ts';
+import { allServers, buildMcpPlugin, connectServers, extensionsSuffix, parseServers, specProblem, statusLine, toolGroup, toolName, unknownReadOnly } from '../index.ts';
+import type { ServerView } from '../servers.ts';
 
 type Call = { url: string; headers: Record<string, string>; body: any };
 
@@ -281,6 +283,82 @@ describe('the tool group', () => {
   });
 });
 
+// What the person subscribed to on a server: a rule name is one path segment, an entry
+// names the server's event type and its arguments. A hand-written config.json is checked
+// as the schema checks it — the bad entry dropped, the server still connecting.
+describe('a server\'s events block', () => {
+  test('a rule key that is not a rule name and an entry with no name are said, and dropped; the valid entry stays', () => {
+    const [t] = parseServers({ t: { url: 'u', events: { 'a.b': { name: 'x' }, ok: { name: 'n' }, bare: {} } } });
+    expect(t!.warnings).toEqual([
+      't: "events.a.b" is not a rule name — a plain word, no "." or "/" in it',
+      't: "events.bare" must name the server\'s event type — the subscription is dropped',
+    ]);
+    expect(t!.spec.events).toEqual({ ok: { name: 'n' } });
+  });
+
+  test('a slash in the rule key is refused as a dot is', () => {
+    const [t] = parseServers({ t: { url: 'u', events: { 'a/b': { name: 'x' } } } });
+    expect(t!.warnings).toEqual(['t: "events.a/b" is not a rule name — a plain word, no "." or "/" in it']);
+    expect(t!.spec.events).toEqual({});
+  });
+
+  test('arguments that are not a record are said, and the entry is dropped alone', () => {
+    const [t] = parseServers({ t: { url: 'u', events: { bad: { name: 'n', arguments: [1] }, good: { name: 'g', arguments: { repo: 'flow-assist' } } } } });
+    expect(t!.warnings).toEqual(['t: "events.bad.arguments" must be a record — the subscription is dropped']);
+    expect(t!.spec.events).toEqual({ good: { name: 'g', arguments: { repo: 'flow-assist' } } });
+  });
+
+  test('an events block that is not a record of entries is refused whole; a valid one is kept as written', () => {
+    const [bad] = parseServers({ t: { url: 'u', events: [] } });
+    expect(bad!.warnings).toEqual(['t: "events" must be a record of rule names — nothing is subscribed']);
+    expect('events' in bad!.spec).toBe(false);
+
+    const [good] = parseServers({ tracker: { url: 'u', events: { issue_updated: { name: 'issue.updated', arguments: { repo: 'flow-assist' } } } } });
+    expect(good!.warnings).toEqual([]);
+    expect(good!.spec.events).toEqual({ issue_updated: { name: 'issue.updated', arguments: { repo: 'flow-assist' } } });
+  });
+
+  // `/mcp` and `enable` read every configured server, a disabled one too.
+  test('allServers warns and cleans the events block as parseServers does', () => {
+    const [t] = allServers({ t: { url: 'u', enabled: false, events: { 'a.b': { name: 'x' }, ok: { name: 'n' } } } });
+    expect(t!.warnings).toEqual(['t: "events.a.b" is not a rule name — a plain word, no "." or "/" in it']);
+    expect(t!.spec.events).toEqual({ ok: { name: 'n' } });
+  });
+});
+
+// A server's line in the log: the version it speaks and the extensions it supports,
+// each named, `skills` with its count and `events` marked Beta.
+describe('the server\'s line', () => {
+  const tool = { name: 'get_file_text' };
+  const view = (over: Partial<ServerView>): ServerView => ({
+    name: 'webstorm', transport: 'http', state: 'connected', tools: [tool, tool], readOnly: 0, detail: 'WebStorm 2026.2', ...over,
+  });
+
+  test('the four connected forms: plain, legacy, modern with no extension, modern with every extension', () => {
+    expect(statusLine(view({}), 0)).toBe('webstorm: WebStorm 2026.2, 2 tools');
+    expect(statusLine(view({ era: 'legacy', protocolVersion: '2025-06-18' }), 0)).toBe('webstorm: WebStorm 2026.2, 2 tools, 2025-06-18');
+    expect(statusLine(view({ era: 'modern', protocolVersion: '2026-07-28' }), 0)).toBe('webstorm: WebStorm 2026.2, 2 tools, 2026-07-28');
+    expect(statusLine(view({ era: 'modern', protocolVersion: '2026-07-28', extensions: ['skills', 'tasks', 'events'], skillCount: 3 }), 0))
+      .toBe('webstorm: WebStorm 2026.2, 2 tools, 2026-07-28, skills 3 · tasks · events (beta)');
+  });
+
+  test('one separator family: the version and the extension list join the line with commas', () => {
+    expect(statusLine(view({ protocolVersion: '2026-07-28', extensions: ['tasks'] }), 0)).toBe('webstorm: WebStorm 2026.2, 2 tools, 2026-07-28, tasks');
+  });
+
+  test('a failed server is said as before — no version, no extensions', () => {
+    expect(statusLine(view({ state: 'failed', reason: 'HTTP 502: gateway' }), 0)).toBe('webstorm: not connected — HTTP 502: gateway');
+  });
+
+  test('the suffix is empty with no extension, counts skills as 0 when unset, and marks events Beta', () => {
+    expect(extensionsSuffix({})).toBe('');
+    expect(extensionsSuffix({ extensions: [] })).toBe('');
+    expect(extensionsSuffix({ extensions: ['skills'] })).toBe(', skills 0');
+    expect(extensionsSuffix({ extensions: ['events'] })).toBe(', events (beta)');
+    expect(extensionsSuffix({ extensions: ['skills', 'tasks'], skillCount: 2 }, ' · ')).toBe(' · skills 2 · tasks');
+  });
+});
+
 describe('connecting', () => {
   test('${VAR} in the url and headers comes from the environment; a dead server is skipped, the rest connect', async () => {
     const good = fakeServer();
@@ -353,6 +431,28 @@ describe('connecting', () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  // The events extension is Beta and the person asked for it: they are told once at
+  // start, and a default config says nothing.
+  test('the events banner is said once at build with events on, and never with the default', async () => {
+    const linesAt = async (extensions?: unknown) => {
+      const config = { plugins: { mcp: { ...(extensions === undefined ? {} : { extensions }), servers: {} } } };
+      const shape = (await buildMcpPlugin({ make: (_n, s) => s, config })) as { setup: (api: unknown) => void; ready: Promise<unknown> };
+      await shape.ready;
+      const lines: string[] = [];
+      shape.setup({ ui: {}, host: { services: { pushLog: (m: string) => lines.push(m) } } });
+      return lines;
+    };
+    const banner = EVENTS_BANNER.split('\n').map((l) => `[mcp] ${l}`);
+    expect(await linesAt()).toEqual([]);
+    expect(await linesAt({})).toEqual([]);
+    expect(await linesAt({ skills: { enabled: false }, events: { enabled: false } })).toEqual([]);
+    expect(await linesAt({ events: { enabled: true } })).toEqual(banner);
+    expect(await linesAt({ skills: { enabled: 'yes' }, events: { enabled: true } })).toEqual([
+      '[mcp] extensions.skills.enabled is not a boolean — the default (true) applies',
+      ...banner,
+    ]);
   });
 
   test('no servers configured — a plugin with nothing to offer, and says why', async () => {

@@ -4,8 +4,9 @@
 // completed. The host's side is a fake that records what it was asked to set.
 import { describe, expect, test } from 'bun:test';
 import { PROTOCOL_VERSION, type Fetcher } from '../client.ts';
+import { listLine, serverRow } from '../command.ts';
 import { buildMcpPlugin } from '../index.ts';
-import type { Timers } from '../servers.ts';
+import type { ServerView, Timers } from '../servers.ts';
 
 function server(mode: { status: number | 'ok' }) {
   const fetch: Fetcher = async (_u, init) => {
@@ -214,5 +215,38 @@ describe('/mcp', () => {
     expect(b.cmd.complete(['disable']).map((v: { value: string }) => v.value)).toEqual(['ide', 'safari']);
     expect(b.cmd.complete(['disable', 'ide'])).toEqual(['--session']);
     expect(b.cmd.complete(['add'])).toEqual([]);
+  });
+});
+
+// A server's row, built by hand so each part of the detail line is pinned on its own:
+// what it speaks, and the extensions it supports, inside the row's own ` · ` family.
+describe('the server row', () => {
+  const view = (over: Partial<ServerView> = {}): ServerView => ({
+    name: 'ide', transport: 'http', state: 'connected', tools: [{ name: 'get_file_text' }, { name: 'replace_text' }], readOnly: 1, ...over,
+  });
+
+  test('a connection that says neither a version nor an extension reads as it always has', () => {
+    expect(serverRow(view(), 0).detail).toBe('http · connected · 2 tools · 1 read-only');
+    // The line the `:` toast says is `mcp: ` in front of this, as the boot test pins.
+    expect(listLine([view()], 0)).toBe('ide (http) connected · 2 tools');
+  });
+
+  test('a legacy connection names its protocol version after the read-only count', () => {
+    expect(serverRow(view({ era: 'legacy', protocolVersion: '2025-06-18' }), 0)).toEqual({
+      id: 'ide',
+      text: 'ide',
+      detail: 'http · connected · 2 tools · 1 read-only · 2025-06-18',
+      tone: 'ok',
+    });
+  });
+
+  test('a modern connection names its version and the extensions it supports, skills with its count', () => {
+    expect(serverRow(view({ era: 'modern', protocolVersion: '2026-07-28', extensions: ['skills', 'tasks'], skillCount: 3 }), 0).detail)
+      .toBe('http · connected · 2 tools · 1 read-only · 2026-07-28 · skills 3 · tasks');
+  });
+
+  test('events is marked Beta, and a supported extension with no use yet is still named', () => {
+    expect(serverRow(view({ protocolVersion: '2026-07-28', extensions: ['skills', 'events'] }), 0).detail)
+      .toBe('http · connected · 2 tools · 1 read-only · 2026-07-28 · skills 0 · events (beta)');
   });
 });

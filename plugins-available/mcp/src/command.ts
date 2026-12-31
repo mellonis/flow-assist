@@ -13,7 +13,7 @@
 // keeps no history.
 
 import type { ServerManager, ServerView } from './servers.ts';
-import { inSeconds, toolName, type ServerSpec } from './index.ts';
+import { extensionsSuffix, inSeconds, toolName, type ServerSpec } from './index.ts';
 
 type Services = {
   setConfig?: (key: string, value: unknown, opts?: { session?: boolean }) => { ok: boolean; error?: string; value?: unknown };
@@ -80,7 +80,9 @@ export function serverRow(v: ServerView, now: number) {
   return {
     id: v.name,
     text: v.name,
-    detail: `${v.transport} · ${stateText(v, now)}${readOnly}`,
+    // The version and the extensions a connection supports ride the same ` · ` family
+    // the rest of the row is built from.
+    detail: `${v.transport} · ${stateText(v, now)}${readOnly}${v.protocolVersion ? ` · ${v.protocolVersion}` : ''}${extensionsSuffix(v, ' · ')}`,
     ...(v.state === 'connected' ? { tone: 'ok' as const } : v.state === 'failed' ? { tone: 'error' as const } : {}),
   };
 }
