@@ -345,18 +345,22 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
   }
 
   // What a `tools/call` answer is: a task to poll to its end, an `input_required` refusal,
-  // or the CallToolResult itself. `resultType` is the modern era's; an answer without
-  // one comes back as it is.
+  // or the CallToolResult itself. `resultType` belongs to the modern era; on legacy the
+  // answer comes back as it is, whatever fields it carries.
   async function answered(raw: unknown): Promise<McpCallResult> {
     const r = isRecord(raw) ? raw : {};
-    if (r.resultType === 'input_required') throw new McpError(TOOL_NEEDS_INPUT, { rpc: true });
-    if (r.resultType === 'task') return pollTask(raw as TaskInfo);
+    if (era === 'modern' && r.resultType === 'input_required') throw new McpError(TOOL_NEEDS_INPUT, { rpc: true });
+    if (era === 'modern' && r.resultType === 'task') return pollTask(raw as TaskInfo);
     return (raw ?? {}) as McpCallResult;
   }
 
   // Polls a task inside the call that started it, until the task ends or the call's own
-  // budget (`callTimeoutMs`) runs out. Every wait goes through the injected timers.
+  // budget (`callTimeoutMs`) runs out. Every wait goes through the injected timers, and
+  // no request is given more time than the budget has left: the poll overshoots its
+  // deadline by nothing but the last `tasks/cancel` (bounded to 5 s).
   async function pollTask(start: TaskInfo): Promise<McpCallResult> {
+    const taskId = (start as { taskId?: unknown }).taskId;
+    if (typeof taskId !== 'string' || !taskId) throw new McpError('the task answer named no task id', { rpc: true });
     const deadline = timers.now() + callTimeoutMs;
     let interval = pollInterval(start.pollIntervalMs);
     let waitMs = Math.max(0, Math.min(interval, deadline - timers.now()));
@@ -364,23 +368,24 @@ export function createProtocol(transport: McpTransport, opts: ProtocolOptions, o
     // `tasks/cancel` is a mention, not a promise: the answer to the model is the budget
     // or the input_required refusal, never the cancel's own words.
     const cancel = async () => {
-      try { await request('tasks/cancel', { taskId: start.taskId }, callTimeoutMs); } catch { /* gone */ }
+      try { await request('tasks/cancel', { taskId }, Math.min(callTimeoutMs, 5_000)); } catch { /* gone */ }
     };
     const overBudget = async (): Promise<never> => {
       await cancel();
-      throw new McpError(taskStillWorking(start.taskId, Math.round(callTimeoutMs / 1000)));
+      throw new McpError(taskStillWorking(taskId, Math.round(callTimeoutMs / 1000)));
     };
     for (;;) {
       if (waitMs > 0) await wait(waitMs);
       if (timers.now() >= deadline) return overBudget();
-      const answer = (await request('tasks/get', { taskId: start.taskId }, callTimeoutMs)) as TaskInfo | undefined;
+      // The check above leaves a positive remainder for the request.
+      const answer = (await request('tasks/get', { taskId }, Math.min(callTimeoutMs, deadline - timers.now()))) as TaskInfo | undefined;
       const status = answer?.status;
       if (status === 'completed') return (answer?.result ?? {}) as McpCallResult;
       if (status === 'failed') throw new McpError(taskFailed(answer ?? {}));
       if (status === 'cancelled') throw new McpError(TASK_CANCELLED);
       if (status === 'input_required') {
         await cancel();
-        throw new McpError(taskNeedsInput(start.taskId));
+        throw new McpError(taskNeedsInput(taskId));
       }
       // `working`, or a status this client does not know: re-read the interval and wait.
       interval = pollInterval(answer?.pollIntervalMs);

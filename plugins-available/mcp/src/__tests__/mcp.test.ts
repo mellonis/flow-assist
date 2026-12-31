@@ -1,7 +1,7 @@
 // The MCP plugin against a fake Streamable HTTP server: what goes over the wire, what
 // the model gets, what is asked about. No network.
 import { describe, expect, test } from 'bun:test';
-import { McpError, PROTOCOL_VERSION, createMcpClient, mcpName, resultText, type Fetcher } from '../client.ts';
+import { McpError, PROTOCOL_VERSION, createMcpClient, createProtocol, mcpName, resultText, type Fetcher, type McpTransport } from '../client.ts';
 import { EVENTS_BANNER, EXT, PROTOCOL_MODERN } from '../extensions.ts';
 import { allServers, buildMcpPlugin, connectServers, extensionsSuffix, parseServers, specProblem, statusLine, toolGroup, toolName, unknownReadOnly } from '../index.ts';
 import type { ServerView } from '../servers.ts';
@@ -949,6 +949,29 @@ describe('the tasks extension', () => {
     if (out.ok) throw new Error('expected the call to fail');
     return out.error as Error;
   };
+  // A protocol over a transport that records every request's timeout: a modern server
+  // that answers `tools/call` with a task and `tasks/get` with `working` at the interval
+  // given. `taskId` may be anything, so a bad answer can be pinned.
+  function spyProtocol(opts: { timeoutMs?: number; pollIntervalMs: number; taskId?: unknown }) {
+    const seen: Array<{ method: string; timeoutMs: number }> = [];
+    const taskId = opts.taskId ?? 'T-1';
+    const transport: McpTransport = {
+      async send(message, _expectResponse, timeoutMs) {
+        seen.push({ method: message.method, timeoutMs });
+        const reply = (result: unknown) => ({ jsonrpc: '2.0', id: message.id, result });
+        if (message.method === 'server/discover') return reply({ supportedVersions: [PROTOCOL_MODERN], capabilities: { tools: {} } });
+        if (message.method === 'tools/call') return reply({ resultType: 'task', taskId, status: 'working', pollIntervalMs: opts.pollIntervalMs });
+        if (message.method === 'tasks/get') return reply({ taskId, status: 'working', pollIntervalMs: opts.pollIntervalMs });
+        if (message.method === 'tasks/cancel') return reply({});
+        return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } };
+      },
+      close() {},
+    };
+    const t = fakeTimers();
+    const p = createProtocol(transport, { ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), timers: t.timers });
+    const timeouts = (method: string) => seen.filter((x) => x.method === method).map((x) => x.timeoutMs);
+    return { p, t, timeouts };
+  }
 
   test('a task is polled on the injected clock at the 1 s floor and its completed result is the call\'s result', async () => {
     const t = fakeTimers();
@@ -1108,5 +1131,80 @@ describe('the tasks extension', () => {
       expect(methods(s, 'tasks/get')).toEqual([]);
       expect(methods(s, 'tasks/cancel')).toEqual([]);
     }
+  });
+
+  test('a legacy result carrying a resultType field comes back as it is: the field belongs to the modern era', async () => {
+    for (const raw of [{ resultType: 'input_required' }, { resultType: 'task', taskId: 'T-1', status: 'working', pollIntervalMs: 1 }]) {
+      const s = fakeServer({ callResult: raw });
+      const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch });
+      await c.connect();
+      expect(await c.callTool('replace_text', {}) as unknown).toEqual(raw);
+      expect(methods(s, 'tasks/get')).toEqual([]);
+      expect(methods(s, 'tasks/cancel')).toEqual([]);
+    }
+  });
+
+  test('a task answer that names no task id is refused before any poll', async () => {
+    for (const taskId of [7, '', null]) {
+      const t = fakeTimers();
+      const s = fakeServer({ discover: 'modern', task: { resultType: 'task', taskId, status: 'working', pollIntervalMs: 1 } });
+      const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timers: t.timers });
+      await c.connect();
+      const err = errorOf(await outcome(c.callTool('replace_text', {})));
+      expect(err).toBeInstanceOf(McpError);
+      expect(err.message).toBe('the task answer named no task id');
+      expect((err as McpError).rpc).toBe(true);
+      expect(methods(s, 'tasks/get')).toEqual([]);
+      expect(methods(s, 'tasks/cancel')).toEqual([]);
+      expect(t.count()).toBe(0);
+    }
+  });
+
+  test('a tasks/get never gets more time than the budget left on the call', async () => {
+    const { p, t, timeouts } = spyProtocol({ timeoutMs: 5000, pollIntervalMs: 1500 });
+    await p.connect();
+    const call = outcome(p.callTool('replace_text', {}));
+    await t.advance(0);
+    await t.advance(1500); // 3500 ms of budget left
+    await t.advance(1500); // 2000 ms left
+    await t.advance(1500); // 500 ms left
+    await t.advance(500);  // the deadline
+    const err = errorOf(await call);
+    expect(timeouts('tasks/get')).toEqual([3500, 2000, 500]);
+    expect(err.message).toBe('the task T-1 was still working after 5 s — cancellation requested');
+    expect(timeouts('tasks/cancel')).toEqual([5000]);
+    expect(t.count()).toBe(0);
+  });
+
+  test('tasks/cancel is bounded to 5 s even when the call\'s budget is longer', async () => {
+    const { p, t, timeouts } = spyProtocol({ pollIntervalMs: 60_000 });
+    await p.connect();
+    const call = outcome(p.callTool('replace_text', {}));
+    await t.advance(0);
+    expect(t.delays()).toEqual([60_000]);
+    await t.advance(60_000);
+    const err = errorOf(await call);
+    expect(err.message).toBe('the task T-1 was still working after 60 s — cancellation requested');
+    expect(timeouts('tasks/get')).toEqual([]);
+    expect(timeouts('tasks/cancel')).toEqual([5000]);
+    expect(t.count()).toBe(0);
+  });
+
+  test('a pollIntervalMs longer than the budget waits only what is left and ends at the deadline', async () => {
+    const t = fakeTimers();
+    const s = fakeServer({ discover: 'modern', task: taskCall({ pollIntervalMs: 60_000 }) });
+    const c = createMcpClient({ url: 'http://x/stream', fetch: s.fetch, timeoutMs: 2000, timers: t.timers });
+    await c.connect();
+    const call = outcome(c.callTool('replace_text', {}));
+    await t.advance(0);
+    // The 60 s interval is cut to the budget's 2 s.
+    expect(t.delays()).toEqual([2000]);
+    await t.advance(2000);
+    const err = errorOf(await call);
+    expect(err.message).toBe('the task T-1 was still working after 2 s — cancellation requested');
+    // The deadline falls before the first wait ends, so no poll goes out.
+    expect(methods(s, 'tasks/get')).toEqual([]);
+    expect(methods(s, 'tasks/cancel').length).toBe(1);
+    expect(t.count()).toBe(0);
   });
 });
