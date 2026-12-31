@@ -269,6 +269,7 @@ const SLEEP_DEBT: Record<string, { sleeps: number; why: string }> = {
   'src/assistant/__tests__/conversation-state.test.ts': { sleeps: 5, why: 'the state settles — asserts after' },
   'src/assistant/__tests__/conversation-turn.test.ts': { sleeps: 4, why: 'the turn settles — asserts after' },
   'src/assistant/__tests__/interactive.test.ts': { sleeps: 1, why: "the signal hold's own clock — its assert is the failing end" },
+  'src/assistant/__tests__/memory-telemetry.test.ts': { sleeps: 3, why: 'the 15 ms interval tick and an absence window after stop on a real clock, and a zero-delay yield poll while the gc runs — the asserts after are the ends' },
   'src/assistant/__tests__/registry-slots.test.ts': { sleeps: 3, why: 'zero-delay yield polls that give up INTO an assert (the queue move), never into green' },
   'src/assistant/__tests__/shell-job.test.ts': { sleeps: 4, why: 'the SIGTERM grace (a real 2 s) and process settles beside until (the bounded probe its callers assert)' },
   'src/assistant/__tests__/shell.test.ts': { sleeps: 1, why: 'the bounded probe until its callers assert' },

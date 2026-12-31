@@ -11,7 +11,7 @@ import { agentTrustPath, recordSkillLoad, skillTrusted } from '../assistant/agen
 import { loadSkillFresh } from '../assistant/skill-file.ts';
 import { hostStateDir } from '../config/load.ts';
 import { HOST_API } from '../version.ts';
-import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
+import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type RecordedRequest } from './helpers/scripted';
 
 const made: string[] = [];
 afterEach(() => {
@@ -81,8 +81,13 @@ test('the /skill list reads the daemon\'s answer, and flips to trusted after the
   expect(fresh.ok && skillTrusted(fresh.skill)).toBe(false);
   await ui.press('y');
   await settleUntil(() => model.requests.length === 1);
-  expect(firstUser(model.requests[0]!)).toContain('[The skill «proj»');
-  expect(firstUser(model.requests[0]!)).toContain('PROJ-STEPS go');
+  // The trust record lands before the flow sends: `proj` joins the skills the model may
+  // load, and that change of the frozen list is one note ahead of the skill's own
+  // message — both in the request the yes started.
+  const body = (req: RecordedRequest) => JSON.stringify(req.messages);
+  expect(body(model.requests[0]!)).toContain('The skills list changed — new: proj — Ships the project');
+  expect(body(model.requests[0]!)).toContain('[The skill «proj»');
+  expect(body(model.requests[0]!)).toContain('PROJ-STEPS go');
   await settleUntil(() => fresh.ok && skillTrusted(fresh.skill));
   // And the next list flips it to trusted — no restart, no menu re-open.
   await ask(ui, '/skill');
@@ -94,7 +99,7 @@ test('the /skill list reads the daemon\'s answer, and flips to trusted after the
   world.down = true;
   await ask(ui, '/skill proj');
   await settleUntil(() => model.requests.length === 2);
-  expect(firstUser(model.requests[1]!)).toContain('PROJ-STEPS go');
+  expect(body(model.requests[1]!)).toContain('PROJ-STEPS go');
   await ask(ui, '/new');
   await settle(6);
   await ask(ui, '/skill');

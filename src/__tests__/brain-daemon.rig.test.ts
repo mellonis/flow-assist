@@ -668,7 +668,7 @@ test('shellEnv is the one read of the brain\'s world: its cwd and whole environm
   expect(world.env.HOME).toBe(process.env.HOME ?? '');
   expect(world.env.PATH).toBe(process.env.PATH ?? '');
   // The engine read still carries the directory and the walk — no environment anywhere near it.
-  expect(Object.keys(await client.engine('desk')).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
+  expect(Object.keys(await client.engine('desk')).sort()).toEqual(['autoHeld', 'autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
 });
 
 test('an interactive run is the brain\'s busy window: start holds it, abort lets it go once', async () => {
