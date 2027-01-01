@@ -3,6 +3,38 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## Unreleased
+
+A scope owns its skills: naming one brings the `skill` tool, and the skills index names only
+what the scope named. `HOST_API` stays 4, `WIRE_V` stays 2.
+
+- **A scope that names skills carries the `skill` tool.** Resolving a scope whose chain names
+  a `skills-list:` name, or whose `skills:` mode is `preload` or `listed`, adds `skill` to
+  its resolved `tools` — the file does not write it there. A scope that named a skill could
+  not load it before: the allow-list left the tool out, so the host withheld the index and
+  the start only noted «its tools leave out the skill tool». `exclude: skill` (or `!skill`
+  in a chain with `global`) still removes it, `skills: none` carries none, and a scope with
+  no tools stays without any.
+- **A scope's skills index is the scope's own.** When the scope names skills, the index in
+  the system prompt lists those skills only (by the ids `skills-list:` writes), and the
+  "skills list changed" note speaks of the same set — never every skill the host holds. A
+  scope that names none shows the whole index, as an unscoped run does.
+- **The standing prompt says edits go through write tools, not shell commands.** An edit
+  made with `run_command` (a `sed -i`, a python heredoc, `cat >`) leaves no diff in the
+  chat: a write tool reports what it changed (`ctx.reportChange`, the diff block the chat
+  keeps) and a command reports only its exit code and output. The rule (`EDIT_TOOL_RULE`)
+  rides the chat's base (`baseStatic`) and the worker's / subagent's prompt alike, so a
+  narrow scope's allow-list does not take it away; `run_command` still runs a writing user
+  command — nothing is refused.
+- **The prompt says: never wait on a background shell with a foreground `sleep`.** `run_command`'s
+  description and `docs/usage.md` («Commands that run on: background shells») say a `sleep N`, a
+  loop of `shell_output` reads or any polling call is a whole turn spent on doing nothing — the
+  model ends the turn and lets the shell-end message start the next one, and a real time bound
+  is a second background shell.
+- Docs: `docs/usage.md` («Scopes», «Skills mode», «Shell commands»), `docs/plugins.md` (a
+  plugin's scope with `skills-list:`), and `plugins-available/ops`'s `agent-authoring`
+  skill.
+
 ## 0.4.3 — 2026-12-31
 
 A run's task is its first message — never part of the system prompt — and a preloaded skill

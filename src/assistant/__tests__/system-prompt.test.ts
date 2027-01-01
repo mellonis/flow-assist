@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { STOPPED_TURN, baseStatic, failedTurn, joinSystem, memoryBlock, planBlock, roundCapTurn, summaryBlock, systemParts } from '../system-prompt.ts';
+import { EDIT_TOOL_RULE, STOPPED_TURN, baseStatic, failedTurn, joinSystem, memoryBlock, planBlock, roundCapTurn, summaryBlock, systemParts } from '../system-prompt.ts';
+import { subagentPrompt, workerPrompt } from '../conversation-turn.ts';
 
 const fact = (id: string, over: Record<string, unknown> = {}) => ({ id, name: id, description: `about ${id}`, type: 'note', text: `the ${id}`, mtimeMs: 0, ...over }) as never;
 
@@ -34,6 +35,19 @@ test('the claims clamps name the scenario and the verdict', () => {
   const s = baseStatic({});
   expect(s).toContain('A claim about what the UI does names the ui-frames scenario that shows it, and stands on an --expect run of that scenario.');
   expect(s).toContain('Call the whole task done, ready or fixed only behind a named reviewer\'s verdict; with none, say what was done and what remains — "claimed, not verified".');
+});
+
+test('the standing prompt says a change goes through a write tool, never a shell command that rewrites the file', () => {
+  const s = baseStatic({});
+  expect(s).toContain(EDIT_TOOL_RULE);
+  expect(s).toContain('never through a shell command that rewrites the file');
+  expect(s).toContain('write_file, edit_file, workspace_write');
+  expect(s).toContain('shown to the person as a diff in the chat');
+  // The worker's and a subagent's standing prompt carry it too — not the chat's alone.
+  expect(workerPrompt()).toContain(EDIT_TOOL_RULE);
+  expect(subagentPrompt()).toContain(EDIT_TOOL_RULE);
+  // The language anchor stays after the rule, so the anchor is still the first line.
+  expect(s.indexOf('Always respond in English')).toBeLessThan(s.indexOf(EDIT_TOOL_RULE));
 });
 
 test('empty parts are left out and the order is base, screens, memory, project, plan, children, summary', () => {

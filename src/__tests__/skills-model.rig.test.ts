@@ -362,6 +362,35 @@ test('a second distinct change is one more note, and each change gets one', asyn
   expect(rig.sent(2).filter((m) => String(m.content).includes('The skills list changed —'))).toHaveLength(2);
 });
 
+test('a scope that names skills lists those alone, and its change note speaks of the same set', async () => {
+  const { model, rig } = rigOf();
+  person('notes', 'takes notes');
+  person('other', 'other words');
+  // The scope names one skill: the index is that skill, never the host's whole list.
+  rig.conv.scope = { ...GLOBAL_SCOPE, name: 'lens', preload: ['notes'] };
+  model.script([{ text: 'one' }], [{ text: 'two' }], [{ text: 'three' }], [{ text: 'four' }]);
+  await rig.conv.send('go');
+  await rig.idle();
+  expect(systemOf(model.requests[0]!)).toContain('notes — takes notes');
+  expect(systemOf(model.requests[0]!)).not.toContain('other — other words');
+  // A skill outside the scope recorded later is not the scope's list changing: no note.
+  person('extra', 'extra words');
+  await rig.conv.send('again');
+  await rig.idle();
+  expect(rig.sent(1).some((m) => String(m.content).includes('The skills list changed —'))).toBe(false);
+  expect(systemOf(model.requests[1]!)).not.toContain('extra — extra words');
+  // The skill the scope names changes: a note, naming that skill.
+  const dir = path.dirname(write(path.join(hostStateDir(), 'skills', 'notes', 'SKILL.md'), doc('takes notes, amended')));
+  record(dir);
+  await rig.conv.send('once more');
+  await rig.idle();
+  const notes = rig.sent(2).filter((m) => String(m.content).includes('The skills list changed —')).map((m) => String(m.content));
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toContain('The skills list changed — changed: notes — takes notes, amended');
+  expect(notes[0]).not.toContain('extra');
+  expect(notes[0]).not.toContain('other');
+});
+
 test('an automatic compaction re-takes the baseline, so a skill recorded mid-session is in the new list', async () => {
   const WINDOW = 20_000;
   const { model, rig } = rigOf('session', { contextWindow: WINDOW, autoCompact: { threshold: 0.5 } });

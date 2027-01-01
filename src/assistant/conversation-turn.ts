@@ -26,7 +26,7 @@ import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
 import { capReasoning } from './reasoning-cap.js';
-import { STOPPED_TURN, budgetNudge, budgetTurn, childrenBlock, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts, thinkLoopTurn } from './system-prompt.js';
+import { EDIT_TOOL_RULE, STOPPED_TURN, budgetNudge, budgetTurn, childrenBlock, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts, thinkLoopTurn } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
 import { chatToolDefs, chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
@@ -299,6 +299,14 @@ function scopePreloadText(c: Conversation, names: readonly PreloadName[], found:
   return loaded.ok ? loaded.text : `(skills not preloaded — ${loaded.message})`;
 }
 
+// The skill ids a scope names in its `skills-list:`, or null when it names none: a scope
+// that names its skills is the list the run may load, so the index and its change note
+// speak of those alone. A scope that names none leaves the whole index, as an unscoped run has.
+function scopedSkillIds(c: Conversation): readonly string[] | null {
+  const names = c.scope?.preload ?? [];
+  return names.length ? names : null;
+}
+
 // The skills the model may load, listed for every kind that has the core tools, and after
 // the list the framed bodies of the skills the run preloads (`c.preloadText` for a child,
 // the scope's `skills-list:` resolved for a session). The block is frozen at the
@@ -313,10 +321,11 @@ export function skillsNowOf(c: Conversation): string {
   try {
     const found = skillsFinderOf(c)();
     const trusted = trustedSkillsNow();
-    const list = skillsLoadable(c) ? skillsBlock(found, trusted) : '';
+    const only = scopedSkillIds(c);
+    const list = skillsLoadable(c) ? skillsBlock(found, trusted, only ?? undefined) : '';
     const preload = c.preloadText || scopePreloadText(c, names, found);
     const block = [list, preload].filter(Boolean).join('\n\n');
-    c.skillsList = { block, noted: skillsSetOf(found, trusted) };
+    c.skillsList = { block, noted: skillsSetOf(found, trusted, only ?? undefined) };
     c.persist();
     return block;
   } catch { return ''; }
@@ -336,8 +345,10 @@ export function noteSkillsChange(c: Conversation): void {
   let found: FoundSkills;
   try { found = skillsFinderOf(c)(); } catch { return; }
   const trusted = trustedSkillsNow();
-  const noted = skillsSetOf(found, trusted);
-  const now = found.skills.filter(trusted).map((s) => ({ id: s.id, hash: s.hash, description: s.description }));
+  const only = scopedSkillIds(c);
+  const noted = skillsSetOf(found, trusted, only ?? undefined);
+  const inScope = (id: string): boolean => !only || only.includes(id);
+  const now = found.skills.filter(trusted).filter((s) => inScope(s.id)).map((s) => ({ id: s.id, hash: s.hash, description: s.description }));
   const text = skillsChangeNote(c.skillsList.noted, now);
   if (!text) return;
   c.skillsList.noted = noted;
@@ -479,8 +490,9 @@ export const FRAME_NOTE = 'Text inside a <child-result …>, <child-question …
 // The standing rules of a background worker's system prompt. The task is NOT part of it —
 // it is the child's first message (`Task: …` for a task, `The person's task: …` for a
 // subagent): a system prompt carrying the task differs on every run of the same agent, so
-// no provider's prefix cache would ever be reused.
-const WORKER_PROMPT = 'You are a background worker. Complete the task below autonomously using the available tools, then return ONLY a concise result (a few sentences). Do not wait for the user — act. Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result. Only when the work cannot go on without an answer, ask the conversation that started you ONE question with `ask_parent` and wait for it; a `no answer` reply means: proceed on your best assumption and name it. You may spawn a follow-up `subagent` task if the work needs a further step (e.g. "build, then fix and rebuild on failure"), but keep the chain at most ONE level and only if it is genuinely needed. IMPORTANT: if the task asks for the current time, date, weekday, or a relative duration, you MUST call the `datetime` tool to get it (never answer from memory — it will be stale).\n\n';
+// no provider's prefix cache would ever be reused. The edit-tool rule rides beside the
+// worker's own rules, as it rides the chat's base.
+const WORKER_PROMPT = 'You are a background worker. Complete the task below autonomously using the available tools, then return ONLY a concise result (a few sentences). Do not wait for the user — act. Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result. Only when the work cannot go on without an answer, ask the conversation that started you ONE question with `ask_parent` and wait for it; a `no answer` reply means: proceed on your best assumption and name it. You may spawn a follow-up `subagent` task if the work needs a further step (e.g. "build, then fix and rebuild on failure"), but keep the chain at most ONE level and only if it is genuinely needed. IMPORTANT: if the task asks for the current time, date, weekday, or a relative duration, you MUST call the `datetime` tool to get it (never answer from memory — it will be stale).\n\n' + EDIT_TOOL_RULE;
 export function workerPrompt(): string {
   return WORKER_PROMPT;
 }

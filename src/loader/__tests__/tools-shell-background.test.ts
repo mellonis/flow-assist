@@ -321,6 +321,10 @@ test('the description says when to use background and when not', () => {
   expect(d).toContain('while your turn still runs, it reaches you at your next step; it usually starts your next turn when you are idle (unless the person turned that off with ai.backgroundFollowUp)');
   expect(d).toContain('In the main chat, and in a subagent the person started, the end comes to you by itself');
   expect(d).toContain('do not call shell_output in a loop to wait for it');
+  // A foreground sleep is the same waste as a polling loop: a whole turn per wake.
+  expect(d).toContain('Never wait for a background shell with a foreground `sleep N`');
+  expect(d).toContain('end the turn and let the shell-end message start the next one');
+  expect(d).toContain('start a second background shell for the wait, never a foreground sleep');
   expect(d).toContain('Running as a task, or as a subagent the model started, nothing wakes you and your shells end with your run: run a command whose result you need in the foreground');
 });
 
