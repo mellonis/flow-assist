@@ -3,6 +3,32 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
+## 0.4.5 — 2027-01-01
+
+`datetime` answers the calendar, not only the clock: the date a name stands for, each with its weekday.
+
+- **`datetime` resolves a named date and always says its weekday.** A model does not reliably
+  count the calendar — in a real session GigaChat-3-Ultra called Sunday 3 January 2027 a
+  Saturday twice, and the plainlog scope moved a task onto the wrong day — so the tool it
+  already calls now takes `date` (`YYYY-MM-DD`), `relative` (`today`, `tomorrow`, `yesterday`,
+  `in 3 days`, `2 weeks ago`, `+3d`, `-1w`, `in 2 hours`), `weekday` (a name, with optional
+  `onOrAfter`), `week` (`this`/`next`/`last`/`YYYY-Www`), `month` (`YYYY-MM`), `time` (`HH:MM`
+  with a date or relative day — the local time and the UTC instant), `diff` (`[a, b]`) and
+  `until` beside `zone`. Every answer echoes the request beside the date it resolved to and
+  carries the weekday (`date 2027-01-03 → 2027-01-03 Sunday (in 2 days)`); with no such
+  argument it answers the clock as before. `datetime` is read-only and stays in `core`;
+  `HOST_API` stays 4.
+- The arithmetic is Temporal's (`src/loader/datetime-tool.ts`) — `PlainDate` for a calendar
+  day, `Instant`/`ZonedDateTime` for a clock — so ISO weeks, month lengths and DST come
+  from it. Bun carries Temporal as a runtime global; `tsconfig.json`'s lib adds
+  `ESNext.Temporal` for its types.
+- **TypeScript 7.1.2** (from 7.0.2); the typecheck is clean on the bump.
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.4.5` publishes
+  first, `@flow-assist/remote@0.4.5` second — remote pins the vocabulary package exactly.
+  The GitHub release carries the four cross-compiled binaries and the bundled plugins'
+  tarballs; bundled plugins gitlab, mcp, ops and repo ship 0.4.5. `@flow-assist/wire` is not
+  published.
+
 ## 0.4.4 — 2027-01-01
 
 A scope owns its skills: naming one brings the `skill` tool, and the skills index names only

@@ -18,7 +18,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 ## Stack
 
-- TypeScript **7.0.2** (native `tsc`), module `NodeNext`, target `ES2022`,
+- TypeScript **7.1.2** (native `tsc`), module `NodeNext`, target `ES2022`,
   `strict`. Bun **1.4.x** — `bun run`, `bun test`; the TUI runs as
   `bun src/cli.ts`.
 - A `bun build --compile` binary works **when plugins are shipped BUILT**.
