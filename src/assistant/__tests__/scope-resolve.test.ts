@@ -90,7 +90,8 @@ test('order of includes changes nothing for tools/drop and everything for skills
   expect(a.ok && b.ok).toBe(true);
   if (!a.ok || !b.ok) return;
   expect(sorted(a.scope.tools)).toEqual(sorted(b.scope.tools));
-  expect(sorted(a.scope.tools)).toEqual(['read_file', 'todo']);
+  // The mode is listed or preload, so the skill tool rides with the listed tools.
+  expect(sorted(a.scope.tools)).toEqual(['read_file', 'skill', 'todo']);
   expect(sorted(a.scope.drop)).toEqual(sorted(b.scope.drop));
   expect(sorted(a.scope.drop)).toEqual(['agents-md', 'memory']);
   expect([a.scope.skills, a.scope.model, a.scope.auto]).toEqual(['preload', 'deep', 'all']);
@@ -120,7 +121,7 @@ test('the include chain is walked depth-first, the file itself last', () => {
   if (!r.ok) return;
   expect(r.scope.model).toBe('fast'); // a after c
   expect(r.scope.skills).toBe('listed'); // only c states one
-  expect(r.scope.tools).toEqual(['todo']); // b's own, unioned
+  expect(r.scope.tools).toEqual(['todo', 'skill']); // b's own, unioned, and the skill tool for the listed mode
 });
 
 test('include bare: every part dropped, no tool, skills none', () => {
@@ -128,7 +129,7 @@ test('include bare: every part dropped, no tool, skills none', () => {
   const r = resolveScope('only', f);
   expect(r.ok).toBe(true);
   if (!r.ok) return;
-  expect(r.scope.tools).toEqual(['todo']);
+  expect(r.scope.tools).toEqual(['todo', 'skill']);
   expect(r.scope.skills).toBe('listed');
   expect(sorted(r.scope.drop)).toEqual(sorted(BARE_SCOPE.drop));
 });
@@ -167,14 +168,14 @@ test('a plugin scope is included as <plugin>/<name>', () => {
   const r = resolveScope('top', f);
   expect(r.ok).toBe(true);
   if (!r.ok) return;
-  expect(r.scope.tools).toEqual(['read_file']);
+  expect(r.scope.tools).toEqual(['read_file', 'skill']);
   expect(r.scope.skills).toBe('listed');
   expect(r.scope.drop).toEqual(['memory']);
   const direct = resolveScope('tk/base', f);
   expect(direct.ok).toBe(true);
   if (!direct.ok) return;
   expect(direct.scope.name).toBe('tk/base');
-  expect(direct.scope.tools).toEqual(['read_file']);
+  expect(direct.scope.tools).toEqual(['read_file', 'skill']);
 });
 
 test('a shadowed scope is never resolved by its plain name', () => {
@@ -215,7 +216,32 @@ test('include: bare with skills: preload and skills-list: preloads the names', (
   if (!r.ok) return;
   expect(r.scope.skills).toBe('preload');
   expect(r.scope.preload).toEqual(['x/y']);
-  expect(r.scope.tools).toEqual([]);
+  expect(r.scope.tools).toEqual(['skill']);
+});
+
+test('naming a skill brings the skill tool, and an exclude: skill takes it back out', () => {
+  // skills-list alone derives preload and carries the tool the skill is loaded with.
+  const listed = resolveScope('s', found(scope('s', '---\ntools: read_file\nskills-list: plainlog/plainlog\n---\n')));
+  expect(listed.ok).toBe(true);
+  if (!listed.ok) return;
+  expect(listed.scope.skills).toBe('preload');
+  expect(listed.scope.tools).toEqual(['read_file', 'skill']);
+  // An explicit removal still wins.
+  const excluded = resolveScope('s', found(scope('s', '---\ntools: read_file\nskills-list: plainlog/plainlog\nexclude: skill\n---\n')));
+  expect(excluded.ok).toBe(true);
+  if (!excluded.ok) return;
+  expect(excluded.scope.tools).toEqual(['read_file']);
+  expect(excluded.scope.preload).toEqual(['plainlog/plainlog']);
+  // A wildcard chain keeps the tool unless it is removed, and the removal is its own entry.
+  const wild = resolveScope('w', found(scope('w', '---\ninclude: global\nexclude: skill\n---\n')));
+  expect(wild.ok).toBe(true);
+  if (!wild.ok) return;
+  expect(wild.scope.tools).toEqual([ALL_TOOLS, '!skill']);
+  // A scope that names no skills has no skill tool.
+  const plain = resolveScope('p', found(scope('p', '---\ntools: read_file\n---\n')));
+  expect(plain.ok).toBe(true);
+  if (!plain.ok) return;
+  expect(plain.scope.tools).toEqual(['read_file']);
 });
 
 test('skills-list unions along the chain: includes first, then own, each name once', () => {

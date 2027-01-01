@@ -69,6 +69,11 @@ scope's `skills-list` is the key that names skills
   only, the slash required. A start that names a missing, ambiguous or untrusted
   skill fails and nothing starts
   («§ Skills» — «§ Agent files and skills», «§ Scopes» — «§ The file»).
+- **A scope that names skills brings the `skill` tool by itself** — `tools:` does
+  not need to write it — and the run's skills index then names those skills only,
+  not every skill the host holds. `exclude: skill` (or `!skill` with `*`) takes
+  the tool away, `skills: none` carries none
+  («§ Scopes» — «§ Skills mode», «§ Scopes» — «§ Include, exclude and the two built-ins»).
 - **`model:` on an agent file is a role** (`fast`, `deep`), never a model id; a
   scope's `model:` is a model ref — a class or `<provider>/<id>` — and stands in
   place of the file's («§ Agent files» — «§ Which model it runs»,

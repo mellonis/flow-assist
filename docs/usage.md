@@ -887,8 +887,8 @@ by the scope's skills mode: under `preload` the scope's `skills-list:` bodies ar
 into the session's own system prompt at its first request — the same framing an agent's
 start makes — and the start's note says `skills … preloaded` (a subagent or task the
 session starts gets the skill the same way, in its own system prompt, never twice); under
-`listed` only the index lists them (the scope's `tools` must keep `skill`, and the start's
-note says so when it does not). The lens cannot change while the
+`listed` only the index lists them (a scope that names skills carries the `skill` tool by
+itself; a scope that excludes the tool starts with a note saying so). The lens cannot change while the
 session lives: a different lens is a new session — `/clear` in a scoped session keeps the
 same lens, `/new` opens an ordinary one. While the lens is in force the chat's hint row
 carries `scope <name>` beside the mode. The session's own turns and everything it starts
@@ -902,6 +902,8 @@ The keys a scope states:
   sees them by: `read_file`, `todo`, or a clash-qualified `notes:card` — never a group id,
   never a slash. Nothing else is offered: no `core` group for its own sake, no `tools_load`
   unless the list names it, and a call to any other tool answers `Unknown tool: <name>`.
+  A scope that names skills carries the `skill` tool beside what `tools` lists, without
+  writing it there (see Skills mode).
 - `skills` is the mode the run's skills arrive in: `none`, `listed` or `preload` (see Skills
   mode, below).
 - `skills-list` names the skills the scope preloads, comma-separated, each `<plugin>/<name>`
@@ -909,9 +911,11 @@ The keys a scope states:
   belongs in the agent file's `skills:`). The names union along the include chain and are
   preloaded under the `preload` mode — into the run's system prompt, for a child and for a
   session started under the scope; under `none` or `listed` they are kept but not preloaded,
-  and the start notes that they were ignored (naming an allow-list that leaves out
-  `skill`). `skills-list:` alone implies `preload`; `skills: none` or `skills: listed`
-  beside it in one file is an error.
+  and the start notes that the index lists them (or, when the tool was excluded, that the
+  allow-list leaves out `skill`). `skills-list:` alone implies `preload`; `skills: none` or `skills: listed`
+  beside it in one file is an error. A scope that names skills is also the run's skills
+  index: the list in the system prompt names those skills only, never every skill the host
+  holds (see Skills mode).
 - `drop` names the prompt parts the run is not given: `agents-md` (the project's
   instructions), `memory` (the memory block), `agents-list` (the agent files the assistant
   may start), `children` (what runs below the conversation), `summary` (the compacted
@@ -986,6 +990,12 @@ the mode a `skills-list:` implies — `include: bare` states `skills: none`, so 
 includes `bare` and wants its list preloaded states `skills: preload` beside it. A cycle in
 `include` is an error naming the chain (`include cycle: a → b → a`).
 
+A chain that names skills — a `skills-list:` name, or a `preload` / `listed` mode — carries
+the `skill` tool in its resolved `tools` whether or not the file writes it there: a scope
+that named a skill it may not load would be a scope with a hole in it. An `exclude: skill`
+(or `!skill` in a chain that includes `global`) takes the tool back out; `skills: none`
+carries no skill tool at all, and a scope with no tools stays with none.
+
 Two scopes are built in:
 
 - **`global`** is the whole lens: every tool, `skills: preload`, nothing dropped.
@@ -1010,12 +1020,17 @@ line on a scope that includes `global` joins that every-tool set rather than nar
   is the run's first message, never part of it. A chain that names skills and states no
   `skills:` resolves to `preload`.
 - Under `none` or `listed` a scope's `skills-list:` names are not preloaded and the start
-  notes that the list was ignored (naming an allow-list that leaves out `skill`): the scope
-  still says what it would carry.
-- A scope whose resolved `tools` list leaves `skill` out — a plain list without it, or `*`
-  with `!skill` (or `exclude:`) — states no index at all, and gets no "skills list changed"
-  note either: the model cannot load a skill it has no tool for. A preloaded skill is still
-  in the system prompt.
+  notes that the list was ignored — the index lists them, or the allow-list leaves out
+  `skill` when the tool was excluded: the scope still says what it would carry.
+- The index a scope shows is the scope's own. When the scope names skills (its
+  `skills-list:` is not empty), the list in the system prompt names those skills only, and
+  the "skills list changed" note speaks of the same set; a scope that names none shows the
+  whole index, as an unscoped run does.
+- A scope whose resolved `tools` list leaves `skill` out — the tool excluded (`exclude:
+  skill`, or `!skill` with `*`) — states no index at all, and gets no "skills list changed"
+  note either: the model cannot load a skill it has no tool for. A scope that names skills
+  carries the tool by itself, so only an explicit `exclude:` leaves it out. A preloaded
+  skill is still in the system prompt.
 
 ### The model a scope names
 
@@ -1727,6 +1742,13 @@ exactly as the tool returned it, never cut — so it can count, search or save d
 already has without typing it out again; the confirmation says where the stdin comes
 from (`stdin: result of search (call_3)`).
 
+The assistant is told to change a file through a tool that writes it (`write_file`,
+`edit_file`, `workspace_write`, a plugin's own write tool) and never through a command that
+rewrites the file (`sed -i`, a python heredoc, `cat >`, `tee`): a write tool reports what it
+changed and the chat draws that diff under the step, while a command reports only its exit
+code and output — an edit made that way leaves no diff in the conversation. The shell stays
+for running things (builds, tests, git). A command that writes a file is not refused.
+
 ### Commands that run on: background shells
 
 A command that does not end by itself — a dev server, a watcher, `tail -f` — would
@@ -1793,6 +1815,12 @@ so it reports without waiting for you. It does that only when
 
 `config set ai.backgroundFollowUp false` turns every such wake off: the ends then land as rows and
 are read with your next message.
+
+The assistant is told never to wait on a background shell with a foreground `sleep N`, a loop
+of `shell_output` reads or any other polling call — each one is a whole turn spent on doing
+nothing: it ends the turn and lets the shell-end message start the next one. When a time bound
+is genuinely needed, it starts a second background shell for the wait, never a foreground
+`sleep`.
 
 The toast says when the assistant was woken, and by which shell. A subagent's shell reports to
 that subagent. One that stays (one you started) is woken by it on the same terms as a session,

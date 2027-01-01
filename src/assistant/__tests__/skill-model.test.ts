@@ -74,6 +74,18 @@ test('with none to offer the block is empty', () => {
   expect(skillsBlock({ skills: [fake('a', 'x')] }, () => false)).toBe('');
 });
 
+test('a narrowed block lists only the ids it names, and is empty when none of them is there', () => {
+  const found = { skills: [fake('alpha', 'first'), fake('beta', 'second'), fake('gamma', 'third')] };
+  const block = skillsBlock(found, () => true, ['beta']);
+  expect(block).toContain('\nbeta — second');
+  expect(block).not.toContain('alpha');
+  expect(block).not.toContain('gamma');
+  // A named skill nobody offers is not an error — the block simply has nothing to list.
+  expect(skillsBlock(found, () => true, ['absent'])).toBe('');
+  // The trusted filter still applies on top of the narrowing.
+  expect(skillsBlock(found, (s) => s.name !== 'beta', ['beta'])).toBe('');
+});
+
 test('thirty are listed and the rest are counted', () => {
   const skills = Array.from({ length: 34 }, (_, i) => fake(`s${String(i).padStart(2, '0')}`, 'd'));
   const lines = skillsBlock({ skills }, () => true).split('\n');
@@ -101,6 +113,8 @@ test('a description is one line of at most 200 characters, controls gone', () =>
 test('skillsSetOf maps the trusted skills to their hashes, the same filter the block lists by', () => {
   const found = { skills: [fake('alpha', 'a', { hash: 'h1' }), fake('hidden', 'b', { hash: 'h2' }), fake('zeta', 'c', { hash: 'h3' })] };
   expect(skillsSetOf(found, (s) => s.name !== 'hidden')).toEqual({ alpha: 'h1', zeta: 'h3' });
+  // Narrowed to the ids the block names, so a change note speaks of the same set.
+  expect(skillsSetOf(found, (s) => s.name !== 'hidden', ['zeta'])).toEqual({ zeta: 'h3' });
 });
 
 test('the change note is empty when the set and its hashes are the same', () => {

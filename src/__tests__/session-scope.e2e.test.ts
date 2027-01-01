@@ -33,9 +33,10 @@ async function chat(plugins: Record<string, Record<string, unknown>> = {}) {
   const available = path.join(root, 'plugins-available');
   const enabled = path.join(root, 'plugins-enabled');
   const plug = path.join(available, 'painter');
-  writeFile(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'painter', version: '1.0.0', hostApi: HOST_API, skills: ['skills/fix-flap'] }));
+  writeFile(path.join(plug, 'manifest.json'), JSON.stringify({ name: 'painter', version: '1.0.0', hostApi: HOST_API, skills: ['skills/fix-flap', 'skills/hang-shelf'] }));
   writeFile(path.join(plug, 'index.ts'), "export default ({ make }) => make('painter', {});\n");
   writeFile(path.join(plug, 'skills', 'fix-flap', 'SKILL.md'), '---\ndescription: when the flap must be fixed\n---\nFix the flap.\n');
+  writeFile(path.join(plug, 'skills', 'hang-shelf', 'SKILL.md'), '---\ndescription: when the shelf must hang\n---\nHang the shelf.\n');
   fs.mkdirSync(enabled, { recursive: true });
   fs.symlinkSync(plug, path.join(enabled, 'painter'));
   const model = new ScriptedModel();
@@ -183,12 +184,12 @@ test('a scope with skills: preload preloads its skills-list into the session pro
   ui.app.unmount();
 });
 
-test('a scope whose mode lists skills needs the skill tool in its allow-list, and says so when it is missing', async () => {
+test('a scope that excludes the skill tool carries none and says the allow-list left it out', async () => {
   const { root, model, ui } = await chat();
   // `skills: listed` beside a `skills-list:` in one file is a contradiction — the mode
   // comes from a scope that includes the file naming the skill.
   writeFile(path.join(root, '.flow-assist', 'scopes', 'with-list.md'), scopeDoc('With a list', 'skills-list: painter/fix-flap\n'));
-  writeFile(path.join(root, '.flow-assist', 'scopes', 'listed.md'), scopeDoc('Listed', 'include: with-list\nskills: listed\ntools: web_fetch\n'));
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'listed.md'), scopeDoc('Listed', 'include: with-list\nskills: listed\ntools: web_fetch\nexclude: skill\n'));
   model.script([{ text: 'answer' }]);
   await ask(ui, '/new @@listed');
   await settleUntil(() => frameOf(ui).includes('leave out the skill tool'), 300);
@@ -198,6 +199,26 @@ test('a scope whose mode lists skills needs the skill tool in its allow-list, an
   // No skill tool, no index — the model is never told of a list it cannot reach.
   expect(toolNames(model.requests.at(-1)!)).toEqual(['web_fetch']);
   expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain('painter/fix-flap');
+  ui.app.unmount();
+});
+
+test('a scope that names a skill carries the skill tool without listing it, and its index names only that skill', async () => {
+  const { root, model, ui } = await chat();
+  // No `skill` in `tools:` — a scope that names a skill reaches the tool by naming it.
+  writeFile(path.join(root, '.flow-assist', 'scopes', 'journal.md'), scopeDoc('The journal', 'tools: web_fetch\nskills-list: painter/fix-flap\n'));
+  model.script([{ text: 'answer' }]);
+  await ask(ui, '/new @@journal');
+  await settleUntil(() => frameOf(ui).includes('preloaded'), 300);
+  expect(frameOf(ui)).toContain('scope journal: skills painter/fix-flap preloaded');
+  await ask(ui, 'what does the skill say');
+  await settleUntil(() => model.requests.length >= 1 && firstUser(model.requests.at(-1)!).includes('what does the skill say'));
+  const req = model.requests.at(-1)!;
+  expect(toolNames(req).sort()).toEqual(['skill', 'web_fetch']);
+  const prompt = JSON.stringify(req.messages);
+  // The index lists the skill the scope named — not the other skill the host holds.
+  expect(prompt).toContain('painter/fix-flap — when the flap must be fixed');
+  expect(prompt).not.toContain('painter/hang-shelf');
+  expect(prompt).toContain('Fix the flap.');
   ui.app.unmount();
 });
 
@@ -214,5 +235,7 @@ test('a scope with skills: listed and the skill tool keeps the index only — no
   const prompt = JSON.stringify(model.requests.at(-1)!.messages);
   expect(prompt).toContain('painter/fix-flap — when the flap must be fixed');
   expect(prompt).not.toContain('Fix the flap.');
+  // The scope names one skill, so the index names that one — not every skill the host holds.
+  expect(prompt).not.toContain('painter/hang-shelf');
   ui.app.unmount();
 });

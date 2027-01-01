@@ -722,6 +722,9 @@ test('a scope whose allow-list leaves out the skill tool states no skills index 
   const w = scopeWorld();
   const without = await scopedChild(w, { scope: scopeOf({ name: 'no-skill-tool', tools: ['todo'] }) });
   expect(without.system).not.toContain(MARKERS.skills);
+  // A narrow allow-list changes the tools, never the standing rules: the edit-tool rule
+  // is in the prompt whatever the scope offers.
+  expect(without.system).toContain('never through a shell command that rewrites the file');
   expect(without.allowTools).toEqual(['todo']);
   // The allow-list naming the skill tool keeps the index, whatever the mode.
   const withTool = await scopedChild(w, { scope: scopeOf({ name: 'with-skill-tool', tools: ['todo', SKILL_TOOL] }) });

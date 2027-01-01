@@ -62,7 +62,8 @@ test('a brain-only plugin the person trusts is offered to the client finders, at
   const found = findScopes({ config: {}, cwd: null, plugins: brainOnlyPluginsOf(w.enabledDir, skip), personDir: path.join(w.root, 'no-scopes') });
   expect(found.scopes.map((s) => s.id)).toEqual(['journal/base']);
   const resolved = resolveScope('journal/base', found);
-  expect(resolved.ok && resolved.scope.tools).toEqual(['plainlog_day']);
+  // The scope names a skill, so the skill tool rides beside its own list.
+  expect(resolved.ok && resolved.scope.tools).toEqual(['plainlog_day', 'skill']);
   // The scope's skills mode and dropped prompt parts resolve as the daemon resolves them.
   if (resolved.ok) {
     expect(resolved.scope.skills).toBe('preload');
