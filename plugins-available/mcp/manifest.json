@@ -1,6 +1,6 @@
 {
   "name": "mcp",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "hostApi": 4,
   "description": "MCP servers — their tools, as the assistant's tools",
   "tools": ["mcp"],

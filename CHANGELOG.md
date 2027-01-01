@@ -3,7 +3,7 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.4.5 — 2027-01-01
 
 `datetime` answers the calendar, not only the clock: the date a name stands for, each with its weekday.
 
@@ -22,6 +22,12 @@ What each version of flow-assist brought, newest first. The version is the one i
   day, `Instant`/`ZonedDateTime` for a clock — so ISO weeks, month lengths and DST come
   from it. Bun carries Temporal as a runtime global; `tsconfig.json`'s lib adds
   `ESNext.Temporal` for its types.
+- **TypeScript 7.1.2** (from 7.0.2); the typecheck is clean on the bump.
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.4.5` publishes
+  first, `@flow-assist/remote@0.4.5` second — remote pins the vocabulary package exactly.
+  The GitHub release carries the four cross-compiled binaries and the bundled plugins'
+  tarballs; bundled plugins gitlab, mcp, ops and repo ship 0.4.5. `@flow-assist/wire` is not
+  published.
 
 ## 0.4.4 — 2027-01-01
 
