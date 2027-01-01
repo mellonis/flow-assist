@@ -27,6 +27,7 @@ import { SKILL_FILE_MAX_CHARS, skillToolResult } from '../assistant/skill-model.
 import { SKILL_TOOL } from '../assistant/skill-file.js';
 import type { FoundSkills } from '../assistant/skill-find.js';
 import { absentGroupsNote } from '../assistant/agent-start.js';
+import { answerDatetime, DATETIME_DESCRIPTION, DATETIME_PARAMETERS, type DatetimeQuery } from './datetime-tool.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
 import type { ChildSlots } from '../assistant/registry.js';
 import { resolveIdentityToken } from '../runtime/plugin-identity.js';
@@ -203,34 +204,6 @@ function memoryScopes(config: Record<string, unknown>, ctx: CoreCtx) {
   return { project, dir, facts };
 }
 const asMemory = (f: Fact) => ({ id: f.id, text: f.text, ts: f.mtimeMs });
-
-// Renders the current date/time in a given IANA zone (default: the host local
-// zone), plus epoch seconds and the UTC ISO timestamp. Lets the LLM answer
-// time-sensitive questions — LLMs do not reliably know "now". An invalid zone
-// returns a friendly error instead of throwing (the tool must never crash).
-function describeDatetime(zone: string): string {
-  const now = new Date();
-  let parts: Record<string, string>;
-  try {
-    parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hour12: false, weekday: 'long', timeZoneName: 'longOffset',
-    }).formatToParts(now).reduce((m, p) => {
-      if (p.type !== 'literal') m[p.type] = p.value;
-      return m;
-    }, {} as Record<string, string>);
-  } catch {
-    return `Invalid timezone '${zone}' — use an IANA name like 'Europe/Moscow' or 'UTC'.`;
-  }
-  return [
-    `timezone: ${zone} (${parts.timeZoneName})`,
-    `epoch: ${Math.floor(now.getTime() / 1000)}`,
-    `iso-utc: ${now.toISOString()}`,
-    `local: ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} (${parts.weekday})`,
-  ].join('\n');
-}
 
 // Duration-word → milliseconds map for the `remind` tool's `in` argument.
 const DURATION_MS: Record<string, number> = {
@@ -496,8 +469,8 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'datetime',
-        description: 'The CURRENT date and time (LLMs do not reliably know "now"). Read-only, no side effects. Call this before answering anything time-sensitive — today\'s date, what weekday it is, deadlines, relative dates, schedules, "how long since/as of when". Returns the timezone, epoch seconds, UTC ISO timestamp and the set local clock time. Optional `zone`: an IANA timezone (e.g. "Europe/Moscow", "UTC") to report that zone\'s time instead of the host local one.',
-        parameters: { type: 'object', properties: { zone: { type: 'string', description: 'Optional IANA timezone (e.g. "Europe/Moscow", "UTC") — default: the host local timezone.' } }, required: [] },
+        description: DATETIME_DESCRIPTION,
+        parameters: DATETIME_PARAMETERS,
       },
     },
     {
@@ -890,10 +863,9 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         return configSetDone(a.key, res.value, a.scope, res.restart);
       }
       case 'datetime': {
-        // Current date/time in the requested zone (or the host local one). LLMs
-        // do not reliably know "now", so this grounds time-sensitive answers.
-        const zone = String(args.zone ?? '').trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
-        return describeDatetime(zone);
+        // The clock now, or the date a name stands for — LLMs do not reliably
+        // know "now" and mis-count the calendar, so every answer is resolved here.
+        return answerDatetime(args as DatetimeQuery);
       }
       case 'remind': {
         // A timed reminder: parse the delay, then delegate to the host's
