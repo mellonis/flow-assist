@@ -26,7 +26,8 @@
 // `tools` encodes the tool set of the run: tool names as the model sees them (bare, or
 // `plugin:name`), `*` for every tool (what `global` allows), and `!<name>` for a tool
 // removed from that every-tool set by the chain's `exclude`. A list without `*` is exactly
-// its names; an empty list allows no tool.
+// its names — plus the skill tool when the chain names skills (`finalize`); an empty list
+// allows no tool.
 //
 // `preload` is the skill names the chain's `skills-list:` states, unioned. `skills` is the
 // mode the run reads them under: a `skills:` stated anywhere in the chain wins; with none
@@ -37,6 +38,7 @@ import type { AgentAuto } from './agent-file.js';
 import type { TaskWrites } from './conversation-types.js';
 import { DROP_PARTS, type DropPart, type Scope, type SkillsMode } from './scope-file.js';
 import { resolveScopeName, type FoundScopes } from './scope-find.js';
+import { SKILL_TOOL } from './skill-file.js';
 
 // The marker in `ResolvedScope.tools` standing for every tool.
 export const ALL_TOOLS = '*';
@@ -189,19 +191,25 @@ function walk(id: string, found: FoundScopes, seen: readonly string[]): { ok: tr
 }
 
 // The state as a ResolvedScope: a field no scope in the chain states takes bare's value.
+// A chain that names skills — a `skills-list:` name, or a `preload` / `listed` mode — carries
+// the skill tool beside the tools it lists: a scope that named a skill it may not load would
+// be a scope with a hole in it. An `exclude:` of the tool still takes it away.
 function finalize(name: string, st: State): ResolvedScope {
   applyExclude(st);
+  const skills = st.skills ?? (st.preload.length ? 'preload' : BARE_SCOPE.skills);
+  const namesSkills = skills === 'preload' || skills === 'listed';
   const tools: string[] = [];
   if (st.all) {
     tools.push(ALL_TOOLS);
     for (const n of st.not) if (!st.names.includes(n)) tools.push(`!${n}`);
   } else {
     for (const n of st.names) add(tools, n);
+    if (namesSkills && !st.excludes.includes(SKILL_TOOL)) add(tools, SKILL_TOOL);
   }
   return {
     name,
     tools,
-    skills: st.skills ?? (st.preload.length ? 'preload' : BARE_SCOPE.skills),
+    skills,
     preload: [...st.preload],
     drop: st.drop ?? [...DROP_PARTS],
     ...(st.model !== undefined ? { model: st.model } : {}),

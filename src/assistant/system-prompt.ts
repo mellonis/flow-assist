@@ -107,8 +107,17 @@ export function baseStatic(config: Record<string, unknown>): string {
   // Write-language directive: what is written or persisted follows the language of the
   // reply.
   const writeLangDirective = `When you write or persist content — memory, config set/unset, fs, or any write tool — write in the language you are responding in.`;
-  return [directive, identity, writeLangDirective].filter(Boolean).join('\n\n');
+  return [directive, identity, writeLangDirective, EDIT_TOOL_RULE].filter(Boolean).join('\n\n');
 }
+
+// How a change to a file is made: through a tool that writes it, never through a shell
+// command that rewrites it. A write tool reports what it changed and the chat draws that
+// report as a diff; a command reports only its exit code and its output, so an edit made
+// through the shell lands with nothing on screen showing it. It rides the standing prompt
+// of every kind (the chat's base and the worker's prompt) rather than the shell tool's own
+// description: a scope or a loaded group picks the tools differently, and the rule holds
+// wherever both a shell and a write tool are offered.
+export const EDIT_TOOL_RULE = `Changing a file goes through a tool that writes it — write_file, edit_file, workspace_write, a plugin's own write tool — never through a shell command that rewrites the file (sed -i, a python heredoc, cat >, tee, …): a write tool's change is shown to the person as a diff in the chat, a command's is not, so a file edited that way changes with nothing on screen showing it. The shell is for running things — builds, tests, git. Where a script really is the way to change many files at once, its result is still reported as a change, never left as one opaque command.`;
 
 // The language anchor alone, for a prompt that is not the chat's whole base.
 export function languageDirective(): string {

@@ -24,8 +24,12 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]+/g;
 // The system prompt's list of the skills the model may load: the recorded ones and the
 // trusted plugins' only, by name, one line each (`id — description`, the description on
 // one line of at most 200 characters), at most thirty and then `… N more`. '' when none.
-export function skillsBlock(found: Pick<FoundSkills, 'skills'>, trusted: (s: FoundSkill) => boolean = trustedSkillsNow()): string {
-  const all = found.skills.filter(trusted).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+// `only` narrows the list to those ids: a scope that names its skills lists those alone.
+export function skillsBlock(found: Pick<FoundSkills, 'skills'>, trusted: (s: FoundSkill) => boolean = trustedSkillsNow(), only?: readonly string[]): string {
+  const wanted = only ? new Set(only) : null;
+  const all = found.skills
+    .filter((s) => trusted(s) && (!wanted || wanted.has(s.id)))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!all.length) return '';
   const lines = all.slice(0, SKILLS_LISTED_MAX).map((s) => `${s.id} — ${clip(s.description.replace(CONTROL, ' '))}`);
   if (all.length > SKILLS_LISTED_MAX) lines.push(`… ${all.length - SKILLS_LISTED_MAX} more`);
@@ -38,10 +42,12 @@ export function skillsBlock(found: Pick<FoundSkills, 'skills'>, trusted: (s: Fou
 // the prompt.
 export interface FrozenSkills { block: string; noted: Record<string, string> }
 
-// The trusted skills as `{ id: hash }`, filtered by the same predicate `skillsBlock` lists by.
-export function skillsSetOf(found: Pick<FoundSkills, 'skills'>, trusted: (s: FoundSkill) => boolean = trustedSkillsNow()): Record<string, string> {
+// The trusted skills as `{ id: hash }`, filtered by the same predicate `skillsBlock` lists
+// by and narrowed to the same `only` ids.
+export function skillsSetOf(found: Pick<FoundSkills, 'skills'>, trusted: (s: FoundSkill) => boolean = trustedSkillsNow(), only?: readonly string[]): Record<string, string> {
+  const wanted = only ? new Set(only) : null;
   const out: Record<string, string> = {};
-  for (const s of found.skills) if (trusted(s)) out[s.id] = s.hash;
+  for (const s of found.skills) if (trusted(s) && (!wanted || wanted.has(s.id))) out[s.id] = s.hash;
   return out;
 }
 
