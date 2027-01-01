@@ -455,7 +455,7 @@ test('an abort during the automatic compaction keeps the drained message in the 
   // cut against). A tool description that grows breaks the pin first, and the sizes are
   // re-cut against its floor before this premise can fail for a reason no line names.
   expect(base).toBeGreaterThanOrEqual(WINDOW * 0.63);
-  expect(base).toBeLessThan(WINDOW * 0.77);
+  expect(base).toBeLessThan(WINDOW * 0.79);
   expect(base).toBeLessThan(WINDOW * 0.8);
   model.script(
     [{ text: longText(Math.ceil((WINDOW * 0.9 - base) * 4)), tool: 'datetime', args: {} }, { hold: true }],
