@@ -3,7 +3,7 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.4.4 — 2027-01-01
 
 A scope owns its skills: naming one brings the `skill` tool, and the skills index names only
 what the scope named. `HOST_API` stays 4, `WIRE_V` stays 2.
@@ -34,6 +34,11 @@ what the scope named. `HOST_API` stays 4, `WIRE_V` stays 2.
 - Docs: `docs/usage.md` («Scopes», «Skills mode», «Shell commands»), `docs/plugins.md` (a
   plugin's scope with `skills-list:`), and `plugins-available/ops`'s `agent-authoring`
   skill.
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.4.4` publishes
+  first, `@flow-assist/remote@0.4.4` second — remote pins the vocabulary package exactly.
+  The GitHub release carries the four cross-compiled binaries and the bundled plugins'
+  tarballs; bundled plugins gitlab, mcp, ops and repo ship 0.4.4. `@flow-assist/wire` is
+  not published.
 
 ## 0.4.3 — 2026-12-31
 
